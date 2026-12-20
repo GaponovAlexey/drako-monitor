@@ -75,6 +75,8 @@ The SSH account runs the embedded Python collector. The monitor does not install
 
 ## Local data
 
+Close the window with **X** to keep collecting samples in the Windows notification area. Click the tray icon to restore the dashboard. Right-click it and choose **Exit** to disconnect and quit, or press **Ctrl+Q** in the main window. Collection requires an active session and an awake PC. Demo windows close normally.
+
 Opening the app again brings your existing window or settings dialog to the front, including when minimized. The selected tab and SSH session stay open. Demo mode has its own window.
 
 The most recently selected connection is shown on startup. Existing single-server settings are imported when you save a connection. Launch with --first-run to practice entering connection details without overwriting saved settings. This uses a separate history folder. Settings include the key path and optional WSL profile, never the key file. Settings and numerical history are stored under the current Windows user's LocalAppData/DrakoMonitor, outside the release. Daily history files use UTC. Chart times use the PC clock. Each target gets a separate history derived from its host, SSH account, port, database selection and WSL configuration. For stable separation use distinct aliases and explicit database names. History is retained until manually reset and needs roughly 2 MiB per day of continuous use. Gaps represent intervals without collection.

@@ -1,4 +1,5 @@
 using static Loc;
+using Forms=System.Windows.Forms;
 using System;
 using System.IO;
 using System.Threading;
@@ -19,8 +20,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.9.0.0")]
-[assembly:AssemblyFileVersion("1.9.0.0")]
+[assembly:AssemblyVersion("1.10.0.0")]
+[assembly:AssemblyFileVersion("1.10.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -69,6 +70,7 @@ partial class MonitorWindow : Window {
             var window=new MonitorWindow();
             window.SourceInitialized+=(s,e)=>SetProp(new WindowInteropHelper(window).Handle,id,new IntPtr(1));
             window.Loaded+=(s,e)=>shown.Set();
+            if(!demo)app.SessionEnding+=(s,e)=>window.quitting=true;
             app.Run(window);
         }
     }
@@ -81,10 +83,14 @@ partial class MonitorWindow : Window {
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window,int command);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    const int WakeMessage=0x8000+71;
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h,int message,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
     static void BringBack(string id){
         const int restore=9;
         EnumWindows((window,state)=>{
             if(GetProp(window,id)==IntPtr.Zero)return true;
+            if(!IsWindowVisible(window))
+                SendMessageTimeout(window,WakeMessage,IntPtr.Zero,IntPtr.Zero,2,3000,out _);
             if(IsIconic(window))ShowWindowAsync(window,restore);
             // Keep a modal dialog (including a file picker) above its owner.
             var target=GetLastActivePopup(window);
@@ -94,8 +100,53 @@ partial class MonitorWindow : Window {
             return false;
         },IntPtr.Zero);
     }
+    Forms.NotifyIcon tray;
+    Forms.ContextMenu trayMenu;
+    System.Drawing.Icon trayIcon;
+    bool quitting;
+    void SetupTray(){
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("monitor.ico"))
+        using(var icon=new System.Drawing.Icon(stream,24,24))
+            trayIcon=(System.Drawing.Icon)icon.Clone();
+        trayMenu=new Forms.ContextMenu();
+        trayMenu.MenuItems.Add("",(s,e)=>RestoreMonitor());
+        trayMenu.MenuItems.Add("-");
+        trayMenu.MenuItems.Add("",(s,e)=>Dispatcher.BeginInvoke(new Action(QuitMonitor)));
+        tray=new Forms.NotifyIcon{Icon=trayIcon,Text="Drako Monitor",ContextMenu=trayMenu};
+        tray.MouseClick+=(s,e)=>{if(e.Button==Forms.MouseButtons.Left)RestoreMonitor();};
+        SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Wake);
+        Closed+=(s,e)=>{tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();};
+    }
+    IntPtr Wake(IntPtr handle,int message,IntPtr w,IntPtr l,ref bool handled){
+        if(message==WakeMessage){
+            handled=true;
+            if(!IsVisible)RestoreMonitor();
+        }
+        return IntPtr.Zero;
+    }
+    void HideMonitor(){
+        if(quitting)return;
+        trayMenu.MenuItems[0].Text=Tr("Open");
+        trayMenu.MenuItems[2].Text=Tr("Exit");
+        tray.Visible=true;
+        Hide();
+    }
+    void RestoreMonitor(){
+        if(quitting)return;
+        Show();
+        var handle=new WindowInteropHelper(this).Handle;
+        if(IsIconic(handle))ShowWindowAsync(handle,9);
+        Activate();
+        tray.Visible=false;
+        ShowPage(false);
+    }
+    void QuitMonitor(){
+        if(quitting)return;
+        quitting=true;
+        Close();
+    }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.9";
+        Title="Drako Monitor   ·   1.10";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -134,7 +185,13 @@ partial class MonitorWindow : Window {
             if(demo){LoadDemo();return;}
             LoadHistory();
         };
+        if(!demo)SetupTray();
         Closing+=async(s,e)=>{
+            if(!demo&&!quitting){
+                e.Cancel=true;
+                _ = Dispatcher.BeginInvoke(new Action(HideMonitor));
+                return;
+            }
             if(closeReady||(!feed.Live&&!feed.Stopping))return;
             e.Cancel=true;IsEnabled=false;feed.Stop();
             await feed.Closed;
@@ -267,7 +324,7 @@ partial class MonitorWindow : Window {
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
-        ShowPage(false);
+        if(IsVisible)ShowPage(false);
     }
     void ShowPage(bool top){
         Footer();

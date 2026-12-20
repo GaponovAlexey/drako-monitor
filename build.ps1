@@ -34,7 +34,7 @@ try{
     foreach($bytes in $images){$w.Write([byte[]]$bytes)}
 }finally{$w.Dispose()}
 $lib="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$refs=@('mscorlib','System','System.Core','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
+$refs=@('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
 $csc=(Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 $fonts=Join-Path $PSScriptRoot 'Drako Monitor.g.resources'
 $writer=[Resources.ResourceWriter]::new($fonts)

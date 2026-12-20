@@ -20,6 +20,7 @@ partial class MonitorWindow {
             case Key.N:AddConnection();break;
             case Key.L:ChooseLanguage();break;
             case Key.D0:ReturnToLive();break;
+            case Key.Q:QuitMonitor();break;
             case Key.T:Topmost=!Topmost;break;
             default:return;
         }
@@ -99,6 +100,7 @@ partial class MonitorWindow {
         Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 7");
         Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
+        Hint("Exit","Ctrl + Q");
         dialog.Content=dock;dialog.ShowDialog();
     }
 }
