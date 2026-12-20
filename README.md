@@ -1,6 +1,4 @@
-<img src="DrakoMonitor.png" align="right" width="82" alt="Drako Monitor">
-
-# Drako Monitor
+# <img src="DrakoMonitor.png" width="38" height="37" align="middle" alt=""> Drako Monitor
 
 A portable Windows dashboard for Linux and PostgreSQL. Follow load, database activity and service health over one SSH connection. Samples refresh every 10 seconds. No monitoring daemon or separate dashboard server is required.
 
