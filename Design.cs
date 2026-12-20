@@ -61,7 +61,7 @@ partial class MonitorWindow {
         switch(Loc.English(title.Split('·')[0].Trim())){
             case "CPU":case "Processes":return "cpu";
             case "Physical memory":case "Memory":case "Memory and network":case "PostgreSQL cache":return "ram";
-            case "System disk":case "Disk":return "disk";
+            case "Disk space":case "Disk I/O":case "Disk operations":case "System disk":case "Disk":return "disk";
             case "PostgreSQL database":case "Database size":case "PostgreSQL cluster":case "PostgreSQL":return "PostgreSQL";
             case "WAL and temporary files":case "Backups":case "Vacuum queue":return "archive";
             case "Network":case "Reads and writes":case "Database connections":return "network";

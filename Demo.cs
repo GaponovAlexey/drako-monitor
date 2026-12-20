@@ -20,14 +20,15 @@ partial class MonitorWindow {
         const double gb=1073741824,mb=1048576;
         for(int i=0;i<=90;i++){
             double wave=Math.Pow(Math.Sin(i*.085),6),traffic=wave+.4*rng.NextDouble();
+            double used=(50.8+i*.008+Math.Sin(i/5.0)*.03+(i>=38?1.1:0)-(i>=72?.62:0))*gb;
             var r=new Row{
                 {"timestamp",end.AddSeconds((i-90)*10)},{"time",i},{"dbState","ok"},{"database","catalog"},
                 {"cpu",11+32*traffic+5*Math.Sin(i*.42)},{"cpuWait",1+3*wave},{"cores",8},{"load1",1.37},{"load5",1.12},{"load15",.94},
                 {"ram",16*gb},{"busyRam",(6.5+traffic)*gb},{"avail",(9.5-traffic)*gb},{"ramPct",(6.5+traffic)*6.25},
-                {"disk",160*gb},{"diskUsed",52*gb},{"diskFree",106*gb},{"diskPct",32.5},{"up",273166},{"opsRate",88},{"tasks",185},
+                {"disk",160*gb},{"diskUsed",used},{"diskFree",158*gb-used},{"diskPct",used*100/(160*gb)},{"up",273166},{"opsRate",88},{"tasks",185},
                 {"rxRate",mb*(.4+traffic)},{"txRate",mb*(.7+traffic*2+rng.NextDouble())},{"rdRate",mb*(.1+wave*.7+rng.NextDouble()*.28)},
-                {"wrRate",mb*(traffic+Math.Pow(Math.Cos(i*.19),12))},{"clients",15+Math.Round(12*traffic)},{"active",2+Math.Round(4*wave)},
-                {"clusterClients",31},{"limit",100},{"connPct",31},{"dbSize",8.7*gb},{"tablesN",84},{"cache",99.4},{"waiting",0},
+                {"wrRate",mb*(traffic+Math.Pow(Math.Cos(i*.19),12)+(i==38?112:0))},{"clients",15+Math.Round(12*traffic)},{"active",2+Math.Round(4*wave)},
+                {"clusterClients",31},{"limit",100},{"connPct",31},{"dbSize",(8.62+i*.00065+(i>=58?.0215:0))*gb},{"tablesN",84},{"cache",99.4},{"waiting",0},
                 {"commitsRate",58+traffic*44},{"rollsRate",rng.NextDouble()},{"tps",58+traffic*44},{"writeRows",traffic*100},{"deletedRate",wave*12},
                 {"walRate",traffic*mb},{"tempRate",wave*156000},{"rps",51},{"http",510},{"bad",1},{"error",0},{"took",74},
                 {"live",2741013},{"dead",7215},{"qcount",392},{"calls",172942},{"execMs",421919},{"qAge",78210},

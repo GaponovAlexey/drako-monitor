@@ -10,6 +10,12 @@ A portable Windows dashboard for Linux and PostgreSQL. Follow load, database act
 
 All screenshots use built-in demo data. Try the dashboard without connecting to a server by running `./Drako-Monitor.exe --demo --lang=en` in PowerShell.
 
+## Track disk space
+
+**Overview** and **Server** chart used space separately from disk read and write speeds. **Server** also charts database size when PostgreSQL metrics are available. Wide windows show three columns.
+
+Hover over a chart to inspect a sample in local time. The disk chart shows used and available space, the percentage used and the change since the previous sample. The amber diamond marks the largest absolute change between consecutive samples in view. The vertical scale fits the observed range so small changes remain visible. Gaps stay blank. No change is calculated across a disconnect.
+
 ## Connect your first server
 
 1. Use Windows 10 or 11 x64 with .NET Framework 4.8 and the OpenSSH client. The Linux server needs Bash, Python 3.8 or newer, procfs and sysfs. Use an account with only the permissions you need.

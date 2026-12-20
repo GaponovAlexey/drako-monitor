@@ -17,8 +17,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.6.0.0")]
-[assembly:AssemblyFileVersion("1.6.0.0")]
+[assembly:AssemblyVersion("1.7.0.0")]
+[assembly:AssemblyFileVersion("1.7.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -59,10 +59,10 @@ partial class MonitorWindow : Window {
         }
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.6";
+        Title="Drako Monitor   ·   1.7";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
-        Width=Math.Min(1130,SystemParameters.WorkArea.Width);Height=Math.Min(820,SystemParameters.WorkArea.Height);
+        Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Typography(this);Background=Paint(Bg);
         feed=new Feed(Dispatcher,Sample,error=>Offline(error));

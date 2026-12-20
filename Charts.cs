@@ -101,63 +101,162 @@ partial class MonitorWindow {
         if(count==0)p.Children.Add(T(Tr("No data to display"),14,Muted));
         return Card(p);
     }
+    static UniformGrid ChartGrid(params UIElement[] cards){
+        var grid=Columns(2,cards);
+        grid.SizeChanged+=(s,e)=>{
+            int columns=e.NewSize.Width>=1260?3:2;
+            if(grid.Columns!=columns)grid.Columns=columns;
+        };
+        return grid;
+    }
+    static string SignedSize(double value){
+        return double.IsNaN(value)?"—":(value>0?"+":value<0?"−":"")+Size(Math.Abs(value));
+    }
+    // Keep small changes visible without rounding the top and bottom of the scale to the same value.
+    static string SpaceValue(double n){
+        if(double.IsNaN(n))return "—";
+        const double gb=1073741824;
+        return n>=gb?Num(n/gb," "+Tr("GiB"),"N3"):Num(n/1048576," "+Tr("MiB"),"N2");
+    }
     Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0){
-        var legend=new WrapPanel{Children={T("●  "+name+"   "+fmt(N(a))+"     ",12,color,true)}};
-        if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(N(b)),12,color2,true));
-        var cv=new Canvas{Height=96,Margin=new Thickness(0,6,0,0),Background=Brushes.Transparent};
-        var start=T("",11,Muted);var end=T("",11,Muted);
+        bool disk=a=="diskUsed",space=disk||a=="dbSize";
         var latest=(DateTime)d["timestamp"];
-        var data=(archive??history).Where(r=>latest-(DateTime)r["timestamp"]<=TimeSpan.FromMinutes(period)).ToList();
-        double max=cap;
-        if(cap==0){
-            var values=data.SelectMany(r=>new[]{r.N(a),b==null?double.NaN:r.N(b)}).Where(x=>!double.IsNaN(x));
-            max=Math.Max(1,values.DefaultIfEmpty(0).Max()*1.12);
-        }
-        double span=Math.Max(60,(latest-(DateTime)data.First()["timestamp"]).TotalSeconds);
-        double pos(Row r)=>1-(latest-(DateTime)r["timestamp"]).TotalSeconds/span;
-        string stamp=period>=360?"dd.MM  HH:mm":"HH:mm:ss";
-        start.Text=latest.AddSeconds(-span).ToLocalTime().ToString(stamp);end.Text=latest.ToLocalTime().ToString(stamp);
-        cv.SizeChanged+=(s,e)=>{
-            cv.Children.Clear();double w=cv.ActualWidth-6;
-            if(w<=1)return;
-            for(int i=0;i<3;i++){
-                double y=17+37*i;
-                cv.Children.Add(new Line{X1=0,X2=w,Y1=y,Y2=y,Stroke=Paint("#E8EEF5"),StrokeThickness=1});
+        DateTime at(Row r)=>(DateTime)r["timestamp"];
+        var data=(archive??history).Where(r=>at(r)<=latest && latest-at(r)<=TimeSpan.FromMinutes(period)).ToList();
+        if(data.Count==0)data.Add(d);
+        double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
+        double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
+        bool gap(int i)=>i==0||data[i].ContainsKey("gap")||(at(data[i])-at(data[i-1])).TotalSeconds>25;
+        double delta(int i)=>gap(i)?double.NaN:data[i].N(a)-data[i-1].N(a);
+        double low=0,high=cap;
+        int jump=-1;
+        if(space){
+            double min=double.PositiveInfinity,max=0,biggest=0;
+            for(int i=0;i<data.Count;i++){
+                double n=data[i].N(a);
+                if(double.IsNaN(n))continue;
+                min=Math.Min(n,min);max=Math.Max(n,max);
+                var change=Math.Abs(delta(i));
+                if(change>biggest){biggest=change;jump=i;}
             }
-            cv.Children.Add(T(fmt(max),11,Muted));
+            if(double.IsInfinity(min))min=0;
+            double padding=Math.Max(1048576,(max-min)*.16);
+            low=Math.Max(0,min-padding);high=max+padding;
+        }else if(cap==0){
+            var values=data.SelectMany(r=>new[]{r.N(a),b==null?double.NaN:r.N(b)}).Where(x=>!double.IsNaN(x));
+            high=Math.Max(1,values.DefaultIfEmpty(0).Max()*1.12);
+        }
+        string legendText=fmt(N(a))+(disk?"  ·  "+Percent(N("diskPct")):"");
+        var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
+        if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(N(b)),12,color2,true));
+        if(space&&jump>=0){
+            var marker=T("◆  "+at(data[jump]).ToLocalTime().ToString("HH:mm:ss")+"   "+SignedSize(delta(jump)),12,Amber,true);
+            marker.ToolTip=Tr("Largest change between samples");legend.Children.Add(marker);
+        }
+        const double top=22,bottom=100;
+        var cv=new Canvas{Height=122,Margin=new Thickness(0,4,0,0),Background=Brushes.Transparent,Cursor=Cursors.Cross};
+        string stamp=period>=360?"dd.MM  HH:mm":"HH:mm:ss";
+        var start=T(latest.AddSeconds(-span).ToLocalTime().ToString(stamp),11,Muted);
+        var end=T(latest.ToLocalTime().ToString(stamp),11,Muted);
+        double width=0;
+        double x(int i)=>3+width*pos(data[i]);
+        double y(double n)=>bottom-Math.Max(0,Math.Min(1,(n-low)/(high-low)))*(bottom-top);
+        var guide=new Line{Y1=top-4,Y2=bottom+4,Stroke=Paint("#849BB1"),StrokeThickness=1,StrokeDashArray=new DoubleCollection{3,3}};
+        var cursor=new Canvas{IsHitTestVisible=false,Visibility=Visibility.Hidden};
+        cursor.Children.Add(guide);
+        Ellipse focus(string ink){
+            var p=new Ellipse{Width=10,Height=10,Stroke=Brushes.White,StrokeThickness=2,Fill=Paint(ink)};
+            cursor.Children.Add(p);return p;
+        }
+        var first=focus(color);var second=focus(color2);
+        var clock=T("",12,"#A4EBDD",true);var value1=T("",12,"#FFFFFF",true);
+        var value2=T("",12,"#E0ECF6");var changeText=T("",12,"#FFD396",true);
+        var tip=new Border{Child=Stack(clock,value1,value2,changeText),Background=Paint("#142D40"),CornerRadius=new CornerRadius(9),
+            Padding=new Thickness(11,7,11,7),MaxWidth=310};
+        cursor.Children.Add(tip);
+        void point(Ellipse dot,double px,double n){
+            dot.Visibility=double.IsNaN(n)?Visibility.Hidden:Visibility.Visible;
+            if(!double.IsNaN(n)){Canvas.SetLeft(dot,px-5);Canvas.SetTop(dot,y(n)-5);}
+        }
+        void inspect(double mouseX,double mouseY){
+            if(width<1)return;
+            int left=0,right=data.Count-1;
+            while(left<right){
+                int mid=(left+right)/2;
+                if(x(mid)<mouseX)left=mid+1;else right=mid;
+            }
+            int i=left;
+            if(i>0 && Math.Abs(x(i-1)-mouseX)<Math.Abs(x(i)-mouseX))i--;
+            // Snap to the marked jump, including when several measurements share a pixel.
+            bool onMark=jump>=0&&Math.Abs(mouseX-x(jump))<=5&&Math.Abs(mouseY-y(data[jump].N(a)))<=6;
+            if(onMark)i=jump;
+            bool missing=Math.Abs(mouseX-x(i))>Math.Max(1,15*width/span)&&!onMark;
+            var r=data[i];
+            double px=missing?mouseX:x(i);
+            guide.X1=guide.X2=px;
+            cursor.Visibility=Visibility.Visible;
+            point(first,px,missing?double.NaN:r.N(a));
+            point(second,px,missing||b==null?double.NaN:r.N(b));
+            var when=missing?latest.AddSeconds((Math.Max(0,Math.Min(1,(px-3)/width))-1)*span):at(r);
+            clock.Text=when.ToLocalTime().ToString("dd.MM.yyyy   HH:mm:ss");
+            value1.Text=missing?Tr("No sample"):name+"   "+fmt(r.N(a))+(disk?"  ·  "+Percent(r.N("diskPct")):"");
+            value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree")):
+                b!=null?name2+"   "+fmt(r.N(b)):a=="ramPct"?Tr("Used")+"   "+Size(r.N("busyRam")):"";
+            value2.Visibility=value2.Text==""?Visibility.Collapsed:Visibility.Visible;
+            double diff=space&&!missing?delta(i):double.NaN;
+            changeText.Visibility=double.IsNaN(diff)?Visibility.Collapsed:Visibility.Visible;
+            if(!double.IsNaN(diff))changeText.Text="Δ   "+SignedSize(diff)+"   /   "+Duration((when-at(data[i-1])).TotalSeconds);
+            tip.MaxWidth=Math.Min(330,width-1);
+            tip.Measure(new Size(tip.MaxWidth,cv.Height));
+            double tw=tip.DesiredSize.Width;
+            Canvas.SetLeft(tip,Math.Max(0,px+14+tw<=width?px+14:px-tw-14));
+            Canvas.SetTop(tip,Math.Max(0,(cv.Height-tip.DesiredSize.Height)/2));
+        }
+        cv.SizeChanged+=(s,e)=>{
+            cv.Children.Clear();width=cv.ActualWidth-6;
+            if(width<4)return;
+            void add(UIElement el,double px,double py){Canvas.SetLeft(el,px);Canvas.SetTop(el,py);cv.Children.Add(el);}
+            for(int i=0;i<3;i++){
+                double lineY=top+(bottom-top)*i/2;
+                cv.Children.Add(new Line{X1=3,X2=width+3,Y1=lineY,Y2=lineY,Stroke=Paint("#E8EEF5"),StrokeThickness=1});
+            }
+            add(T(fmt(high),11,Muted),0,0);
+            if(space)add(T(fmt(low),11,Muted),0,bottom+2);
             void path(string key,string col){
                 var points=new PointCollection();
-                Action draw=()=>{
+                void draw(){
                     if(points.Count==0)return;
                     var last=points.Last();
                     if(points.Count>1){
-                        var area=new PointCollection(points){new Point(last.X,91),new Point(points.First().X,91)};
+                        var area=new PointCollection(points){new Point(last.X,bottom),new Point(points.First().X,bottom)};
                         cv.Children.Add(new Polygon{Points=area,Fill=Paint(col),Opacity=.072});
                         cv.Children.Add(new Polyline{Points=points,Stroke=Paint(col),StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round});
                     }
-                    var dot=new Ellipse{Width=6,Height=6,Fill=Paint(col)};Canvas.SetLeft(dot,last.X-3);Canvas.SetTop(dot,last.Y-3);cv.Children.Add(dot);
+                    add(new Ellipse{Width=6,Height=6,Fill=Paint(col)},last.X-3,last.Y-3);
                     points=new PointCollection();
-                };
-                DateTime? prior=null;
-                foreach(var r in data){
-                    var when=(DateTime)r["timestamp"];
-                    if(r.ContainsKey("gap")||prior.HasValue && (when-prior.Value).TotalSeconds>25)draw();
-                    prior=when;
-                    var n=r.N(key); if(double.IsNaN(n)){draw();continue;}
-                    points.Add(new Point(w*pos(r),91-Math.Min(1,n/max)*74));
+                }
+                for(int i=0;i<data.Count;i++){
+                    if(gap(i))draw();
+                    var n=data[i].N(key);if(double.IsNaN(n)){draw();continue;}
+                    points.Add(new Point(x(i),y(n)));
                 }
                 draw();
             }
-            path(a,color); if(b!=null)path(b,color2);
-            if(data.Count<2 && feed.Live){var hint=T(Tr("Rates appear after the second sample"),12,Muted);Canvas.SetTop(hint,35);cv.Children.Add(hint);}
+            path(a,color);if(b!=null)path(b,color2);
+            if(jump>=0){
+                double px=x(jump),py=y(data[jump].N(a));
+                add(new Polygon{Points=new PointCollection{new Point(5,0),new Point(10,5),new Point(5,10),new Point(0,5)},
+                    Fill=Paint(Amber),Stroke=Brushes.White,StrokeThickness=1},px-5,py-5);
+            }
+            if(data.Count<2&&feed.Live&&!space)add(T(Tr("Rates appear after the second sample"),12,Muted),0,45);
+            cv.Children.Add(cursor);
+            if(screenshots&&disk&&page==1&&jump>=0)inspect(x(jump),y(data[jump].N(a)));
+            else if(cv.IsMouseOver)hover();
         };
-        cv.MouseMove+=(s,e)=>{
-            double ratio=e.GetPosition(cv).X/Math.Max(1,cv.ActualWidth-6);
-            var r=data.OrderBy(x=>Math.Abs(pos(x)-ratio)).First();
-            if(Math.Abs(pos(r)-ratio)*span>15){cv.ToolTip=Tr("No sample");return;}
-            cv.ToolTip=((DateTime)r["timestamp"]).ToLocalTime().ToString("dd.MM HH:mm:ss")+"   "+name+"  "+fmt(r.N(a))+(b==null?"":"     "+name2+"  "+fmt(r.N(b)));
-        };
-        ToolTipService.SetInitialShowDelay(cv,80);
+        void hover(){var pt=Mouse.GetPosition(cv);inspect(pt.X,pt.Y);}
+        cv.MouseEnter+=(s,e)=>hover();
+        cv.MouseMove+=(s,e)=>hover();
+        cv.MouseLeave+=(s,e)=>cursor.Visibility=Visibility.Hidden;
         return Card(Stack(Heading(title),legend,cv,Pair(start,end)));
     }
 }

@@ -38,18 +38,21 @@ partial class MonitorWindow {
         Gauge(Tr("PostgreSQL database"),B("dbSize"),Blue,N("connPct"),Tr("Tables"),V("tablesN"),Tr("Sessions / max"),V("clusterClients")+" / "+V("limit"),Tr("Active sessions"),V("active")));
     Border Cpu()=>Plot((Tr("CPU   ·   cores")+"  ")+V("cores"),"cpu",Tr("Used"),Blue,Percent,"cpuWait",Tr("I/O wait"),Amber,100);
     Border Network()=>Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet);
-    Border Traffic()=>Plot(Tr("Disk"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber);
+    Border Space()=>Plot(Tr("Disk space"),"diskUsed",Tr("Used"),Teal,SpaceValue);
+    Border Growth()=>Plot(Tr("Database size"),"dbSize",Tr("Total"),Violet,SpaceValue);
+    Border Traffic()=>Plot(Tr("Disk I/O"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber);
     Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
     Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
     Border Memory()=>Plot((Tr("Memory   ·")+"   ")+B("busyRam")+( " "+Tr("of")+" ")+B("ram"),"ramPct",Tr("Used"),Violet,Percent,cap:100);
     UIElement Overview(){
         return Stack(Capacity(),
-            Columns(2,Cpu(),Network(),Traffic(),Transactions()),
+            ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),Transactions()),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));
     }
-    UIElement Server()=>Stack(Capacity(),Columns(2,Cpu(),Memory(),Network(),Traffic()),
+    UIElement Server()=>Stack(Capacity(),ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),
+            double.IsNaN(N("dbSize"))?Plot(Tr("Disk operations"),"opsRate",Tr("Total"),Violet,Rate):Growth()),
         Columns(3,
         Facts(Tr("CPU"),Tr("Cores"),V("cores"),Tr("1 min load"),F("load1"),Tr("5 / 15 min load"),F("load5")+" / "+F("load15"),
         Tr("Steal time"),Percent(N("steal")),Tr("Threads"),V("tasks"),Tr("Uptime"),Duration(N("up"))),

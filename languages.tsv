@@ -167,7 +167,7 @@ Rollbacks	Откаты	Відкати	Wycofane	Reversiones	Rollbacks	Annulées	R
 Memory   ·	Память   ·	Пам’ять   ·	Pamięć   ·	Memoria   ·	Speicher   ·	Mémoire   ·	Memória   ·	Memoria   ·	内存   ·
 of	из	від	z	de	von	de	de	di	由
 Uptime	Без перезагрузки	Час роботи	Czas pracy	Tiempo activo	Laufzeit	Durée de fonctionnement	Tempo ativo	Tempo di attività	运行时间
-Disk operations	Дисковых операций	Дієта диск	Operacje dysku	Operaciones de disco	Diskoperationen	Les opérations de disque	Operações de disco	Operazioni di disco	磁盘操作
+Disk operations	Дисковых операций	Дискові операції	Operacje dysku	Operaciones de disco	Diskoperationen	Les opérations de disque	Operações de disco	Operazioni di disco	磁盘操作
 Web server	Веб-сервер	Веб-сервер	Serwer internetowy	Web servidor	Webserver	Le serveur Web	Serviço Web	Servizio Web Server	网页服务器
 Cache hits	Попадания в кэш	Кашель Хітс	Cache hitów	Cache de los Hits	Cache Hits	Cache Hits	Cache de Hits	Il cache è	Cache 攻击
 Lock waits	Ждут блокировку	Очікування блокування	Oczekiwanie na blokadę	Lock espera	Lock wartet	Lock à attendre	Loco de espera	Lock in attesa	锁等
@@ -396,3 +396,6 @@ Connected	Подключено	Підключено	Połączono	Conectado	Verbun
 Switch	Переключить	Перемкнути	Przełącz	Cambiar	Wechseln	Changer	Alternar	Cambia	切换
 Keyboard shortcuts	Горячие клавиши	Сполучення клавіш	Skróty klawiszowe	Atajos de teclado	Tastenkürzel	Raccourcis clavier	Atalhos de teclado	Scorciatoie da tastiera	键盘快捷键
 Switch tabs	Переключить вкладку	Змінити вкладку	Zmień kartę	Cambiar pestaña	Register wechseln	Changer d’onglet	Alternar abas	Cambia scheda	切换标签页
+Disk space	Заполнение диска	Заповнення диска	Zajętość dysku	Espacio en disco	Festplattenbelegung	Espace disque	Espaço em disco	Spazio su disco	磁盘空间
+Disk I/O	Чтение и запись	Читання та запис	Odczyt i zapis	Lectura y escritura	Lesen und Schreiben	Lecture et écriture	Leitura e gravação	Lettura e scrittura	磁盘读写
+Largest change between samples	Наибольшее изменение между замерами	Найбільша зміна між вимірами	Największa zmiana między pomiarami	Mayor cambio entre mediciones	Größte Änderung zwischen Messungen	Plus grand écart entre deux mesures	Maior variação entre medições	Variazione massima tra due misure	相邻采样的最大变化
