@@ -10,6 +10,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Collections.Generic;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 using static Stats;
@@ -17,8 +19,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.8.0.0")]
-[assembly:AssemblyFileVersion("1.8.0.0")]
+[assembly:AssemblyVersion("1.9.0.0")]
+[assembly:AssemblyFileVersion("1.9.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -52,14 +54,48 @@ partial class MonitorWindow : Window {
         demo=args.Contains("--demo");
         screenshots=demo&&args.Contains("--screenshots");
         Loc.Init(args.FirstOrDefault(a=>a.StartsWith("--lang="))?.Substring(7));
-        using(var guard=new Mutex(true,demo?@"Local\DrakoMonitorDemo":@"Local\DrakoMonitorPortableV1",out bool first)){
-            if(!first){MessageBox.Show(Tr("The monitor is already running. Open it from the taskbar."),"Drako Monitor");return;}
+        string id=demo?"DrakoMonitorDemo":"DrakoMonitorPortableV1";
+        // The launcher can have a different file name (download or USB copy).
+        // Wait for a real window handle if a double-click races the first launch.
+        using(var shown=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\"+id+".Shown"))
+        using(var guard=new Mutex(true,@"Local\"+id,out bool first)){
+            if(!first){
+                if(shown.WaitOne(TimeSpan.FromSeconds(5)))BringBack(id);
+                return;
+            }
+            shown.Reset();
             Profile.FirstRun=demo||args.Contains("--first-run");
-            var app=new Application(); app.Run(new MonitorWindow());
+            var app=new Application();
+            var window=new MonitorWindow();
+            window.SourceInitialized+=(s,e)=>SetProp(new WindowInteropHelper(window).Handle,id,new IntPtr(1));
+            window.Loaded+=(s,e)=>shown.Set();
+            app.Run(window);
         }
     }
+    delegate bool WindowVisitor(IntPtr handle,IntPtr state);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visit,IntPtr state);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(IntPtr window,string key,IntPtr value);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr window,string key);
+    [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window,int command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    static void BringBack(string id){
+        const int restore=9;
+        EnumWindows((window,state)=>{
+            if(GetProp(window,id)==IntPtr.Zero)return true;
+            if(IsIconic(window))ShowWindowAsync(window,restore);
+            // Keep a modal dialog (including a file picker) above its owner.
+            var target=GetLastActivePopup(window);
+            if(target==IntPtr.Zero||!IsWindowVisible(target))target=window;
+            if(target!=window&&IsIconic(target))ShowWindowAsync(target,restore);
+            SetForegroundWindow(target);
+            return false;
+        },IntPtr.Zero);
+    }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.8";
+        Title="Drako Monitor   ·   1.9";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
