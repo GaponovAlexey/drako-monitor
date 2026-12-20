@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,7 +22,7 @@ partial class MonitorWindow {
         return palette[c];
     }
     static TextBlock T(string text,double sz=14,string color=Ink,bool bold=false){
-        return new TextBlock{Text=text,FontFamily=Inter,FontSize=sz+2,Foreground=Paint(color),FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+        return new TextBlock{Text=text,FontFamily=Inter,FontSize=Math.Max(14,sz+2),Foreground=Paint(color),FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
     }
     static StackPanel Stack(params UIElement[] children){
         var p=new StackPanel(); foreach(var c in children)p.Children.Add(c); return p;
@@ -90,14 +91,14 @@ partial class MonitorWindow {
             var grid=new Grid{Margin=new Thickness(9,6,9,6)};
             for(int i=0;i<values.Length;i++){
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weights[i],GridUnitType.Star)});
-                var item=T(values[i],head?12:13,head?Muted:(values[i]=="Остановлен"||values[i]=="Ошибка"?Amber:Ink),head||i==0);
+                var item=T(values[i],head?12:13,head?Muted:(values[i]==Tr("Stopped")||values[i]==Tr("Error")?Amber:Ink),head||i==0);
                 item.Margin=new Thickness(3,1,3,1);item.ToolTip=values[i];if(head)item.TextWrapping=TextWrapping.Wrap; if(i>0)item.TextAlignment=TextAlignment.Right;
                 Grid.SetColumn(item,i);grid.Children.Add(item);
             }
             p.Children.Add(new Border{Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent,Child=grid,CornerRadius=new CornerRadius(6)});
         };
         add(labels,true,1);int count=0;foreach(var row in rows)add(row,false,count++);
-        if(count==0)p.Children.Add(T("Нет данных для отображения",14,Muted));
+        if(count==0)p.Children.Add(T(Tr("No data to display"),14,Muted));
         return Card(p);
     }
     Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0){
@@ -148,12 +149,12 @@ partial class MonitorWindow {
                 draw();
             }
             path(a,color); if(b!=null)path(b,color2);
-            if(data.Count<2 && feed.Live){var hint=T("Скорости появятся после второго замера",12,Muted);Canvas.SetTop(hint,35);cv.Children.Add(hint);}
+            if(data.Count<2 && feed.Live){var hint=T(Tr("Rates appear after the second sample"),12,Muted);Canvas.SetTop(hint,35);cv.Children.Add(hint);}
         };
         cv.MouseMove+=(s,e)=>{
             double ratio=e.GetPosition(cv).X/Math.Max(1,cv.ActualWidth-6);
             var r=data.OrderBy(x=>Math.Abs(pos(x)-ratio)).First();
-            if(Math.Abs(pos(r)-ratio)*span>15){cv.ToolTip="Нет замера";return;}
+            if(Math.Abs(pos(r)-ratio)*span>15){cv.ToolTip=Tr("No sample");return;}
             cv.ToolTip=((DateTime)r["timestamp"]).ToLocalTime().ToString("dd.MM HH:mm:ss")+"   "+name+"  "+fmt(r.N(a))+(b==null?"":"     "+name2+"  "+fmt(r.N(b)));
         };
         ToolTipService.SetInitialShowDelay(cv,80);

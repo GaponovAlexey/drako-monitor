@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -10,11 +11,11 @@ using System.Text.RegularExpressions;
 // Deliberately separate from the PC settings format. This file contains connection
 // metadata, never a private key, environment variables, commands or account secrets.
 static class Portable {
-    public const string Filter="Профиль Drako Monitor|*.drakomonitor";
+    public static string Filter=>Tr("Drako Monitor profile")+"|*.drakomonitor";
     const string Header="Drako Monitor 1";
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
     static readonly string[] Fields={"Label","Host","User","Port","Database","Role","PgPort","Timer","Period","Distro","Client","Config","KnownHosts","Key","Sudo"};
-    static Exception Invalid()=>new FormatException("Некорректный профиль. Выберите файл .drakomonitor, сохранённый в программе.");
+    static Exception Invalid()=>new FormatException(Tr("Invalid profile. Select a .drakomonitor file saved by the app."));
     static void Check(Profile p){
         p.Validate();
         if(!p.Wsl){
@@ -22,10 +23,10 @@ static class Portable {
             return;
         }
         if(!Regex.IsMatch(p.Client,@"\A/(?:usr/(?:local/)?bin|opt/[a-zA-Z0-9][a-zA-Z0-9_.-]*/bin)/ssh\z"))
-            throw new FormatException("Для переноса используйте установленный клиент SSH из /usr/bin, /usr/local/bin или /opt/<пакет>/bin.");
+            throw new FormatException(Tr("Use an installed SSH client in /usr/bin, /usr/local/bin or /opt/<package>/bin."));
         foreach(string name in new[]{p.Config,p.Key,p.KnownHosts})
             if(name!=""&&!Regex.IsMatch(name,@"\A/(?:root|home/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)/\.ssh/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
-                throw new FormatException("Для переноса файлы SSH в Linux должны находиться в папке .ssh пользователя.");
+                throw new FormatException(Tr("Portable profiles require SSH files in the Linux user's .ssh folder."));
     }
     // Only after the user asks to sign in. No server contact or key contents.
     public static Task CheckLocalFiles(Profile p){
@@ -37,15 +38,15 @@ static class Portable {
                 using(var child=Process.Start(si)){
                     if(!child.WaitForExit(10000)){
                         try{child.Kill();}catch(InvalidOperationException){}
-                        throw new Exception("WSL не ответила. Запустите дистрибутив и проверьте его состояние.");
+                        throw new Exception(Tr("WSL did not respond. Start the distribution and check its status."));
                     }
                     return child.ExitCode==0;
                 }
             }
-            if(!Accessible("-x",p.Client))throw new Exception("Клиент SSH не найден в WSL. Проверьте дистрибутив и путь к клиенту в разделе «Порт, название и WSL».");
+            if(!Accessible("-x",p.Client))throw new Exception(Tr("SSH client not found in WSL. Check the Linux distribution and client path."));
             foreach(var name in new[]{p.Config,p.Key,p.KnownHosts})
                 if(name!=""&&!Accessible("-r",name))
-                    throw new Exception("В WSL недоступен файл "+Path.GetFileName(name)+". Настройте SSH на этом компьютере или измените путь.");
+                    throw new Exception((Tr("Missing WSL file")+" ")+Path.GetFileName(name)+Tr(". Configure SSH on this PC or change the path."));
         });
     }
     public static void Save(Profile p,string file){
@@ -54,7 +55,7 @@ static class Portable {
         var data=new[]{p.Label,p.Host,p.User,p.Port,p.Database,p.Role,p.PgPort,p.Timer,p.Period.ToString(),
             p.Distro,p.Client,p.Config,p.KnownHosts,p.Wsl?p.Key:Path.GetFileName(p.Key),p.Sudo?"1":"0"};
         if(!p.Wsl&&p.Key!=""&&!Regex.IsMatch(data[13],@"\A[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\z"))
-            throw new FormatException("Для переноса выберите ключ с простым именем файла.");
+            throw new FormatException(Tr("Choose a key with a simple file name for portability."));
         var lines=new List<string>{Header};
         for(int i=0;i<Fields.Length;i++){
             if(data[i].Any(char.IsControl))throw Invalid();

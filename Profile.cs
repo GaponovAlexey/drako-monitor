@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.IO;
 using System.Net;
@@ -106,33 +107,33 @@ sealed class Profile {
     public void Validate(){
         if(Host.Length>253||!(Regex.IsMatch(Host,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]*\z")||
             (Regex.IsMatch(Host,@"\A[0-9a-fA-F:]+\z") && IPAddress.TryParse(Host,out _))))
-            throw new Exception("Укажите адрес сервера или его имя без https://.");
-        if(!ValidPort(Port)||PgPort!=""&&!ValidPort(PgPort))throw new Exception("Порт должен быть числом от 1 до 65535.");
+            throw new Exception(Tr("Enter a host name or address without https://."));
+        if(!ValidPort(Port)||PgPort!=""&&!ValidPort(PgPort))throw new Exception(Tr("Enter a port between 1 and 65535."));
         if(!Regex.IsMatch(User,@"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}\z")&&!(Wsl&&Config!=""&&User==""))
-            throw new Exception("Проверьте имя пользователя SSH.");
+            throw new Exception(Tr("Check your SSH username."));
         foreach(var item in new[]{Database,Role,Timer})if(item!=""&&!Regex.IsMatch(item,@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}\z"))
-            throw new Exception("Проверьте имя базы, роли и таймера.");
+            throw new Exception(Tr("Check the database, role and timer names."));
         if(Wsl){
             if(!Regex.IsMatch(Distro,@"\A[A-Za-z0-9][A-Za-z0-9_.-]*\z") ||
                Client==""||new[]{Config,Client,KnownHosts,Key}.Any(v=>v!=""&&!Regex.IsMatch(v,@"\A/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\z")))
-                throw new Exception("В WSL укажите полные пути Linux без пробелов, начиная с /.");
-            if(!Client.EndsWith("/ssh",StringComparison.Ordinal))throw new Exception("Укажите путь к установленному клиенту ssh.");
-            if(Config=="" && Key=="")throw new Exception("Выберите файл ключа в WSL или готовый профиль SSH.");
-            if(Config!="" && Key!="")throw new Exception("Для входа по файлу ключа оставьте поле профиля SSH пустым.");
+                throw new Exception(Tr("Use absolute Linux paths without spaces in WSL."));
+            if(!Client.EndsWith("/ssh",StringComparison.Ordinal))throw new Exception(Tr("Enter the installed SSH client path."));
+            if(Config=="" && Key=="")throw new Exception(Tr("Choose a key in WSL or an SSH profile."));
+            if(Config!="" && Key!="")throw new Exception(Tr("Clear the SSH profile field to use a key file."));
         }else if(Key!="" && (!Regex.IsMatch(Key,@"\A[A-Za-z]:[\\/][^""%$\r\n]*\z") || Key.Any(char.IsControl) || Key.EndsWith("\\") || Key.EndsWith("/")))
-            throw new Exception("Выберите локальный файл ключа с обычным путём.");
-        if(Key!=""&&LooksLikeConfig(Key))throw new Exception("Выбран профиль SSH. Выберите закрытый ключ или откройте готовое подключение с этого ПК.");
+            throw new Exception(Tr("Choose a local key file with a standard path."));
+        if(Key!=""&&LooksLikeConfig(Key))throw new Exception(Tr("This is an SSH profile. Choose a private key or open a saved connection."));
         if(Key.EndsWith(".pub",StringComparison.OrdinalIgnoreCase)||Key.EndsWith(".age",StringComparison.OrdinalIgnoreCase))
-            throw new Exception("Нужен закрытый ключ OpenSSH. Выберите файл без .pub или .age.");
+            throw new Exception(Tr("Select an OpenSSH private key without .pub or .age."));
         if(!new[]{5,15,60,360,1440}.Contains(Period))Period=15;
-        if(Label.Length>64 || Label.Any(char.IsControl))throw new Exception("Сократите название до 64 символов.");
+        if(Label.Length>64 || Label.Any(char.IsControl))throw new Exception(Tr("Use a name of up to 64 characters."));
     }
     public ProcessStartInfo Command(bool trust=false){
         Validate();
         var tool=Wsl?"wsl.exe":@"OpenSSH\ssh.exe";
         var file=Path.Combine(Environment.SystemDirectory,tool);
-        if(!File.Exists(file))throw new Exception(Wsl?"Установите WSL или выберите OpenSSH Windows.":"Включите клиент OpenSSH в дополнительных компонентах Windows.");
-        if(!Wsl && Key!="" && !File.Exists(Key))throw new Exception("Файл SSH-ключа не найден. Выберите его заново.");
+        if(!File.Exists(file))throw new Exception(Wsl?Tr("Install WSL or choose Windows OpenSSH."):Tr("Enable the OpenSSH client in Windows optional features."));
+        if(!Wsl && Key!="" && !File.Exists(Key))throw new Exception(Tr("SSH key not found. Select it again."));
         var args=Wsl?"-d "+Distro+" --exec "+Client+" -F "+(Config==""?"none":Config):"-F none";
         if(Wsl&&KnownHosts!="")args+=" -o UserKnownHostsFile="+KnownHosts;
         args+=" -o PreferredAuthentications=publickey -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2";

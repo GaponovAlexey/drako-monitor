@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,12 +19,12 @@ static class Stats {
     public static string Num(double n,string unit="",string fmt="N0") => double.IsNaN(n)||double.IsInfinity(n) ? "—" : n.ToString(fmt)+unit;
     public static string Size(double n,string ending="") {
         if(double.IsNaN(n))return "—";
-        string[] u={"Б","КиБ","МиБ","ГиБ","ТиБ"};
+        string[] u={Tr("B"),Tr("KiB"),Tr("MiB"),Tr("GiB"),Tr("TiB")};
         int i=0;
         while(n>=1024 && i<4){ n/=1024; i++; }
         return Num(n," "+u[i]+ending,i==0||n>=100?"N0":n>=10?"N1":"N2");
     }
-    public static string Duration(double n) => double.IsNaN(n) ? "—" : n<60 ? Num(n," с","0.#") : n<3600 ? Num(Math.Floor(n/60)," мин") : n<86400 ? (int)n/3600+" ч "+(int)n/60%60+" мин" : (int)n/86400+" д "+(int)n/3600%24+" ч";
+    public static string Duration(double n) => double.IsNaN(n) ? "—" : n<60 ? Num(n,( " "+Tr("s")),"0.#") : n<3600 ? Num(Math.Floor(n/60),( " "+Tr("min"))) : n<86400 ? (int)n/3600+( " "+Tr("h")+" ")+(int)n/60%60+( " "+Tr("min")) : (int)n/86400+( " "+Tr("d")+" ")+(int)n/3600%24+( " "+Tr("h"));
     public static double Pct(double x,double y) => y>0?100*x/y:double.NaN;
     public static void Calculate(Row d,Row prev) {
         double n(string k)=>d.N(k);
@@ -63,24 +64,24 @@ sealed class Feed {
     DateTime started;
     bool busy;
     string options;
-    const string Lost="SSH закрыл соединение. Проверьте адрес, порт и способ входа в настройках.";
+    const string Lost="SSH disconnected. Check the address, port and sign-in method.";
     volatile string fail;
     static string Reason(string line){
         var s=line.Replace("\0","").ToLowerInvariant();
-        if(s.Contains("could not resolve")||s.Contains("name or service not known"))return "Имя сервера не найдено. Проверьте адрес. Для короткого имени из профиля выберите файл настроек SSH.";
-        if(s.Contains("connection refused"))return "Сервер отклонил соединение. Проверьте порт SSH.";
-        if(s.Contains("timed out")||s.Contains("timeout"))return "Сервер не ответил вовремя. Проверьте адрес, порт SSH и сеть.";
-        if(s.Contains("no route")||s.Contains("network is unreachable"))return "Сервер недоступен из этой сети. Проверьте подключение и адрес.";
-        if(s.Contains("host identification has changed")||s.Contains("offending "))return "Ключ сервера изменился. Прервите вход и уточните отпечаток у владельца сервера.";
-        if(s.Contains("host key"))return "Не удалось подтвердить ключ сервера. В настройках сверьте его отпечаток с данными владельца.";
-        if(s.Contains("no matching")||s.Contains("unsupported key")||s.Contains("bad key types"))return "Клиент и сервер не согласовали алгоритм SSH. Проверьте выбор клиента и профиля в WSL.";
-        if(s.Contains("bad configuration")||s.Contains("bad owner")||s.Contains("config file"))return "SSH не может использовать файл настроек. Проверьте его путь, формат и права доступа.";
-        if(s.Contains("unprotected private key")||s.Contains("bad permissions"))return "SSH отказался читать ключ. Проверьте права доступа к файлу.";
-        if(s.Contains("identity file")||s.Contains("load key")||s.Contains("invalid format")||s.Contains("signing failed"))return "SSH не смог прочитать или использовать ключ. Выберите закрытый ключ или разблокируйте его в ssh-agent.";
-        if(s.Contains("permission denied"))return "Сервер не принял вход. Проверьте пользователя, ключ и доступ через ssh-agent.";
-        if(s.Contains("python3")||s.Contains("bash: command not found"))return "Не удалось запустить сбор показателей. На сервере нужны Bash и Python 3.";
-        if(s.Contains("wsl/")||s.Contains("execvpe"))return "Не удалось запустить клиент в WSL. Проверьте дистрибутив и путь к SSH.";
-        if(s.Contains("no such file")||s.Contains("not found"))return "SSH не нашёл файл или команду. Проверьте пути к клиенту, ключу и профилю.";
+        if(s.Contains("could not resolve")||s.Contains("name or service not known"))return Tr("Host not found. Check the address or select the SSH profile for this alias.");
+        if(s.Contains("connection refused"))return Tr("Connection refused. Check the SSH port.");
+        if(s.Contains("timed out")||s.Contains("timeout"))return Tr("Connection timed out. Check the host, SSH port and network.");
+        if(s.Contains("no route")||s.Contains("network is unreachable"))return Tr("Server unreachable. Check the address and network.");
+        if(s.Contains("host identification has changed")||s.Contains("offending "))return Tr("The host key changed. Stop and verify the fingerprint with the server owner.");
+        if(s.Contains("host key"))return Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.");
+        if(s.Contains("no matching")||s.Contains("unsupported key")||s.Contains("bad key types"))return Tr("SSH algorithm mismatch. Check the SSH client and WSL profile.");
+        if(s.Contains("bad configuration")||s.Contains("bad owner")||s.Contains("config file"))return Tr("Check the SSH configuration file path, format and permissions.");
+        if(s.Contains("unprotected private key")||s.Contains("bad permissions"))return Tr("SSH rejected the key file permissions.");
+        if(s.Contains("identity file")||s.Contains("load key")||s.Contains("invalid format")||s.Contains("signing failed"))return Tr("Choose a private key or unlock it in ssh-agent.");
+        if(s.Contains("permission denied"))return Tr("Sign-in denied. Check the username, key and ssh-agent.");
+        if(s.Contains("python3")||s.Contains("bash: command not found"))return Tr("The server needs Bash and Python 3 to collect metrics.");
+        if(s.Contains("wsl/")||s.Contains("execvpe"))return Tr("Check the WSL distribution and SSH client path.");
+        if(s.Contains("no such file")||s.Contains("not found"))return Tr("SSH could not find a file or command. Check the client, key and profile paths.");
         return null;
     }
     public bool Live=>proc!=null;
@@ -123,7 +124,7 @@ sealed class Feed {
                 });
             }
             busy=true; started=DateTime.UtcNow;timer.Start();
-        }catch{ Stop("Не удалось запустить SSH. Проверьте клиент и настройки."); }
+        }catch{ Stop(Tr("Cannot start SSH. Check your SSH client and settings.")); }
     }
     static void Write(Process p,string text){
         var b=Encoding.UTF8.GetBytes(text);
@@ -134,7 +135,7 @@ sealed class Feed {
     void Request(){
         if(!Live)return;
         if(busy){
-            if((DateTime.UtcNow-started).TotalSeconds>24)Stop("Нет ответа от сервера. Проверьте сеть и подключитесь снова.");
+            if((DateTime.UtcNow-started).TotalSeconds>24)Stop(Tr("Server not responding. Check your network and reconnect."));
             return;
         }
         try{busy=true;started=DateTime.UtcNow;Write(proc,"sample\n");}
@@ -153,7 +154,7 @@ sealed class Feed {
             var data=new JavaScriptSerializer().Deserialize<Row>(line);
             if(!data.ContainsKey("time"))throw new FormatException();
             receive(data);
-        }catch{Stop("Не удалось прочитать показатели. Подключитесь снова.");}
+        }catch{Stop(Tr("Cannot read metrics. Please reconnect."));}
     }
     public void Stop(string message=null){
         if(Stopping)return;
@@ -175,8 +176,8 @@ sealed class Feed {
             }
             if(!ui.HasShutdownStarted)ui.BeginInvoke(new Action(()=>{
                 Stopping=!done;
-                if(!done){report("Завершение SSH пока не подтверждено. Повторный вход заблокирован.");return;}
-                if(message!=null)report(message==Lost?fail:message);
+                if(!done){report(Tr("Waiting for SSH to close before another sign-in."));return;}
+                if(message!=null)report(message==Lost?Tr(fail):message);
             }));
         });
     }

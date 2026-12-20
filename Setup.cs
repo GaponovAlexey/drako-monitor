@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -13,7 +14,7 @@ partial class MonitorWindow {
         var dialog=ConnectionWindow();dialog.Owner=this;dialog.ShowDialog();
     }
     Window ConnectionWindow(){
-        var dialog=new Window{Title="Drako Monitor  ·  Подключение по SSH",Icon=Icon,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+        var dialog=new Window{Title=Tr("Drako Monitor  ·  SSH connection"),Icon=Icon,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(696,SystemParameters.WorkArea.Width),Height=Math.Min(SystemParameters.WorkArea.Height,740),MinWidth=558,MinHeight=440,
             Background=Brushes.White};
         Typography(dialog);
@@ -36,9 +37,9 @@ partial class MonitorWindow {
         var label=field(profile.Label);var host=field(profile.Host);var user=field(profile.User);var port=field(profile.Port);
         var key=field(profile.Wsl?"":profile.Key);var linuxKey=field(profile.Wsl?profile.Key:"");var known=field(profile.KnownHosts);var database=field(profile.Database);var role=field(profile.Role);var pgPort=field(profile.PgPort);
         var distro=field(profile.Distro);var client=field(profile.Client);var config=field(profile.Config);var timerName=field(profile.Timer);
-        var sudo=Option("Читать статистику через sudo без запроса пароля",profile.Sudo);
-        var wsl=Option("Использовать SSH из WSL",profile.Wsl);
-        var agent=Option("Использовать ssh-agent или стандартные ключи",profile.Host!=""&&!profile.Wsl&&profile.Key=="");
+        var sudo=Option(Tr("Read metrics with passwordless sudo"),profile.Sudo);
+        var wsl=Option(Tr("Use SSH in WSL"),profile.Wsl);
+        var agent=Option(Tr("Use ssh-agent or default keys"),profile.Host!=""&&!profile.Wsl&&profile.Key=="");
         var systems=Profile.LinuxSystems();
         var saved=Profile.Saved();
         var note=help(connectError);note.Foreground=Paint(Red);note.Margin=new Thickness(0,0,0,10);
@@ -48,34 +49,34 @@ partial class MonitorWindow {
         var systemChoices=new WrapPanel{Margin=new Thickness(6,5,0,0)};
         if(systems.Length>1)foreach(var name in systems)
             systemChoices.Children.Add(Btn(name,()=>distro.Text=name,true));
-        var systemDetails=Stack(systemChoices,Columns(2,input("Дистрибутив WSL",distro),input("Клиент SSH в Linux",client)),
-            input("Путь к профилю SSH в Linux",config),input("Файл известных серверов, если свой",known));
-        var options=group("Порт, название и WSL","Службы",Stack(Columns(2,input("Порт SSH",port),input("Название сервера",label)),wsl,systemDetails));
+        var systemDetails=Stack(systemChoices,Columns(2,input(Tr("WSL distribution"),distro),input(Tr("Linux SSH client"),client)),
+            input(Tr("Linux SSH config path"),config),input(Tr("Custom known hosts file"),known));
+        var options=group(Tr("Port, name and WSL"),Tr("Services"),Stack(Columns(2,input(Tr("SSH port"),port),input(Tr("Server name"),label)),wsl,systemDetails));
         void BrowseKey(){
             bool inside=wsl.IsChecked==true;
-            var open=new OpenFileDialog{Title="Выберите закрытый ключ OpenSSH",CheckFileExists=true,Multiselect=false,
+            var open=new OpenFileDialog{Title=Tr("Select an OpenSSH private key"),CheckFileExists=true,Multiselect=false,
                 InitialDirectory=inside?@"\\wsl.localhost\":Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".ssh")};
             if(open.ShowDialog(dialog)!=true)return;
             var path=open.FileName;
             if(Profile.LooksLikeConfig(path)){
-                Notice(saved.Host!=""?"Это файл настроек. Выберите сохранённый сервер выше или укажите закрытый ключ.":"Это файл настроек SSH. Выберите закрытый ключ. Для профиля WSL откройте дополнительные настройки.");return;
+                Notice(saved.Host!=""?Tr("This is a configuration file. Select a saved server above or choose a private key."):Tr("This is an SSH configuration file. Choose a private key or open WSL settings."));return;
             }
             if(path.EndsWith(".pub",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".age",StringComparison.OrdinalIgnoreCase)){
-                Notice("Для входа нужен закрытый ключ OpenSSH. Файл .pub или .age не подходит.");return;
+                Notice(Tr("Choose an OpenSSH private key. You cannot use a .pub or .age file."));return;
             }
             var loc=Regex.Match(path,@"^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)\\(.+)$",RegexOptions.IgnoreCase);
             if(loc.Success){
                 distro.Text=loc.Groups[1].Value;linuxKey.Text="/"+loc.Groups[2].Value.Replace('\\','/');
                 config.Clear();wsl.IsChecked=true;
-            }else if(inside){Notice("Выберите ключ внутри WSL или отключите WSL для файла Windows.");return;}
+            }else if(inside){Notice(Tr("Choose a key inside WSL or disable WSL for a Windows file."));return;}
             else{key.Text=path;agent.IsChecked=false;}
             Notice("");
         }
-        var pick=Btn("Выбрать ключ",BrowseKey,true);pick.Height=41;pick.Margin=new Thickness(10,0,0,0);
+        var pick=Btn(Tr("Choose key"),BrowseKey,true);pick.Height=41;pick.Margin=new Thickness(10,0,0,0);
         var pathBox=new Grid();pathBox.Children.Add(key);pathBox.Children.Add(linuxKey);
-        var keyInput=input("Закрытый ключ OpenSSH",Pair(pathBox,pick));
-        var keyHint=help("Ключ остаётся на устройстве. Если он защищён паролем, сначала разблокируйте его в ssh-agent.");
-        var method=Heading("Вход по ключу","key",15);method.Margin=new Thickness(8,18,8,0);
+        var keyInput=input(Tr("OpenSSH private key"),Pair(pathBox,pick));
+        var keyHint=help(Tr("The key stays on this device. Unlock encrypted keys in ssh-agent first."));
+        var method=Heading(Tr("Key authentication"),"key",15);method.Margin=new Thickness(8,18,8,0);
         var access=Stack(method,keyInput,agent,keyHint);
         void Mode(){
             bool use=wsl.IsChecked==true;
@@ -86,18 +87,18 @@ partial class MonitorWindow {
             linuxKey.Visibility=systemDetails.Visibility=use?Visibility.Visible:Visibility.Collapsed;
             key.IsEnabled=agent.IsChecked!=true;
             keyInput.Visibility=byProfile?Visibility.Collapsed:Visibility.Visible;
-            keyHint.Text=byProfile?"Пользователь и ключ берутся из профиля SSH. Укажите имя сервера из этого профиля.":
-                "Ключ остаётся на устройстве. Ключ с паролем сначала разблокируйте в ssh-agent.";
-            portSummary.Text=(use?"WSL  ·  "+distro.Text:"OpenSSH Windows")+(byProfile?"  ·  Профиль SSH":"  ·  Порт "+port.Text);
+            keyHint.Text=byProfile?Tr("The SSH profile supplies the user and key. Enter your server alias."):
+                Tr("Your key stays on this device. Unlock it in ssh-agent first if encrypted.");
+            portSummary.Text=(use?"WSL  ·  "+distro.Text:"OpenSSH Windows")+(byProfile?( "  "+Tr("·  SSH profile")):( "  "+Tr("·  Port")+" ")+port.Text);
         }
         wsl.Checked+=(s,e)=>Mode();wsl.Unchecked+=(s,e)=>Mode();agent.Checked+=(s,e)=>Mode();agent.Unchecked+=(s,e)=>Mode();
         config.TextChanged+=(s,e)=>Mode();port.TextChanged+=(s,e)=>Mode();distro.TextChanged+=(s,e)=>{
             if(wsl.IsChecked==true)portSummary.Text="WSL  ·  "+distro.Text;
         };Mode();
-        var advanced=group("PostgreSQL и резервные копии","PostgreSQL",
-            Stack(Columns(3,input("База",database),input("Роль",role),input("Порт базы",pgPort)),
-            help("Если база одна, монитор выберет её сам. Для статистики нужен psql на сервере."),
-            input("Таймер копирования без .timer",timerName),sudo,help("Включайте sudo только на доверенном сервере с уже настроенными правами.")));
+        var advanced=group(Tr("PostgreSQL and backups"),"PostgreSQL",
+            Stack(Columns(3,input(Tr("Database"),database),input(Tr("Role"),role),input(Tr("Database port"),pgPort)),
+            help(Tr("A single database is selected automatically. Statistics require psql on the server.")),
+            input(Tr("Backup timer without .timer"),timerName),sudo,help(Tr("Only enable sudo on a trusted server with existing permissions."))));
         void SplitAddress(){
             var m=Regex.Match(host.Text.Trim(),@"^(?:ssh\s+)?(?:([a-zA-Z0-9_][a-zA-Z0-9_.-]*)@)?(\[[a-fA-F0-9:]+\]|[a-zA-Z0-9_.-]+)(?::([0-9]{1,5}))?$");
             if(!m.Success)return;
@@ -113,35 +114,35 @@ partial class MonitorWindow {
                 Distro=use?distro.Text.Trim():"",Client=use?client.Text.Trim():"",Config=use?config.Text.Trim():"",
                 Key=use?(config.Text.Trim()==""?linuxKey.Text.Trim():""):(agent.IsChecked==true?"":key.Text.Trim()),KnownHosts=use?known.Text.Trim():"",Role=role.Text.Trim(),PgPort=pgPort.Text.Trim(),Database=database.Text.Trim(),
                 Timer=timerName.Text.Trim(),Period=selectedPeriod,Sudo=sudo.IsChecked==true};
-            if(use&&p.Distro==""){options.IsExpanded=true;throw new Exception("Не удалось определить WSL. Укажите дистрибутив вручную.");}
-            if(p.Host=="")throw new Exception("Введите адрес, выберите сохранённый сервер или откройте файл подключения.");
-            if(p.User==""&&p.Config=="")throw new Exception("Укажите пользователя SSH или вставьте адрес в виде user@server.");
-            if(!use&&p.Key==""&&agent.IsChecked!=true)throw new Exception("Выберите файл ключа или включите ssh-agent.");
+            if(use&&p.Distro==""){options.IsExpanded=true;throw new Exception(Tr("Cannot detect WSL. Enter the distribution manually."));}
+            if(p.Host=="")throw new Exception(Tr("Enter an address, select a saved server or open a profile."));
+            if(p.User==""&&p.Config=="")throw new Exception(Tr("Enter an SSH username or paste user@server."));
+            if(!use&&p.Key==""&&agent.IsChecked!=true)throw new Exception(Tr("Select a key file or enable ssh-agent."));
             p.Validate();if(!forExport)p.Command();return p;
         }
-        var trust=Btn("Сверить ключ сервера",()=>{
+        var trust=Btn(Tr("Verify host key"),()=>{
             try{
                 var p=Read();
-                if(MessageBox.Show(dialog,"В окне OpenSSH сравните отпечаток с данными от владельца сервера. Подтвердите только при совпадении. Будет выполнен отдельный вход с немедленным выходом.","Доверие серверу",MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK)return;
+                if(MessageBox.Show(dialog,Tr("Compare the fingerprint in OpenSSH with the server owner. Confirm only an exact match. This opens and closes a separate connection."),Tr("Trust this server"),MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK)return;
                 Process.Start(p.Command(true)).Dispose();
             }catch(Exception ex){Notice(ex.Message);}
         },true);
-        var top=Line(Brand(44,new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/images/ssh.png"))),Stack(T("Подключение по SSH",22,Ink,true),
-            T(Profile.FirstRun?"Пробный вход без изменения сохранённых настроек":"Мониторинг Linux и PostgreSQL",12,Muted)));
+        var top=Line(Brand(44,new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/images/ssh.png"))),Stack(T(Tr("SSH connection"),22,Ink,true),
+            T(Profile.FirstRun?Tr("Try a connection without changing saved settings"):Tr("Linux and PostgreSQL monitoring"),12,Muted)));
         top.Margin=new Thickness(8,2,8,16);
-        System.Windows.Automation.AutomationProperties.SetName(key,"Закрытый ключ OpenSSH");
-        System.Windows.Automation.AutomationProperties.SetName(linuxKey,"Путь к ключу в Linux");
-        var manual=Stack(Columns(2,input("Адрес сервера",host),input("Пользователь SSH",user)),
-            help("Или вставьте в адрес готовую строку, например ssh user@server."),access,
+        System.Windows.Automation.AutomationProperties.SetName(key,Tr("OpenSSH private key"));
+        System.Windows.Automation.AutomationProperties.SetName(linuxKey,Tr("Linux key path"));
+        var manual=Stack(Columns(2,input(Tr("Server address"),host),input(Tr("SSH username"),user)),
+            help(Tr("You can also paste a command such as ssh user@server.")),access,
             options,advanced);
         var choices=Stack();var review=Stack();review.Visibility=Visibility.Collapsed;
-        var title=Heading("Новый сервер",profile.Host==""?"new":"Сервер",15);title.Margin=new Thickness(8,7,8,0);
+        var title=Heading(Tr("New server"),profile.Host==""?"new":Tr("Server"),15);title.Margin=new Thickness(8,7,8,0);
         var form=Stack(choices,Pair(title,portSummary),manual);
         var scroller=Scroller(new Thickness(20,20,20,10));
         bool chosen=false,fromFile=false;
         void Edit(){
             chosen=false;form.Visibility=Visibility.Visible;review.Visibility=Visibility.Collapsed;
-            ((TextBlock)title.Children[1]).Text=host.Text==""?"Новый сервер":"Параметры сервера";
+            ((TextBlock)title.Children[1]).Text=host.Text==""?Tr("New server"):Tr("Server settings");
             if(dialog.IsLoaded&&dialog.WindowState==WindowState.Normal&&dialog.Height<600){
                 double h=Math.Min(SystemParameters.WorkArea.Height,740);dialog.Top=Math.Max(SystemParameters.WorkArea.Top,dialog.Top-(h-dialog.Height)/2);dialog.Height=h;
             }
@@ -159,20 +160,20 @@ partial class MonitorWindow {
             if(p.Host==""){Edit();return;}
             chosen=true;form.Visibility=Visibility.Collapsed;review.Visibility=Visibility.Visible;
             review.Children.Clear();
-            var summary=Facts("Сервер","Адрес или имя",p.Host,"Пользователь",p.User==""?"Из профиля SSH":p.User,
-                "Подключение",portSummary.Text,"Вход",p.Config!=""?"Ключ из профиля":p.Key!=""?"Файл ключа":"ssh-agent или стандартный ключ",
-                "Чтение через sudo",p.Sudo?"Разрешено":"Выключено");
+            var summary=Facts(Tr("Server"),Tr("Address or alias"),p.Host,Tr("User"),p.User==""?Tr("From SSH profile"):p.User,
+                Tr("Connection"),portSummary.Text,Tr("In"),p.Config!=""?Tr("Key from profile"):p.Key!=""?Tr("Key file"):Tr("ssh-agent or default key"),
+                Tr("Read with sudo"),p.Sudo?Tr("Enabled"):Tr("Disabled"));
             summary.Background=Paint(Bg);summary.Effect=null;
             review.Children.Add(summary);
             if(imported){
                 string source=p.Wsl?p.Client+"  ·  "+(p.Config!=""?p.Config:p.Key):
-                    p.Key!=""?p.Key:"Стандартные ключи OpenSSH";
-                review.Children.Add(help("Проверьте сервер и файлы перед входом. Открывайте только свои профили."));
+                    p.Key!=""?p.Key:Tr("Default OpenSSH keys");
+                review.Children.Add(help(Tr("Check the server and files before connecting. Only open your own profiles.")));
                 review.Children.Add(help(source));
-                if(p.Wsl&&!Array.Exists(systems,s=>s==p.Distro))Notice("Дистрибутив не найден. Установите WSL или выберите доступный дистрибутив через «Изменить».");
-                else if(!p.Wsl&&p.Key!=""&&!File.Exists(p.Key))Notice("Ключа рядом с профилем нет. Нажмите «Изменить» и выберите ключ на этом ПК.");
+                if(p.Wsl&&!Array.Exists(systems,s=>s==p.Distro))Notice(Tr("Distribution not found. Install WSL or edit the connection to select another distribution."));
+                else if(!p.Wsl&&p.Key!=""&&!File.Exists(p.Key))Notice(Tr("Key missing next to the profile. Select Edit and choose a key on this PC."));
             }
-            var edit=Btn("Изменить",Edit,true);edit.HorizontalAlignment=HorizontalAlignment.Left;edit.Margin=new Thickness(8,6,8,4);
+            var edit=Btn(Tr("Edit"),Edit,true);edit.HorizontalAlignment=HorizontalAlignment.Left;edit.Margin=new Thickness(8,6,8,4);
             review.Children.Add(edit);scroller.ScrollToHome();
             double target=imported?666:548;
             if(dialog.WindowState==WindowState.Normal&&dialog.Height>target){
@@ -184,45 +185,45 @@ partial class MonitorWindow {
             b.Content=Heading(caption,"saved",13,Teal);((Grid)b.Content).Margin=new Thickness(0);
             System.Windows.Automation.AutomationProperties.SetName(b,caption);return b;
         }
-        var openProfile=Btn("Открыть профиль",()=>{
-            var pickFile=new OpenFileDialog{Title="Открыть профиль Drako Monitor",Filter=Portable.Filter,CheckFileExists=true};
+        var openProfile=Btn(Tr("Open profile"),()=>{
+            var pickFile=new OpenFileDialog{Title=Tr("Open Drako Monitor profile"),Filter=Portable.Filter,CheckFileExists=true};
             if(pickFile.ShowDialog(dialog)!=true)return;
             try{Fill(Portable.Load(pickFile.FileName,systems),true);}
             catch(FormatException ex){Notice(ex.Message);}
-            catch{Notice("Не удалось открыть профиль. Проверьте файл и доступ к диску.");}
+            catch{Notice(Tr("Cannot open profile. Check the file and disk permissions."));}
         },true);
         openProfile.Margin=new Thickness(8,2,8,8);openProfile.Height=46;
         if(saved.Host!=""){
-            choices.Children.Add(Pair(Shortcut(saved,"Сохранённый сервер  ·  "+saved.Host),openProfile));
+            choices.Children.Add(Pair(Shortcut(saved,(Tr("Saved server  ·")+"  ")+saved.Host),openProfile));
         }else choices.Children.Add(openProfile);
-        var exportProfile=Btn("Сохранить профиль",()=>{
+        var exportProfile=Btn(Tr("Save profile"),()=>{
             try{
                 var p=Read(true);
-                var file=new SaveFileDialog{Title="Сохранить настройки без ключей",Filter=Portable.Filter,DefaultExt=".drakomonitor",
+                var file=new SaveFileDialog{Title=Tr("Save settings without keys"),Filter=Portable.Filter,DefaultExt=".drakomonitor",
                     FileName="Server.drakomonitor",AddExtension=true,OverwritePrompt=false};
                 if(file.ShowDialog(dialog)!=true)return;
-                if(File.Exists(file.FileName)){Notice("Такой файл уже есть. Выберите другое имя.");return;}
+                if(File.Exists(file.FileName)){Notice(Tr("File already exists. Choose a different name."));return;}
                 Portable.Save(p,file.FileName);
-                Notice("");MessageBox.Show(dialog,"Профиль сохранён. В нём есть параметры сервера и базы. Не публикуйте его. Ключи остались на месте.","Drako Monitor",MessageBoxButton.OK,MessageBoxImage.Information);
-            }catch(IOException){Notice("Не удалось записать профиль. Проверьте имя и место на диске.");}
+                Notice("");MessageBox.Show(dialog,Tr("Profile saved with server and database settings. Keep it private. Keys were not copied."),"Drako Monitor",MessageBoxButton.OK,MessageBoxImage.Information);
+            }catch(IOException){Notice(Tr("Cannot save profile. Check the file name and disk space."));}
             catch(Exception ex){Notice(ex.Message);}
         },true);
         exportProfile.HorizontalAlignment=HorizontalAlignment.Left;exportProfile.Margin=new Thickness(8,6,8,4);
-        var transfer=group("Перенос на другой ПК","saved",Stack(
-            help("Сохранённый сервер доступен только в этой учётной записи Windows. Сохраните файл на флешку и выберите «Открыть профиль» на другом ПК."),
-            help("Ключи и история остаются на месте. Для WSL заранее настройте клиент и файлы SSH на новом компьютере."),exportProfile));
+        var transfer=group(Tr("Move to another PC"),"saved",Stack(
+            help(Tr("Saved connections belong to this Windows account. Save a profile to a USB drive and open it on another PC.")),
+            help(Tr("Keys and history stay here. Set up WSL and SSH files on the new PC first.")),exportProfile));
         var aliases=Profile.WindowsHosts();
         if(aliases.Length>0){
             var list=Stack();
             foreach(var p in aliases)list.Children.Add(Shortcut(p,p.Label+"   ·   "+p.User+"@"+p.Host));
-            choices.Children.Add(group("Серверы из OpenSSH Windows","hosts",list));
+            choices.Children.Add(group(Tr("Windows OpenSSH servers"),"hosts",list));
         }
-        var verify=group("Проверка сервера при первом входе","Безопасность",
-            Stack(help("Если подключаетесь впервые, сверьте отпечаток с владельцем сервера перед подтверждением."),trust));
+        var verify=group(Tr("First connection verification"),Tr("Security"),
+            Stack(help(Tr("Verify the fingerprint with the server owner before accepting it.")),trust));
         trust.HorizontalAlignment=HorizontalAlignment.Left;trust.Margin=new Thickness(8,7,8,4);
-        verify.IsExpanded=connectError.Contains("ключ сервера");
+        verify.IsExpanded=connectError==Tr("The host key changed. Stop and verify the fingerprint with the server owner.") || connectError==Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.");
         var content=Stack(top,form,review,verify,transfer);
-        var save=Btn(profile.Host==""||connectError!=""?"Войти по SSH":"Сохранить",async ()=>{
+        var save=Btn(profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),async ()=>{
             try{
                 bool connect=profile.Host==""||connectError!=""||chosen;
                 var p=Read();
@@ -238,10 +239,10 @@ partial class MonitorWindow {
             }catch(Exception ex){if(!dialog.IsVisible)return;if(chosen)Edit();Notice(ex.Message);}
         },false,true);
         if(profile.Host!=""){
-            review.IsVisibleChanged+=(s,e)=>save.Content=chosen||connectError!=""?"Войти по SSH":"Сохранить";
+            review.IsVisibleChanged+=(s,e)=>save.Content=chosen||connectError!=""?Tr("Connect via SSH"):Tr("Save");
         }
-        var cancel=Btn("Отмена",()=>dialog.Close());cancel.IsCancel=true;
-        var reset=Btn("Новый сервер",()=>Fill(new Profile()));
+        var cancel=Btn(Tr("Cancel"),()=>dialog.Close());cancel.IsCancel=true;
+        var reset=Btn(Tr("New server"),()=>Fill(new Profile()));
         reset.Visibility=profile.Host==""?Visibility.Hidden:Visibility.Visible;reset.HorizontalAlignment=HorizontalAlignment.Left;
         review.IsVisibleChanged+=(s,e)=>reset.Visibility=chosen||profile.Host!=""?Visibility.Visible:Visibility.Hidden;
         var actions=Stack(note,Pair(reset,Line(cancel,save)));actions.Margin=new Thickness(28,10,26,20);

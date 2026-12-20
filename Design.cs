@@ -6,56 +6,10 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 
 partial class MonitorWindow {
-    static readonly FontFamily Inter=new FontFamily(new Uri("pack://application:,,,/"),"./fonts/#Inter, Inter, Segoe UI");
-    // A full-size transparent hit area surrounds the slim thumb on both vertical viewers.
-    static readonly Lazy<Style> verticalBar=new Lazy<Style>(()=>(Style)System.Windows.Markup.XamlReader.Parse(@"
-<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
-       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>
-  <Style.Resources>
-    <ControlTemplate x:Key='PageArea' TargetType='RepeatButton'>
-      <Border Background='Transparent'/>
-    </ControlTemplate>
-    <ControlTemplate x:Key='Grip' TargetType='Thumb'>
-      <Border Background='Transparent' Padding='0,2'>
-        <Border x:Name='pill' Width='5' Background='#94B5B9' CornerRadius='4'/>
-      </Border>
-      <ControlTemplate.Triggers>
-        <Trigger Property='IsMouseOver' Value='True'>
-          <Setter TargetName='pill' Property='Width' Value='8'/>
-          <Setter TargetName='pill' Property='Background' Value='#309D94'/>
-        </Trigger>
-        <Trigger Property='IsDragging' Value='True'>
-          <Setter TargetName='pill' Property='Width' Value='8'/>
-          <Setter TargetName='pill' Property='Background' Value='#00796F'/>
-        </Trigger>
-      </ControlTemplate.Triggers>
-    </ControlTemplate>
-  </Style.Resources>
-  <Setter Property='Focusable' Value='False'/>
-  <Style.Triggers>
-    <Trigger Property='Orientation' Value='Vertical'>
-      <Setter Property='Width' Value='16'/>
-      <Setter Property='Template'>
-        <Setter.Value>
-          <ControlTemplate TargetType='ScrollBar'>
-            <Track x:Name='PART_Track' Orientation='Vertical' IsDirectionReversed='True'>
-              <Track.DecreaseRepeatButton>
-                <RepeatButton Template='{StaticResource PageArea}' Command='ScrollBar.PageUpCommand' Focusable='False'/>
-              </Track.DecreaseRepeatButton>
-              <Track.Thumb><Thumb Template='{StaticResource Grip}'/></Track.Thumb>
-              <Track.IncreaseRepeatButton>
-                <RepeatButton Template='{StaticResource PageArea}' Command='ScrollBar.PageDownCommand' Focusable='False'/>
-              </Track.IncreaseRepeatButton>
-            </Track>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Trigger>
-  </Style.Triggers>
-</Style>"));
+    static readonly Lazy<FontFamily> bundledFont=new Lazy<FontFamily>(()=>new FontFamily(new Uri("pack://application:,,,/"),"./fonts/#Inter, Inter, Segoe UI"));
+    static FontFamily Inter=>bundledFont.Value;
     static ScrollViewer Scroller(Thickness padding=new Thickness()){
-        var view=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=padding};
-        if(!SystemParameters.HighContrast)view.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)]=verticalBar.Value;
+        var view=new ScrollViewer{VerticalScrollBarVisibility=SystemParameters.HighContrast?ScrollBarVisibility.Auto:ScrollBarVisibility.Hidden,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=padding,PanningMode=System.Windows.Controls.PanningMode.VerticalOnly};
         return view;
     }
     static void Typography(Window w){
@@ -67,17 +21,17 @@ partial class MonitorWindow {
     }
     static FrameworkElement Symbol(string id,double size,string color=Teal){
         string main,detail=null;
-        switch(id){
-            case "Сводка":main="M3 3H10V12H3Z M14 3H21V8H14Z M14 12H21V21H14Z";detail="M3 16H10V21H3Z";break;
+        switch(Loc.English(id)){
+            case "Overview":main="M3 3H10V12H3Z M14 3H21V8H14Z M14 12H21V21H14Z";detail="M3 16H10V21H3Z";break;
             case "saved":main="M4 5H8L11 8H20Q22 8 22 10V18Q22 20 20 20H4Q2 20 2 18V7Q2 5 4 5Z";detail="M9 14L11 16 16 11";break;
             case "hosts":main="M3 5H21V13H3Z M12 13V18 M4 18H20 M4 18V21 M20 18V21";detail="M7 9H9";break;
             case "new":main="M3 5H21V12H3Z M7 8.5H9 M3 16H11V20H3Z";detail="M17.5 15V22 M14 18.5H21";break;
-            case "Сервер":main="M4 3H20Q21 3 21 5V9Q21 10 20 10H4Q3 10 3 9V4Q3 3 4 3Z M4 14H20Q21 14 21 15V20Q21 21 20 21H4Q3 21 3 20V15Q3 14 4 14Z M7 6.5H10 M7 17.5H10";detail="M17 6.5H17.4 M17 17.5H17.4";break;
+            case "Server":main="M4 3H20Q21 3 21 5V9Q21 10 20 10H4Q3 10 3 9V4Q3 3 4 3Z M4 14H20Q21 14 21 15V20Q21 21 20 21H4Q3 21 3 20V15Q3 14 4 14Z M7 6.5H10 M7 17.5H10";detail="M17 6.5H17.4 M17 17.5H17.4";break;
             case "PostgreSQL":main="M4 6C4 1.5 20 1.5 20 6S4 10.5 4 6V18C4 22.5 20 22.5 20 18V6";detail="M4 12C4 16.5 20 16.5 20 12";break;
-            case "Таблицы":main="M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 14.5H21 M10 9V20";detail="M3 9H21";break;
-            case "Запросы":main="M7 6L2 12 7 18 M17 6L22 12 17 18";detail="M14 3L10 21";break;
-            case "Службы":main="M3 7H6 M12 7H21 M3 17H12 M18 17H21 M6 7A3 3 0 1 0 12 7A3 3 0 1 0 6 7";detail="M12 17A3 3 0 1 0 18 17A3 3 0 1 0 12 17";break;
-            case "Безопасность":main="M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z";detail="M8.5 11.5L11 14 16 9";break;
+            case "Tables":main="M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 14.5H21 M10 9V20";detail="M3 9H21";break;
+            case "Queries":main="M7 6L2 12 7 18 M17 6L22 12 17 18";detail="M14 3L10 21";break;
+            case "Services":main="M3 7H6 M12 7H21 M3 17H12 M18 17H21 M6 7A3 3 0 1 0 12 7A3 3 0 1 0 6 7";detail="M12 17A3 3 0 1 0 18 17A3 3 0 1 0 12 17";break;
+            case "Security":main="M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z";detail="M8.5 11.5L11 14 16 9";break;
             case "key":main="M9 12A6.5 6.5 0 1 1 12 15L6 21H3V17Z";detail="M16 8H16.4";break;
             case "cpu":main="M5 5H19V19H5Z M9 2V5 M15 2V5 M9 19V22 M15 19V22 M2 9H5 M2 15H5 M19 9H22 M19 15H22";detail="M9 9H15V15H9Z";break;
             case "ram":main="M2 6H22V17H2Z M5 17V20 M9 17V20 M15 17V20 M19 17V20";detail="M7 10V13 M12 10V13 M17 10V13";break;
@@ -101,21 +55,21 @@ partial class MonitorWindow {
         return new Viewbox{Child=grid,Width=size,Height=size,VerticalAlignment=VerticalAlignment.Center};
     }
     static string Topic(string title){
-        switch(title.Split('·')[0].Trim()){
-            case "Процессор":case "Нагрузка по процессам":return "cpu";
-            case "Оперативная память":case "Память":case "Память и сеть":case "Кэш PostgreSQL":return "ram";
-            case "Системный диск":case "Диск":return "disk";
-            case "База PostgreSQL":case "Размер базы":case "Кластер PostgreSQL":case "PostgreSQL":return "PostgreSQL";
-            case "Журнал и временные файлы":case "Резервные копии":case "Очередь очистки":return "archive";
-            case "Сеть":case "Чтение и запись":case "Подключения к базе":return "network";
-            case "Среднее время":case "За последний интервал":return "clock";
-            case "Транзакции":case "Вызовы":return "transactions";
-            case "Изменённые строки":case "Крупные таблицы":case "Живые строки":case "Устаревшие версии":return "Таблицы";
-            case "Сеансы кластера":case "Сеансы базы":case "Успешные входы":case "Последние входы по SSH":return "users";
-            case "Контейнеры":return "box";
-            case "Запросы с наибольшим общим временем":case "Варианты запросов":case "Веб-запросы":return "Запросы";
-            case "Отказы SSH":return "blocked";
-            case "События DDoS":case "Защита от DDoS":return "Безопасность";
+        switch(Loc.English(title.Split('·')[0].Trim())){
+            case "CPU":case "Processes":return "cpu";
+            case "Physical memory":case "Memory":case "Memory and network":case "PostgreSQL cache":return "ram";
+            case "System disk":case "Disk":return "disk";
+            case "PostgreSQL database":case "Database size":case "PostgreSQL cluster":case "PostgreSQL":return "PostgreSQL";
+            case "WAL and temporary files":case "Backups":case "Vacuum queue":return "archive";
+            case "Network":case "Reads and writes":case "Database connections":return "network";
+            case "Average time":case "Last interval":return "clock";
+            case "Transactions":case "Calls":return "transactions";
+            case "Modified rows":case "Largest tables":case "Live rows":case "Dead tuples":return "Tables";
+            case "Cluster sessions":case "Database sessions":case "Successful logins":case "Recent SSH logins":return "users";
+            case "Containers":return "box";
+            case "Queries by total time":case "Distinct queries":case "Web requests":return "Queries";
+            case "Failed SSH logins":return "blocked";
+            case "DDoS events":case "DDoS protection":return "Security";
             default:return title;
         }
     }

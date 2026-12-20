@@ -1,37 +1,35 @@
-Drako Monitor • Windows 10/11 x64
+## Connect your first server
 
-Первый запуск
-1. На ПК нужен клиент OpenSSH Windows или уже настроенный профиль SSH в WSL. На Linux нужны Bash и Python 3.8 или новее. Отдельную службу ставить не требуется.
-2. Выберите сохранённый сервер или сервер из списка OpenSSH Windows. Проверьте выбранный сервер перед входом. Программа показывает только простые записи Windows из файла .ssh/config.
-Для нового подключения введите адрес и пользователя или вставьте в поле адреса ssh user@server. Можно указать порт в виде user@server:2222. Выберите закрытый ключ или включите вход через ssh-agent. Ключ с паролем сначала разблокируйте через ssh-add.
-В разделе «Порт, название и WSL» можно выбрать Linux. Проверьте автоматически выбранный дистрибутив и клиент SSH. Для готового профиля введите имя сервера из профиля и путь к файлу настроек в Linux. Файл настроек в поле ключа не подходит.
-3. Если сервер новый, откройте «Проверка сервера при первом входе» и нажмите «Сверить ключ сервера». Подтвердите отпечаток в окне OpenSSH только после независимого сравнения с данными владельца сервера. Это отдельный вход с немедленным выходом.
-4. Нажмите «Войти по SSH». Если войти не удалось, нажмите «Исправить вход». Проверьте подсказку и исправьте заполненные поля. Включайте sudo только для доверенного сервера с подходящими правами. Для базового мониторинга достаточно обычного пользователя Linux.
-5. Для PostgreSQL 14 и новее нужен psql на сервере и доступ к локальной базе. Если база одна, монитор попробует выбрать её автоматически. Если баз несколько, укажите нужную в настройках. Для статистики запросов нужно pg_stat_statements. Монитор не устанавливает расширений и не меняет права.
+1. Use Windows 10 or 11 x64 with .NET Framework 4.8 and the OpenSSH client. The Linux server needs Bash, Python 3.8 or newer, procfs and sysfs. Use an account with only the permissions you need.
+2. Choose **Set up SSH**. Paste `monitor@server.example` or enter the host and SSH username separately. Adjust the port under **Port, name and WSL** if needed.
+3. Choose an OpenSSH **private key** on your PC. Do not select the .pub file or the SSH configuration file. For an encrypted key, unlock it with ssh-agent first. You can also select **Use ssh-agent or default keys**.
+4. For an unfamiliar server, expand **First connection verification** and choose **Verify host key**. Compare the fingerprint with the owner through a trusted channel. Stop if it differs. Verification opens a separate short session.
+5. Choose **Connect via SSH**. Rates appear after the second sample. **Disconnect** ends the session. The app does not reconnect in a loop.
 
-Графики обновляются раз в 10 секунд. После входа для расчёта скорости нужны два замера. Выберите 5 или 15 минут, 1, 6 или 24 часа. Наведение на график показывает значения. Промежутки без связи оставлены пустыми. Дневные архивы листаются кнопками «Раньше» и «Позже». Файлы по дням ведутся в UTC, время замеров показано на этом ПК.
+For PostgreSQL, install psql on the remote host. Configure a local database role that can read the statistics you need. When more than one database is found, select one under **PostgreSQL and backups**. Query IDs require pg_stat_statements.
 
-Сводка — загрузка процессора, память, место, база, сеть, диск и транзакции.
-Сервер — нагрузка, подкачка, потоки, сеть, операции диска и 12 групп процессов. Указана память крупнейшего процесса в группе.
-PostgreSQL — сеансы, блокировки, кэш, строки, журнал, очистка и временные файлы. Часть счётчиков накоплена с последнего сброса статистики. В число транзакций входят и сами замеры.
-Таблицы — оценка числа строк, крупные таблицы, индексы, очистка. Размер проверяется у 40 кандидатов по оценке страниц. Обновление раз в две минуты.
-Запросы — 12 самых затратных по общему времени, без текста запросов и параметров. Номер позволяет сопоставить запрос со статистикой PostgreSQL. Обновление раз в минуту.
-Службы — контейнеры, веб-сервер, состояние таймера и результат службы копирования, возраст архива журнала. Это не проверка восстановления данных из копии. Данные системных служб обновляются раз в 30 секунд. В контейнерах 100 % соответствует одному ядру. Остановленные старые копии показаны отдельно после работающих.
-Прочерк означает отсутствие данных. При смене файла журнала Nginx или большом приросте журнала интервал пропускается.
+Select a chart range from 5 minutes to 24 hours. Use **Earlier** to browse saved days and **Current metrics** to return. Tables, Queries and Services always show the live connection. Opening them exits the archive. Scroll with a wheel, touchpad, touch or keyboard. High contrast mode keeps the system scrollbar.
 
-Безопасность — удачные входы по SSH и отказы по журналу за 24 часа, до 5 000 последних записей. В таблице видны до 25 последних входов. Один логин может использоваться несколькими людьми. Для чтения журнала нужны права. Если журнал недоступен, значение неизвестно. Всплески сайта от 100 запросов в секунду не означают DDoS. В отдельном отчёте OVHcloud Canada видны события защиты за 24 часа по указанному IPv4. Для запроса нужен временный токен OVHcloud только с правом чтения событий VAC. Он не сохраняется на диск. Отчёт обновляется вручную и относится к моменту запроса.
+## Language
 
-«Отключить» завершает SSH. Автоматического входа после разрыва или запуска нет. Кнопка «Войти по SSH» открывает новый сеанс. Каждое подключение может вызвать уведомление о входе. Значок «В сети» подтверждает получение данных от сервера.
+Use the two-letter button at the top right to switch without ending SSH. The initial language follows Windows, with English as the fallback. Available languages are English, Russian, Ukrainian, Polish, Spanish, German, French, Portuguese, Italian and Simplified Chinese. Some translations are machine-assisted. Corrections are welcome in `languages.tsv`.
 
-Для отдельного первого запуска используйте параметр --first-run. В этом режиме можно заново заполнить поля или выбрать сохранённый сервер. Обычное подключение останется без изменений. История хранится отдельно.
+## Move to another PC
 
-Настройки и числовая история сохраняются в личной папке Windows на ПК. Имена вошедших, их адреса и подробные списки в кэш не попадают. История сохраняется до ручного сброса с подтверждением при отключённом SSH. Профиль соединения один. При смене сервера прежние данные сохраняются отдельно. Для разных баз указывайте разные имена и адреса. Сама программа не содержит ваших настроек или ключей.
+Under **Move to another PC**, select **Save profile**. On the new PC, choose **Open profile** and review the host, files and sudo setting. A .drakomonitor file contains plain-text connection metadata. Keep it private. It contains no private key material or history. For a Windows key, provide the key separately next to the profile or choose its local path. For WSL, provision the SSH client and matching files in the Linux user's .ssh directory first. Only load trusted profiles.
 
-Другой компьютер
-1. На исходном ПК откройте «Настройки» после отключения. В разделе «Перенос на другой ПК» выберите «Сохранить профиль». Можно сохранить его на флешке.
-2. На новом доверенном ПК запустите EXE прямо с флешки. В окне подключения выберите «Открыть профиль» и свой файл .drakomonitor. Проверьте адрес, способ входа, пути и разрешение sudo.
-3. Если используется OpenSSH Windows, программа ищет ключ по имени рядом с профилем. При необходимости нажмите «Изменить» и выберите ключ. Если используется WSL, заранее настройте в Linux совместимый SSH, профиль, доступ к ключу и проверку сервера. Сверьте дистрибутив и пути.
-4. Если сервер новый для этого ПК, сверьте его отпечаток. Затем нажмите «Войти по SSH». Рабочий профиль при подключении заменяется после получения показателей. Кнопка «Сохранить» в ручных настройках сохраняет изменения без входа.
-В файле .drakomonitor есть открытые параметры сервера и базы, пути и настройка sudo. Паролей, содержимого ключей и истории в нём нет. Храните файл отдельно от публичных архивов. Не открывайте чужие профили.
+## Permissions and privacy
 
-Подробности сборки — в README.md. Код распространяется по лицензии MIT. Шрифт Inter распространяется по лицензии SIL OFL 1.1 из файла Inter-OFL.txt. Для публикации используйте только подготовленный архив программы или исходников.
+The SSH account runs the embedded Python collector. The monitor does not install a background process. Do not enable sudo unless you trust the server and have reviewed its permissions.
+
+
+- Linux CPU, memory, disk usage and throughput, default-route interface, process groups and network traffic. Restricted procfs, overlay filesystems, containers, alternative network configurations and missing utilities can limit the available data.
+- PostgreSQL 14+ uses local psql, read-only transactions and short statement timeouts. Configure a local role and port when required. If discovery finds multiple user databases, select one by name. No database passwords are requested or copied. Some columns require statistics permissions. Query identifiers require pg_stat_statements. Numbers include monitoring activity.
+- Docker stats use local Docker CLI and systemd cgroup v2 paths. Nginx uses the default access log path, standard quoted request format and aggregates only new entries. Systemd services and timers are optional.
+- The security tab reads the last 24 hours of available OpenSSH journal entries, limited to 5,000 records. Accepted authentication and explicit authentication failures are counted. This cannot identify people behind shared SSH accounts. It does not count every port connection as an SSH attempt. Recent successful logins are not written to the numeric cache.
+- Website bursts are observed runs of at least 100 HTTP requests per second on average over a sample. They are not proof of an attack. The optional OVHcloud Canada report uses a separate manual request to the [VAC events API](https://developers.ca.ovhcloud.com/reference/security/anti-ddos/observability/). Enter your own public IPv4 and a short-lived read-only bearer token in the local dialog. The token is used in memory for that request. No cloud credentials are bundled. The report is a snapshot for the selected IP, not continuous coverage. Counts are detections, not attribution. [Provider coverage](https://docs.ovhcloud.com/en/guides/bare-metal-cloud/dedicated-servers/network-security-dashboard).
+
+## Local data
+
+Only the most recently saved connection is selected on normal startup. Launch with --first-run to practice entering connection details without overwriting saved settings. This uses a separate history folder. Settings include the key path and optional WSL profile, never the key file. Settings and numerical history are stored under the current Windows user's LocalAppData/DrakoMonitor, outside the release. Daily history files use UTC. Chart times use the PC clock. Each target gets a separate history derived from its host, SSH account, port, database selection and WSL configuration. For stable separation use distinct aliases and explicit database names. History is retained until manually reset and needs roughly 2 MiB per day of continuous use. Gaps represent intervals without collection.
+

@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,87 +16,87 @@ partial class MonitorWindow {
     string V(string k,string unit="",string fmt="N0")=>Num(N(k),unit,fmt);
     string F(string k)=>V(k,"","N2");
     string B(string k)=>Size(N(k));
-    static string BytesRate(double n)=>Size(n,"/с");
-    static string Rate(double n)=>Num(n,"/с","0.##");
+    static string BytesRate(double n)=>Size(n,Tr("/s"));
+    static string Rate(double n)=>Num(n,Tr("/s"),"0.##");
     static string Percent(double n)=>Num(n," %","0.#");
     static string Count(double n)=>Num(n,"","0.#");
     static string State(string s){
         switch(s){
-            case "running": case "active": return "Работает";
-            case "success":return "Успешно";
-            case "exited":case "inactive":return "Остановлен";
-            case "restarting":return "Перезапуск";
-            case "failed":return "Ошибка";
+            case "running": case "active": return Tr("Running");
+            case "success":return Tr("Success");
+            case "exited":case "inactive":return Tr("Stopped");
+            case "restarting":return Tr("Restarting");
+            case "failed":return Tr("Error");
             case "":return "—";
             default:return s;
         }
     }
     UIElement Capacity()=>Columns(4,
-        Gauge("Процессор",Percent(N("cpu")),Blue,N("cpu"),"Логических ядер",V("cores"),"Нагрузка, 1 мин",F("load1"),"Ожидание диска",Percent(N("cpuWait"))),
-        Gauge("Память",Percent(N("ramPct")),Violet,N("ramPct"),"Всего",B("ram"),"Занято",B("busyRam"),"Доступно",B("avail")),
-        Gauge("Системный диск",Percent(N("diskPct")),Teal,N("diskPct"),"Всего",B("disk"),"Занято",B("diskUsed"),"Доступно",B("diskFree")),
-        Gauge("База PostgreSQL",B("dbSize"),Blue,N("connPct"),"Таблиц",V("tablesN"),"Сеансы / макс.",V("clusterClients")+" / "+V("limit"),"Активны в базе",V("active")));
-    Border Cpu()=>Plot("Процессор   ·   ядер  "+V("cores"),"cpu","Занято",Blue,Percent,"cpuWait","Ожидание диска",Amber,100);
-    Border Network()=>Plot("Сеть","rxRate","Вход",Teal,BytesRate,"txRate","Выход",Violet);
-    Border Traffic()=>Plot("Диск","rdRate","Чтение",Blue,BytesRate,"wrRate","Запись",Amber);
-    Border Connections()=>Plot("Подключения к базе","clients","Всего",Violet,Count,"active","Активные",Teal);
-    Border Transactions()=>Plot("Транзакции","commitsRate","Принято",Blue,Rate,"rollsRate","Откаты",Amber);
-    Border Memory()=>Plot("Память   ·   "+B("busyRam")+" из "+B("ram"),"ramPct","Занято",Violet,Percent,cap:100);
+        Gauge(Tr("CPU"),Percent(N("cpu")),Blue,N("cpu"),Tr("Logical cores"),V("cores"),Tr("Load, 1 min"),F("load1"),Tr("I/O wait"),Percent(N("cpuWait"))),
+        Gauge(Tr("Memory"),Percent(N("ramPct")),Violet,N("ramPct"),Tr("Total"),B("ram"),Tr("Used"),B("busyRam"),Tr("Available"),B("avail")),
+        Gauge(Tr("System disk"),Percent(N("diskPct")),Teal,N("diskPct"),Tr("Total"),B("disk"),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree")),
+        Gauge(Tr("PostgreSQL database"),B("dbSize"),Blue,N("connPct"),Tr("Tables"),V("tablesN"),Tr("Sessions / max"),V("clusterClients")+" / "+V("limit"),Tr("Active sessions"),V("active")));
+    Border Cpu()=>Plot((Tr("CPU   ·   cores")+"  ")+V("cores"),"cpu",Tr("Used"),Blue,Percent,"cpuWait",Tr("I/O wait"),Amber,100);
+    Border Network()=>Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet);
+    Border Traffic()=>Plot(Tr("Disk"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber);
+    Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
+    Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
+    Border Memory()=>Plot((Tr("Memory   ·")+"   ")+B("busyRam")+( " "+Tr("of")+" ")+B("ram"),"ramPct",Tr("Used"),Violet,Percent,cap:100);
     UIElement Overview(){
         return Stack(Capacity(),
             Columns(2,Cpu(),Network(),Traffic(),Transactions()),
-            Columns(3,Facts("Сервер","Без перезагрузки",Duration(N("up")),"Дисковых операций",Rate(N("opsRate")),"Веб-сервер",State(d.S("nginx"))),
-            Facts("PostgreSQL","Попадания в кэш",Percent(N("cache")),"Ждут блокировку",V("waiting"),"Откаты",Rate(N("rollsRate"))),
-            Facts("Веб-запросы","Запросов",Rate(N("rps")),"Ошибки 4xx / 5xx",V("bad")+" / "+V("error"),"Сбор показателей",V("took"," мс"))));
+            Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
+            Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
+            Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));
     }
     UIElement Server()=>Stack(Capacity(),Columns(2,Cpu(),Memory(),Network(),Traffic()),
         Columns(3,
-        Facts("Процессор","Ядер",V("cores"),"Нагрузка за 1 мин",F("load1"),"За 5 / 15 мин",F("load5")+" / "+F("load15"),
-        "Время у гипервизора",Percent(N("steal")),"Потоков",V("tasks"),"Время работы",Duration(N("up"))),
-        Facts("Память и сеть","Всего",B("ram"),"Занято",B("busyRam"),"Доступно",B("avail"),"Подкачка",B("swapUsed")+" / "+B("swap"),
-        "Получено",B("rx"),"Отправлено",B("tx"),"Потеряно пакетов",V("drops")),
-        Facts("Системный диск","Всего",B("disk"),"Резерв системы",Size(Math.Max(0,N("disk")-N("diskUsed")-N("diskFree"))),"Занято",B("diskUsed"),"Доступно",B("diskFree"),"Загрузка",Percent(N("ioBusy")),
-        "Операций",Rate(N("opsRate")),"Записано",B("wr"))),
-        Table("Нагрузка по процессам","Программы с одинаковым именем объединены. 100 % соответствует одному ядру. Память показана для самого крупного процесса группы.",
-        new[]{"Процесс","Кол-во","Процессор","Память"},new double[]{3,1,1.2,1.3},
+        Facts(Tr("CPU"),Tr("Cores"),V("cores"),Tr("1 min load"),F("load1"),Tr("5 / 15 min load"),F("load5")+" / "+F("load15"),
+        Tr("Steal time"),Percent(N("steal")),Tr("Threads"),V("tasks"),Tr("Uptime"),Duration(N("up"))),
+        Facts(Tr("Memory and network"),Tr("Total"),B("ram"),Tr("Used"),B("busyRam"),Tr("Available"),B("avail"),Tr("Swap"),B("swapUsed")+" / "+B("swap"),
+        Tr("Received"),B("rx"),Tr("Sent"),B("tx"),Tr("Dropped packets"),V("drops")),
+        Facts(Tr("System disk"),Tr("Total"),B("disk"),Tr("System reserve"),Size(Math.Max(0,N("disk")-N("diskUsed")-N("diskFree"))),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree"),Tr("Utilization"),Percent(N("ioBusy")),
+        Tr("Operations"),Rate(N("opsRate")),Tr("Written"),B("wr"))),
+        Table(Tr("Processes"),Tr("Processes are grouped by name. CPU is per core. Memory shows the largest process in each group."),
+        new[]{Tr("Process"),Tr("Count"),Tr("CPU"),Tr("Memory")},new double[]{3,1,1.2,1.3},
         d.Rows("processes").Select(x=>new[]{x.S("name"),x.S("count"),Percent(x.N("cpu")),Size(x.N("mem"))})));
     UIElement Database()=>Stack(Columns(4,
-        Metric("Размер базы",B("dbSize"),V("tablesN")+" таблиц",Blue),
-        Metric("Кэш PostgreSQL",Percent(N("cache")),"За всё время статистики",Teal),
-        Metric("Сеансы кластера",V("clusterClients")+" / "+V("limit"),"Без самого монитора",Violet),
-        Metric("Транзакции",Rate(N("tps")),"Включая мониторинг",Blue)),
-        Columns(2,Connections(),Transactions(),Plot("Изменённые строки","writeRows","Всего",Violet,Rate,"deletedRate","Удалено",Amber),
-        Plot("Журнал и временные файлы","walRate","WAL",Teal,BytesRate,"tempRate","Временные",Amber)),
-        Columns(3,Facts("Сеансы базы","В ожидании",V("idle"),"Простой в транзакции",V("idleTx"),"Ждут блокировку",V("waiting"),
-        "Старейшая транзакция",Duration(N("oldest")),"Долгий запрос",Duration(N("longest")),"Взаимоблокировки",V("deadlocks"),"Прерваны сеансы",V("sessionsLost")),
-        Facts("Чтение и запись","Получено строк",Rate(N("returnedRate")),"Извлечено строк",Rate(N("fetchedRate")),
-        "Добавлено",Rate(N("insertedRate")),"Обновлено",Rate(N("updatedRate")),"Прочитано блоков",Rate(N("readsRate")),"Блоков из кэша",Rate(N("hitsRate")),"Временные файлы",V("files")),
-        Facts("Кластер PostgreSQL","Версия",double.IsNaN(N("pgVersion"))?"—":Num(Math.Floor(N("pgVersion")/10000))+"."+Num(N("pgVersion")%10000),"Время работы",Duration(N("pgUp")),
-        "Контрольные точки",V("checkpoints"),"Из них внеплановых",V("forced"),"Очисток сейчас",V("vacuum"),"Ждут блокировку",V("locks"),"Реплики",V("replicas"))));
+        Metric(Tr("Database size"),B("dbSize"),V("tablesN")+( " "+Tr("tables")),Blue),
+        Metric(Tr("PostgreSQL cache"),Percent(N("cache")),Tr("Since statistics reset"),Teal),
+        Metric(Tr("Cluster sessions"),V("clusterClients")+" / "+V("limit"),Tr("Excluding this monitor"),Violet),
+        Metric(Tr("Transactions"),Rate(N("tps")),Tr("Including this monitor"),Blue)),
+        Columns(2,Connections(),Transactions(),Plot(Tr("Modified rows"),"writeRows",Tr("Total"),Violet,Rate,"deletedRate",Tr("Deleted"),Amber),
+        Plot(Tr("WAL and temporary files"),"walRate","WAL",Teal,BytesRate,"tempRate",Tr("Temporary"),Amber)),
+        Columns(3,Facts(Tr("Database sessions"),Tr("Idle"),V("idle"),Tr("Idle in transaction"),V("idleTx"),Tr("Lock waits"),V("waiting"),
+        Tr("Oldest transaction"),Duration(N("oldest")),Tr("Longest query"),Duration(N("longest")),Tr("Deadlocks"),V("deadlocks"),Tr("Lost sessions"),V("sessionsLost")),
+        Facts(Tr("Reads and writes"),Tr("Rows returned"),Rate(N("returnedRate")),Tr("Rows fetched"),Rate(N("fetchedRate")),
+        Tr("Inserted"),Rate(N("insertedRate")),Tr("Updated"),Rate(N("updatedRate")),Tr("Blocks read"),Rate(N("readsRate")),Tr("Cached blocks"),Rate(N("hitsRate")),Tr("Temporary files"),V("files")),
+        Facts(Tr("PostgreSQL cluster"),Tr("Version"),double.IsNaN(N("pgVersion"))?"—":Num(Math.Floor(N("pgVersion")/10000))+"."+Num(N("pgVersion")%10000),Tr("Uptime"),Duration(N("pgUp")),
+        Tr("Checkpoints"),V("checkpoints"),Tr("Requested"),V("forced"),Tr("Vacuum workers"),V("vacuum"),Tr("Lock waits"),V("locks"),Tr("Replicas"),V("replicas"))));
     UIElement Tables(){
-        var labels=new[]{"Таблица","Всего","Индексы","Строк","Устарело","Обходы","По индексу","Очистка"};
-        return Stack(Columns(3,Metric("Таблицы",V("tablesN"),"Пользовательские схемы",Blue),
-            Metric("Живые строки",V("live"),"Оценка PostgreSQL",Teal),Metric("Устаревшие версии",V("dead"),"Ожидают очистки",Violet)),
-            Table("Крупные таблицы","До 15 из 40 крупнейших по оценке страниц. Размер включает индексы. Последний столбец показывает, как давно была очистка.",
+        var labels=new[]{Tr("Table"),Tr("Total"),Tr("Indexes"),Tr("Rows"),Tr("Dead"),Tr("Scans"),Tr("Index scans"),Tr("Vacuum")};
+        return Stack(Columns(3,Metric(Tr("Tables"),V("tablesN"),Tr("User schemas"),Blue),
+            Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
+            Table(Tr("Largest tables"),Tr("Up to 15 of the 40 largest tables by estimated pages. Size includes indexes. The last column shows time since vacuum."),
             labels,new double[]{2.9,1.25,1.25,1.1,1.1,1.05,1.25,1.2},
             d.Rows("tables").Select(x=>new[]{x.S("name"),Size(x.N("bytes")),Size(x.N("idx")),Num(x.N("live")),Num(x.N("dead")),Num(x.N("scans")),Num(x.N("indexes")),Duration(x.N("age"))})),
-            Table("Очередь очистки","Больше всего устаревших версий строк. Статистика обновляется раз в две минуты.",
-            new[]{"Таблица","Живые","Устаревшие","Последняя очистка"},new double[]{4,1.3,1.3,2},
+            Table(Tr("Vacuum queue"),Tr("Tables with the most dead tuples. Updated every two minutes."),
+            new[]{Tr("Table"),Tr("Live"),Tr("Dead"),Tr("Last vacuum")},new double[]{4,1.3,1.3,2},
             d.Rows("cleanup").Select(x=>new[]{x.S("name"),Num(x.N("live")),Num(x.N("dead")),Duration(x.N("age"))})));
     }
     UIElement Queries()=>Stack(Columns(3,
-        Metric("Варианты запросов",V("qcount"),"За "+Duration(N("qAge")),Violet),
-        Metric("Вызовы",V("calls"),"По накопленной статистике",Blue),
-        Metric("Среднее время",Num(N("execMs")/N("calls")," мс","N2"),"Только время выполнения",Teal)),
-        Table("Запросы с наибольшим общим временем","Обновление раз в минуту. Для защиты данных видны только номера запросов. Время указано в миллисекундах.",
-        new[]{"Номер запроса","Вызовы","Всего, мс","Среднее, мс","Пик, мс","Строки"},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
+        Metric(Tr("Distinct queries"),V("qcount"),(Tr("Over")+" ")+Duration(N("qAge")),Violet),
+        Metric(Tr("Calls"),V("calls"),Tr("Cumulative statistics"),Blue),
+        Metric(Tr("Average time"),Num(N("execMs")/N("calls"),( " "+Tr("ms")),"N2"),Tr("Execution time only"),Teal)),
+        Table(Tr("Queries by total time"),Tr("Updated every minute. Only query IDs are shown for privacy. Times are in milliseconds."),
+        new[]{Tr("Query ID"),Tr("Calls"),Tr("Total, ms"),Tr("Mean, ms"),Tr("Peak, ms"),Tr("Rows")},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
         d.Rows("queries").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("ms")),Num(x.N("avg"),"","N2"),Num(x.N("peak"),"","N1"),Num(x.N("rows"))})));
     UIElement Services(){
         var containers=d.Rows("containers").OrderByDescending(x=>x.S("status")=="running").ThenByDescending(x=>x.N("mem")).ToList();
-        return Stack(Columns(3,Facts("Службы","Nginx",State(d.S("nginx")),"PostgreSQL",State(d.S("postgres")),"Контейнеров запущено",d.ContainsKey("containers")?containers.Count(x=>x.S("status")=="running").ToString():"—"),
-            Facts("Резервные копии","Таймер",State(d.S("backup")),"Результат службы",State(d.S("backupResult")),"Возраст архива WAL",Duration(N("archiveAge"))),
-            Facts("За последний интервал","Запросы Nginx",V("http"),"Ошибки 4xx",V("bad"),"Ошибки 5xx",V("error"))),
-            Table("Контейнеры","100 % процессора соответствует одному ядру. Память включает кэш. Остановленные контейнеры могут относиться к прошлым версиям.",
-            new[]{"Имя","Состояние","Процессор","Память","Перезапуски"},new double[]{3.6,1.5,1.1,1.25,1.25},containers.Select(x=>new[]{x.S("name"),State(x.S("status")),Percent(x.N("cpu")),Size(x.N("mem")),x.S("restarts")})));
+        return Stack(Columns(3,Facts(Tr("Services"),"Nginx",State(d.S("nginx")),"PostgreSQL",State(d.S("postgres")),Tr("Running containers"),d.ContainsKey("containers")?containers.Count(x=>x.S("status")=="running").ToString():"—"),
+            Facts(Tr("Backups"),Tr("Timer"),State(d.S("backup")),Tr("Service result"),State(d.S("backupResult")),Tr("WAL archive age"),Duration(N("archiveAge"))),
+            Facts(Tr("Last interval"),Tr("Nginx requests"),V("http"),Tr("4xx errors"),V("bad"),Tr("5xx errors"),V("error"))),
+            Table(Tr("Containers"),Tr("100% CPU equals one core. Memory includes cache. Stopped containers may be from older releases."),
+            new[]{Tr("Name"),Tr("Status"),Tr("CPU"),Tr("Memory"),Tr("Restarts")},new double[]{3.6,1.5,1.1,1.25,1.25},containers.Select(x=>new[]{x.S("name"),State(x.S("status")),Percent(x.N("cpu")),Size(x.N("mem")),x.S("restarts")})));
     }
 }

@@ -1,3 +1,4 @@
+using static Loc;
 using System;
 using System.IO;
 using System.Threading;
@@ -15,9 +16,9 @@ using static Stats;
 [assembly:AssemblyTitle("Drako Monitor")]
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
-[assembly:AssemblyDescription("Мониторинг VPS и PostgreSQL")]
-[assembly:AssemblyVersion("1.4.0.0")]
-[assembly:AssemblyFileVersion("1.4.0.0")]
+[assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
+[assembly:AssemblyVersion("1.5.0.0")]
+[assembly:AssemblyFileVersion("1.5.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -28,16 +29,16 @@ partial class MonitorWindow : Window {
     readonly Button settings,backDay,nextDay,clear;
     DateTime? archiveDay;
     bool closeReady;
-    readonly string[] descriptions={
-        "Текущая нагрузка и свободные ресурсы. Линии показывают изменения за выбранный период.",
-        "Загрузка ядер, использование памяти и диска, скорость сети и самые активные процессы.",
-        "Подключения, операции и блокировки базы. Кэш показывает долю чтений из памяти PostgreSQL.",
-        "Какие таблицы занимают больше места и где накопились устаревшие строки. Обновление раз в две минуты.",
-        "Какие запросы суммарно заняли больше всего времени. Видны только номера. Обновление раз в минуту.",
-        "Состояние служб, ошибки сайта и нагрузка контейнеров. 100 % процессора соответствует одному ядру.",
-        "Входы SSH и отказы за 24 часа по журналу сервера. Всплески нагрузки и события защиты провайдера учитываются отдельно."
+    string[] descriptions=>new[]{
+        Tr("Current load and available resources over the selected period."),
+        Tr("CPU, memory, disk, network traffic and the busiest processes."),
+        Tr("Database connections, activity and locks. Cache hits show reads served from memory."),
+        Tr("Largest tables and dead tuples. Updated every two minutes."),
+        Tr("Queries ranked by total time. Only IDs are shown. Updated every minute."),
+        Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
+        Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately.")
     };
-    readonly string[] tabs={"Сводка","Сервер","PostgreSQL","Таблицы","Запросы","Службы","Безопасность"};
+    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security")};
     readonly TextBlock info=T("",13,Teal,true),message=T("",13,Amber,true);
     readonly WrapPanel nav=new WrapPanel();
     readonly StackPanel ranges=Line();
@@ -46,21 +47,19 @@ partial class MonitorWindow : Window {
     readonly ScrollViewer body=Scroller();
     readonly DockPanel root=new DockPanel();
     readonly Button toggle;
-    readonly bool capture;
-    readonly string logDir=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DrakoMonitor");
-    int samples;
     bool fresh,saveAfterLogin;
     [STAThread] public static void Main(string[] args){
-        Thread.CurrentThread.CurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
-        using(var guard=new Mutex(true,@"Local\DrakoMonitorPortableV1",out bool first)){
-            if(!first){MessageBox.Show("Мониторинг уже открыт. Переключитесь на него на панели задач.","Drako Monitor");return;}
-            Profile.FirstRun=args.Contains("--first-run");
-            var app=new Application(); app.Run(new MonitorWindow(args.Contains("--capture")));
+        demo=args.Contains("--demo");
+        screenshots=demo&&args.Contains("--screenshots");
+        Loc.Init(args.FirstOrDefault(a=>a.StartsWith("--lang="))?.Substring(7));
+        using(var guard=new Mutex(true,demo?@"Local\DrakoMonitorDemo":@"Local\DrakoMonitorPortableV1",out bool first)){
+            if(!first){MessageBox.Show(Tr("The monitor is already running. Open it from the taskbar."),"Drako Monitor");return;}
+            Profile.FirstRun=demo||args.Contains("--first-run");
+            var app=new Application(); app.Run(new MonitorWindow());
         }
     }
-    public MonitorWindow(bool capture){
-        this.capture=capture&&!Profile.FirstRun;
-        Title="Drako Monitor   ·   1.4";
+    public MonitorWindow(){
+        Title="Drako Monitor   ·   1.5";
         Icon=BrandFrame(32);
         Width=Math.Min(1130,SystemParameters.WorkArea.Width);Height=Math.Min(820,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -69,11 +68,12 @@ partial class MonitorWindow : Window {
         var icon=Brand(46);
         var brand=new DockPanel{VerticalAlignment=VerticalAlignment.Center};
         brand.Children.Add(icon);brand.Children.Add(Stack(T("Drako Monitor",21,Ink,true),server));
-        settings=Btn("Настройки",Settings,true);
-        toggle=Btn("Войти по SSH",()=>{if(feed.Live)Disconnect();else Login();},false,true);
+        settings=Btn(Tr("Settings"),Settings,true);
+        toggle=Btn(Tr("Connect via SSH"),()=>{if(feed.Live)Disconnect();else Login();},false,true);
         toggle.MinWidth=154;
         info.Margin=new Thickness(0,0,12,0);
-        var top=Pair(brand,Line(info,settings,toggle));top.Margin=new Thickness(22,12,22,12);
+        language=Btn(Loc.Code,ChooseLanguage);
+        var top=Pair(brand,Line(info,language,settings,toggle));top.Margin=new Thickness(22,12,22,12);
         var header=new Border{Background=Brushes.White,Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         nav.Margin=new Thickness(14,0,14,0);
         var menu=new Border{Background=Brushes.White,Child=nav};
@@ -83,17 +83,18 @@ partial class MonitorWindow : Window {
         DockPanel.SetDock(context,Dock.Top);root.Children.Add(context);
         message.Margin=new Thickness(23,2,23,7);message.TextWrapping=TextWrapping.Wrap;
         DockPanel.SetDock(message,Dock.Top);root.Children.Add(message);
-        clear=Btn("Сбросить историю",ResetHistory);
-        backDay=Btn("‹ Раньше",()=>Browse(-1));
-        nextDay=Btn("Позже ›",()=>Browse(1));
-        var foot=Pair(Line(backDay,nextDay,storeState),Line(T("Только чтение   ·   10 с     ",12,Muted),clear));
+        clear=Btn(Tr("Clear history"),ResetHistory);
+        backDay=Btn(Tr("‹ Earlier"),()=>Browse(-1));
+        nextDay=Btn(Tr("Later ›"),()=>Browse(1));
+        now=Btn(Tr("Current metrics"),ReturnToLive,true);
+        var foot=Pair(Line(backDay,nextDay,now,storeState),Line(cadence,clear));
         foot.Margin=new Thickness(16,5,16,8);DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
         body.Padding=new Thickness(15,0,15,2);root.Children.Add(body);
         root.Background=Paint(Bg);Content=root;
         Loaded+=(s,e)=>{
+            RefreshLabels();
+            if(demo){LoadDemo();return;}
             LoadHistory();
-            if(profile.Host=="")Dispatcher.BeginInvoke(new Action(Settings));
-            else if(this.capture)Connect();
         };
         Closing+=async(s,e)=>{
             if(closeReady||(!feed.Live&&!feed.Stopping))return;
@@ -115,46 +116,61 @@ partial class MonitorWindow : Window {
     }
     void LoadHistory(){
         period=profile.Period;archiveDay=null;archive=null;
-        server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:"Мониторинг Linux и PostgreSQL";
+        server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:Tr("Linux and PostgreSQL monitoring");
         cache=new History(profile);
         history.Clear();latestRow=null;string warning="";
         try{history.AddRange(cache.Load());latestRow=history.LastOrDefault();}
-        catch{warning="Не удалось прочитать локальную историю. Проверьте доступ к папке приложения.";}
+        catch{warning=Tr("Cannot read local history. Check folder permissions.");}
         defense.Reset(); Menu();Offline(warning,false);
     }
+    bool DetailOnly=>page>=3&&page<=5;
+    void ReturnToLive(){
+        archiveDay=null;archive=null;period=profile.Period;
+        Menu();ShowPage(true);
+    }
     void Browse(int direction){
+        if(DetailOnly||demo)return;
         try{
             var days=cache.Days();int index=archiveDay.HasValue?Array.IndexOf(days,archiveDay.Value):days.Length;
             int target=index+direction;
             if(target<0 || target>days.Length)return;
             var when=target<days.Length?(DateTime?)days[target]:null;
             var list=when.HasValue?cache.Load(when):null;
-            if(list!=null && list.Count==0){Note("За эту дату нет сохранённых замеров.");return;}
+            if(list!=null && list.Count==0){Note(Tr("No saved samples for this date."));return;}
             archiveDay=when;archive=list;period=when.HasValue?1440:profile.Period;Menu();ShowPage(true);
-        }catch{Note("Не удалось открыть историю за выбранный день.");}
+        }catch{Note(Tr("Cannot open the selected day."));}
     }
     void ResetHistory(){
         if(feed.Live||feed.Stopping)return;
-        if(MessageBox.Show(this,"Удалить локальные замеры этого подключения за все даты? Данные сервера не изменятся.","Сбросить историю",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-        try{cache.Clear();LoadHistory();}catch{Note("Не удалось очистить всю историю. Проверьте права на папку приложения.");}
+        if(MessageBox.Show(this,Tr("Clear all local history for this connection? Server data will stay intact."),Tr("Clear history"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        try{cache.Clear();LoadHistory();}catch{Note(Tr("Cannot clear history. Check folder permissions."));}
     }
     void Footer(){
         bool past=archive!=null;
+        now.Visibility=past?Visibility.Visible:Visibility.Collapsed;
+        backDay.Visibility=nextDay.Visibility=DetailOnly||demo?Visibility.Collapsed:Visibility.Visible;
         nextDay.IsEnabled=past;
         backDay.IsEnabled=history.Count>0;
-        clear.IsEnabled=!feed.Live&&!feed.Stopping&&history.Count>0;
-        storeState.Text=past?"   Архив за "+archiveDay.Value.ToString("dd.MM.yyyy")+" UTC":"   На ПК   ·   "+history.Count+" замеров за 24 ч";
+        clear.IsEnabled=!demo&&!feed.Live&&!feed.Stopping&&history.Count>0;
+        if(demo){storeState.Text=Tr("Demo data");return;}
+        if(DetailOnly){storeState.Text=feed.Live&&!fresh?Tr("Current metrics"):"";return;}
+        storeState.Text=past?( "   "+Tr("Archive for")+" ")+archiveDay.Value.ToString("dd.MM.yyyy")+" UTC":( "   "+Tr("Local   ·")+"   ")+history.Count+( " "+Tr("samples in 24 h"));
     }
     void Menu(){
         nav.Children.Clear();ranges.Children.Clear();
-        for(int i=0;i<tabs.Length;i++){
-            int n=i;nav.Children.Add(Tab(tabs[i],()=>{page=n;Menu();ShowPage(true);},i==page));
+        var titles=tabs;
+        for(int i=0;i<titles.Length;i++){
+            int n=i;nav.Children.Add(Tab(titles[i],()=>{
+                page=n;
+                if(DetailOnly&&archive!=null){ReturnToLive();return;}
+                Menu();ShowPage(true);
+            },i==page));
         }
         foreach(int n in new[]{5,15,60,360,1440})
-            ranges.Children.Add(Btn(n<60?n+" мин":n/60+" ч",()=>{
+            ranges.Children.Add(Btn(n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
                 period=n;
-                if(!archiveDay.HasValue && profile.Host!=""){
-                    try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note("Период изменён только до закрытия окна.");}
+                if(!demo&&!archiveDay.HasValue && profile.Host!=""){
+                    try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
                 }
                 Menu();ShowPage(false);
             },period==n));
@@ -163,7 +179,7 @@ partial class MonitorWindow : Window {
     void Note(string text){
         message.Text=text;message.Visibility=text==""?Visibility.Collapsed:Visibility.Visible;
     }
-    string LoginLabel=>connectError!=""?"Исправить вход":profile.Host==""?"Настроить SSH":"Войти по SSH";
+    string LoginLabel=>connectError!=""?Tr("Edit connection"):profile.Host==""?Tr("Set up SSH"):Tr("Connect via SSH");
     void Login(){
         if(connectError!=""||profile.Host=="")Settings();
         else Connect();
@@ -172,21 +188,20 @@ partial class MonitorWindow : Window {
         if(feed.Stopping||feed.Live)return;
         if(profile.Host==""){Settings();return;}
         connectError="";archive=null;archiveDay=null;fresh=true;period=profile.Period;Menu();
-        info.Text="Подключение…";info.Foreground=Paint(Muted);Note("");
-        toggle.Content="Отключить";settings.IsEnabled=false;clear.IsEnabled=false;
+        info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
+        toggle.Content=Tr("Disconnect");settings.IsEnabled=false;clear.IsEnabled=false;
         feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
-        info.Text="Завершаю SSH…";toggle.IsEnabled=false;
+        info.Text=Tr("Closing SSH…");toggle.IsEnabled=false;
         feed.Stop("");
     }
     void Offline(string text,bool failure=true){
-        info.Text=feed.Stopping?"Проверка SSH":"●   Вне сети";
+        info.Text=feed.Stopping?Tr("Checking SSH"):Tr("●   Offline");
         connectError=text!=""&&!feed.Stopping&&failure?text:"";
         info.Foreground=Paint(Muted);toggle.Content=LoginLabel;
         toggle.IsEnabled=!feed.Stopping;settings.IsEnabled=!feed.Stopping;
         Note(text);ShowPage(false);
-        if(capture && samples<2 && text!="")Receipt("offline "+text);
     }
     void Sample(Row next){
         bool first=fresh;
@@ -200,26 +215,25 @@ partial class MonitorWindow : Window {
         var alerts=new List<string>();
         if(first&&saveAfterLogin){
             try{profile.Save();saveAfterLogin=false;}
-            catch{alerts.Add("Вход выполнен, но Windows не сохранила профиль. Проверьте доступ к папке приложения.");}
+            catch{alerts.Add(Tr("Connected, but Windows could not save the profile. Check folder permissions."));}
         }
-        try{cache.Append(next);}catch{alerts.Add("История не записалась на ПК. Проверьте свободное место.");}
-        if(next.S("dbState")=="choose")alerts.Add("Укажите имя базы в настройках подключения.");
-        if(next.S("dbState")=="old")alerts.Add("Для подробной статистики нужна PostgreSQL 14 или новее.");
-        var names=new Dictionary<string,string>{{"logins","журнал SSH"},{"processes","процессы"},{"db","PostgreSQL"},{"tables","таблицы"},{"queries","запросы"},{"host","сервер"},{"system","службы"},{"web","Nginx"},{"io","диск"},{"network","сеть"},{"services","контейнеры"}};
-        foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add("Нет данных • "+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
-        if(next.N("diskPct")>=90)alerts.Add("На диске мало места");
-        if(next.N("ramPct")>=95)alerts.Add("Доступно менее 5 % памяти");
-        if(next.N("connPct")>=85)alerts.Add("Занято от 85 % подключений");
-        if(next.N("waiting")>0)alerts.Add("Есть ожидание блокировки");
-        if(next.N("error")>0)alerts.Add("Ошибки 5xx за интервал • "+next.S("error"));
-        if(next.N("archiveBad")==1)alerts.Add("Ошибка архивации WAL");
-        if(next.S("backupResult")!=""&&next.S("backupResult")!="success")alerts.Add("Проверьте резервное копирование");
-        if(new[]{"nginx","postgres","backup"}.Any(k=>next.S(k)!=""&&next.S(k)!="active"))alerts.Add("Служба остановлена");
-        if(first&&alerts.Count==0)alerts.Add("Вход выполнен. Новые скорости появятся через 10 секунд.");
+        try{cache.Append(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
+        if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
+        var names=new Dictionary<string,string>{{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
+        foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add((Tr("No data •")+" ")+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
+        if(next.N("diskPct")>=90)alerts.Add(Tr("Low disk space"));
+        if(next.N("ramPct")>=95)alerts.Add(Tr("Less than 5% memory available"));
+        if(next.N("connPct")>=85)alerts.Add(Tr("At least 85% of connections in use"));
+        if(next.N("waiting")>0)alerts.Add(Tr("Waiting for a lock"));
+        if(next.N("error")>0)alerts.Add((Tr("5xx errors this interval •")+" ")+next.S("error"));
+        if(next.N("archiveBad")==1)alerts.Add(Tr("WAL archive error"));
+        if(next.S("backupResult")!=""&&next.S("backupResult")!="success")alerts.Add(Tr("Check your backups"));
+        if(new[]{"nginx","postgres","backup"}.Any(k=>next.S(k)!=""&&next.S(k)!="active"))alerts.Add(Tr("Service stopped"));
+        if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
-        info.Foreground=Paint(Teal);info.Text="●   В сети     "+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+" мс";
-        samples++; ShowPage(false);
-        if(capture && samples==3 && archive==null)Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(Capture));
+        info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
+        ShowPage(false);
     }
     void ShowPage(bool top){
         Footer();
@@ -227,52 +241,35 @@ partial class MonitorWindow : Window {
         ranges.Visibility=page<3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
         double pos=top?0:body.VerticalOffset;
-        bool offline=!feed.Live||feed.Stopping;
+        bool offline=!demo&&(!feed.Live||feed.Stopping);
         if(d==null){
             string action=LoginLabel;
-            string hint=profile.Host==""?"Добавьте адрес Linux-сервера, имя пользователя и SSH-ключ.":"Войдите с сохранённым ключом. Пароль сервера не требуется.";
-            if(connectError!="")hint="Откройте настройки, проверьте данные и повторите вход. Поля уже заполнены.";
-            var empty=Stack(Heading(connectError!=""?"Не удалось подключиться":offline?"Мониторинг выключен":"Соединение с сервером",tabs[page],20),
-                WrapText(offline?hint:"Получаем первые показатели…",14));
+            string hint=profile.Host==""?Tr("Enter the Linux server address, username and SSH key."):Tr("Connect with your saved key. No server password required.");
+            if(connectError!="")hint=Tr("Open Settings, check the saved details and try again.");
+            var empty=Stack(Heading(connectError!=""?Tr("Connection failed"):offline?Tr("Monitoring is off"):Tr("Connecting to the server"),tabs[page],20),
+                WrapText(offline?hint:Tr("Waiting for the first sample…"),14));
             if(offline){
                 var entry=Btn(action,Login,false,true);entry.HorizontalAlignment=HorizontalAlignment.Left;entry.Margin=new Thickness(0,16,0,0);empty.Children.Add(entry);
             }
             empty.Margin=new Thickness(15,32,15,32);panel.Children.Add(Card(empty));
         }else{
             bool historical=archive!=null||offline||fresh;
-            if(historical){
-                var hint=WrapText((offline?"SSH отключён. ":"")+"Сохранённые показатели на "+((DateTime)d["timestamp"]).ToLocalTime().ToString("dd.MM.yyyy  HH:mm:ss")+"   ·   Пропуски на графиках означают, что замеров не было.",13,Teal,true);
+            if(historical&&!DetailOnly){
+                var hint=WrapText((offline?(Tr("SSH disconnected.")+" "):"")+(Tr("Saved metrics at")+" ")+((DateTime)d["timestamp"]).ToLocalTime().ToString("dd.MM.yyyy  HH:mm:ss")+( "   "+Tr("·   Gaps indicate missing samples.")),13,Teal,true);
                 hint.Margin=new Thickness(7,1,7,6);panel.Children.Add(hint);
             }
-            if(historical && !d.ContainsKey("time") && page>=3 && page!=6){
-                panel.Children.Add(Card(T("Подробные списки доступны в сети. На ПК хранятся только числовые показатели.",14,Muted)));
+            if(historical && DetailOnly){
+                var box=Stack(WrapText(offline?Tr("Connect to see details. Only numeric metrics are saved locally."):Tr("SSH is connecting. Details will appear with the first sample.")));
+                if(offline&&!feed.Stopping)box.Children.Add(Btn(LoginLabel,Login,true));
+                panel.Children.Add(Card(box));
             }else if(page>=2&&page<=4&&!historical&&d.S("dbState")!="ok"){
-                panel.Children.Add(Card(T("PostgreSQL недоступна. Проверьте psql, имя базы и права чтения статистики.",14,Muted)));
+                panel.Children.Add(Card(T(Tr("PostgreSQL unavailable. Check psql, the database name and read permissions."),14,Muted)));
             }else{
-                if(page==2 && d.S("database")!="")panel.Children.Add(T("  База   "+d.S("database"),14,Teal,true));
+                if(page==2 && d.S("database")!="")panel.Children.Add(T(( "  "+Tr("Database")+"   ")+d.S("database"),14,Teal,true));
                 Func<UIElement>[] views={Overview,Server,Database,Tables,Queries,Services,Security};
                 panel.Children.Add(views[page]());
             }
         }
         body.Content=panel;body.ScrollToVerticalOffset(pos);
-    }
-    void Receipt(string data){
-        Directory.CreateDirectory(logDir);File.WriteAllText(System.IO.Path.Combine(logDir,"receipt.txt"),data);
-    }
-    void Capture(){
-        try{
-            Directory.CreateDirectory(logDir);
-            if(history.Count<2)return;
-            string rates="logins="+V("accepted")+" rejected="+V("failed")+" ";
-            var output="points="+history.Count+" pg="+d.S("dbState")+" "+rates+" procs="+d.Rows("processes").Count()+" samples="+samples+" interval="+V("dt","","N6")+" cpu="+F("cpu")+" memory="+B("ram")+" db="+B("dbSize")+" clients="+V("clients")+" web="+V("http")+" rx="+V("rxRate")+" rd="+V("rdRate")+" tps="+F("tps")+" tables="+d.Rows("tables").Count()+" queries="+d.Rows("queries").Count()+" docker="+d.Rows("containers").Count(x=>x.N("cpu")>=0)+" message="+message.Text;
-            for(int i=0;i<tabs.Length-1;i++){
-                page=i;Menu();ShowPage(true);root.UpdateLayout();
-                var img=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
-                img.Render(root);
-                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(img));
-                using(var f=File.Create(System.IO.Path.Combine(logDir,"page"+i+".png")))encoder.Save(f);
-            }
-            page=0;Menu();ShowPage(true);Receipt(output);
-        }catch(Exception ex){Receipt(ex.GetType().Name);}
     }
 }
