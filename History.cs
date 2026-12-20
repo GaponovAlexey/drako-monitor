@@ -67,7 +67,29 @@ sealed class History {
         }
         return rows;
     }
+    // The journal timestamp in microseconds is the only retained session attribute.
+    string MonitorFile=>Path.Combine(folder,"monitor.times");
+    readonly HashSet<long> monitorEvents=new HashSet<long>();
+    bool loaded;
+    void LoadEvents(){
+        if(loaded)return;
+        if(File.Exists(MonitorFile))
+            foreach(string line in File.ReadLines(MonitorFile).Take(25))
+                if(long.TryParse(line,out var value)&&value>0)monitorEvents.Add(value);
+        loaded=true;
+    }
+    public bool FromHere(Row r)=>long.TryParse(r.S("event"),out var id)&&monitorEvents.Contains(id);
+    public void RememberMonitor(Row sample){
+        LoadEvents();
+        var current=sample.Rows("logins").FirstOrDefault(r=>r.N("current")==1);
+        if(current==null||!long.TryParse(current.S("event"),out var id)||id<=0||monitorEvents.Contains(id))return;
+        var times=monitorEvents.Append(id).OrderByDescending(n=>n).Take(25).ToArray();
+        File.WriteAllLines(MonitorFile,times.Select(n=>n.ToString(CultureInfo.InvariantCulture)));
+        monitorEvents.Clear();monitorEvents.UnionWith(times);
+    }
     public void Clear(){
+        monitorEvents.Clear();
+        if(File.Exists(MonitorFile))File.Delete(MonitorFile);
         foreach(var day in Days())File.Delete(PathFor(day));
     }
 }

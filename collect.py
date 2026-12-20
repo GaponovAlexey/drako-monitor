@@ -202,6 +202,46 @@ def web():
         return {}
     return dict(http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
 
+# Match just this transport. A shared key or a shared network is not a device ID.
+def connection():
+    try:
+        import pwd
+        source,port,_,_=os.environ["SSH_CONNECTION"].split()
+        return str(ipaddress.ip_address(source)),int(port),pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError,ValueError,ImportError,OSError):
+        return None
+
+transport=connection()
+started=time.time()
+
+def annotate_logins(rows):
+    matched=False
+    for row in rows:
+        source=(row["address"],row.pop("port"),row["user"])
+        if not matched and transport==source and 0<=started-row["at"]<60:
+            row["current"]=1
+            matched=True
+    # Optional existing local database only. Never send login addresses to a web API.
+    city=Path("/usr/share/GeoIP/GeoLite2-City.mmdb")
+    countries=city.with_name("GeoLite2-Country.mmdb")
+    if not rows or not (city.is_file() or countries.is_file()):
+        return
+    try:
+        import geoip2.database
+        with geoip2.database.Reader(str(city if city.is_file() else countries)) as db:
+            for row in rows:
+                try:
+                    if city.is_file():
+                        place=db.city(row["address"])
+                        parts=(place.city.name,place.subdivisions.most_specific.iso_code,place.country.iso_code)
+                    else:
+                        parts=(db.country(row["address"]).country.iso_code,)
+                    row["region"]=", ".join(dict.fromkeys(x for x in parts if x))
+                except Exception:
+                    continue
+    except Exception:
+        return
+
 def logins():
     if not shutil.which("journalctl"):
         raise RuntimeError()
@@ -225,14 +265,18 @@ def logins():
             continue
         if re.match(r"^Failed (?:password|publickey|keyboard-interactive\S*|none|hostbased) for ",text):
             failed+=1
-        m=re.match(r"^Accepted ([a-zA-Z0-9_./-]+) for ([a-zA-Z0-9_.@-]{1,64}) from ([0-9a-fA-F:.]+) port [0-9]+",text)
+        m=re.match(r"^Accepted ([a-zA-Z0-9_./-]+) for ([a-zA-Z0-9_.@-]{1,64}) from ([0-9a-fA-F:.]+) port ([0-9]+)",text)
         if m:
             try:
                 addr=str(ipaddress.ip_address(m.group(3)))
-                accepted.append(dict(at=int(entry["__REALTIME_TIMESTAMP"])//1000000,user=m.group(2),method=m.group(1),address=addr))
+                micros=int(entry["__REALTIME_TIMESTAMP"])
+                accepted.append(dict(at=micros//1000000,event=str(micros),user=m.group(2),
+                                     method=m.group(1),address=addr,port=int(m.group(4))))
             except (ValueError,KeyError):
                 continue
-    return dict(logins=accepted[::-1][:25],accepted=len(accepted),failed=failed,limited=len(lines)>5000)
+    recent=accepted[-25:][::-1]
+    annotate_logins(recent)
+    return dict(logins=recent,accepted=len(accepted),failed=failed,limited=len(lines)>5000)
 
 def system():
     result={}

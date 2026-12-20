@@ -17,8 +17,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.7.0.0")]
-[assembly:AssemblyFileVersion("1.7.0.0")]
+[assembly:AssemblyVersion("1.8.0.0")]
+[assembly:AssemblyFileVersion("1.8.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -59,7 +59,7 @@ partial class MonitorWindow : Window {
         }
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.7";
+        Title="Drako Monitor   ·   1.8";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -215,7 +215,7 @@ partial class MonitorWindow : Window {
             try{profile.Save();saveAfterLogin=false;}
             catch{alerts.Add(Tr("Connected, but Windows could not save the profile. Check folder permissions."));}
         }
-        try{cache.Append(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        try{cache.Append(next);cache.RememberMonitor(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};

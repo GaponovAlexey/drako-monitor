@@ -78,6 +78,39 @@ partial class MonitorWindow {
         dialog.Content=Card(Stack(Heading(Tr("DDoS protection"),Tr("Security")),T(Tr("Public server IPv4"),13,Muted),ip,T(Tr("OVHcloud read token"),13,Muted),token,status,Pair(close,load)));
         dialog.ShowDialog();
     }
+    // Optional, manually supplied notes stay on this PC. They never grant trust.
+    static Dictionary<string,string> LoginNotes(Profile p){
+        var notes=new Dictionary<string,string>(StringComparer.Ordinal);
+        if(demo||Profile.FirstRun)return notes;
+        try{
+            string file=System.IO.Path.Combine(p.CachePath(),"login-labels.tsv");
+            if(System.IO.File.Exists(file)&&new System.IO.FileInfo(file).Length<=65536)
+                foreach(string line in System.IO.File.ReadLines(file)){
+                    string[] pair=line.Split('\t');
+                    if(pair.Length==2&&pair[1].Length>0&&pair[1].Length<=80&&!pair[1].Any(char.IsControl))
+                        notes[pair[0]]=pair[1];
+                }
+        }catch(System.IO.IOException){}catch(UnauthorizedAccessException){}
+        return notes;
+    }
+    IEnumerable<string[]> LoginRows(){
+        var notes=LoginNotes(profile);
+        var logins=d.Rows("logins").ToArray();
+        foreach(var r in logins){
+            var time=r.N("at");
+            if(!(time>=0&&time<=253402214400L))continue;
+            var at=DateTimeOffset.FromUnixTimeSeconds((long)time).LocalDateTime;
+            string ip=r.S("address"),user=r.S("user"),device="—",region=r.S("region");
+            if(r.N("current")==1)device=Tr("This PC · Monitor");
+            else if(demo)device=r.S("device");
+            else if(cache.FromHere(r))device=Tr("PC · Monitor");
+            else if(notes.TryGetValue(r.S("at")+" "+user+" "+ip,out var label)&&
+                logins.Count(l=>l.N("at")==time&&l.S("user")==user&&l.S("address")==ip)==1)device=label;
+            if(region==""&&notes.TryGetValue(ip,out var place))region=place;
+            yield return new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,ip,region==""?"—":region,
+                r.S("method")=="publickey"?Tr("SSH key"):r.S("method")};
+        }
+    }
     UIElement Security(){
         var rows=(archive??history);
         int bursts=0;bool high=false;
@@ -95,9 +128,6 @@ partial class MonitorWindow {
         var details=Stack(Heading(Tr("DDoS protection  ·  OVHcloud Canada")),
             WrapText(Tr("The provider report counts detected events that started in the last 24 hours."),12,Muted));
         foreach(var s in defense.Details)details.Children.Add(T(s,13));
-        var recent=d.Rows("logins").Select(r=>new[]{
-            DateTimeOffset.FromUnixTimeSeconds((long)r.N("at")).LocalDateTime.ToString("dd.MM.yyyy  HH:mm:ss"),
-            r.S("user"),r.S("address"),r.S("method")=="publickey"?Tr("SSH key"):r.S("method")});
         return Stack(
             Columns(4,Metric(Tr("Successful logins"),prefix+V("accepted"),scope,Teal),
                 Metric(Tr("Failed SSH logins"),prefix+V("failed"),scope,Amber),
@@ -106,7 +136,8 @@ partial class MonitorWindow {
             Card(Pair(details,Btn(Tr("Get report"),Provider,true))),
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
-            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Up to 25 logins including the monitor. Local time. Updated every 30 seconds."),
-            new[]{Tr("Time"),Tr("User"),Tr("Source address"),Tr("Method")},new double[]{2.2,1.8,3,1.5},recent));
+            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown."),
+            new[]{Tr("Time"),Tr("User"),Tr("Device"),Tr("Source address"),Tr("Network region"),Tr("Method")},
+            new double[]{2.22,1.17,1.99,1.8,2.15,1.15},LoginRows()));
     }
 }
