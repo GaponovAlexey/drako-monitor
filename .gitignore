@@ -1,0 +1,29 @@
+# Local connection data and private files
+*.drakomonitor
+connection.json*
+.env*
+.ssh/
+*.pem
+*.key
+*.pub
+*.age
+id_*
+config_*
+known_hosts*
+*history/
+*.v1
+receipt.txt
+page*.png
+review-*.png
+
+# Local packaging
+*.exe
+*.ico
+*.resources
+*.zip
+previous-*/
+Publish-*/
+.vs/
+bin/
+obj/
+

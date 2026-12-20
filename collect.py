@@ -1,0 +1,281 @@
+import os, sys, time, json, subprocess, re, shutil, ipaddress
+control=os.fdopen(3)
+print("CONFIG",flush=True)
+options=json.loads(control.readline())
+sudo=["sudo","-n"] if options.get("sudo") and os.geteuid()!=0 else []
+database=options.get("database","")
+psql=[]
+version=0
+from pathlib import Path
+
+def run(*args, data=None, limit=4):
+    return subprocess.run(args, input=data or "", text=True, errors="replace",
+        capture_output=True, timeout=limit, check=True, cwd="/tmp").stdout.strip()
+
+def read(path):
+    return Path(path).read_text().strip()
+
+def sql(q,db=None):
+    statement = """BEGIN READ ONLY;
+    SET LOCAL statement_timeout='2200ms';
+    SET LOCAL lock_timeout='300ms';
+    SET LOCAL search_path=pg_catalog,extensions,public;
+    """ + q + "; COMMIT;"
+    return json.loads(run(*psql,"-d",db or database,data=statement))
+
+def discover():
+    global database,psql,version
+    if not shutil.which("psql"):
+        return False
+    args=["psql","-XAtqw","-v","ON_ERROR_STOP=1"]
+    if options.get("port"):
+        args+=["-p",options["port"]]
+    if options.get("role"):
+        args+=["-U",options["role"]]
+    candidates=[args]
+    if options.get("sudo"):
+        candidates.append(["sudo","-n","-u","postgres"]+args)
+    for cmd in candidates:
+        psql=cmd
+        try:
+            if not database:
+                auto=sql("""SELECT coalesce(json_agg(datname order by datname),'[]'::json)
+                    FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname<>'postgres'
+                    AND has_database_privilege(datname,'CONNECT')""","postgres")
+                if len(auto)>1:
+                    return "choose"
+                database=auto[0] if auto else "postgres"
+                if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}",database):
+                    return "choose"
+            version=sql("select current_setting('server_version_num')::int")
+            return "ok" if version>=140000 else "old"
+        except Exception:
+            pass
+    return False
+
+main_sql = """
+WITH a AS (
+  SELECT count(*) AS clients,
+    count(*) FILTER(WHERE state='active') AS active,
+    count(*) FILTER(WHERE state='idle') AS idle,
+    count(*) FILTER(WHERE state like 'idle in transaction%') AS idle_tx,
+    count(*) FILTER(WHERE wait_event_type='Lock') AS waiting,
+    coalesce(extract(epoch FROM now()-min(xact_start)),0) AS oldest,
+    coalesce(extract(epoch FROM now()-min(query_start) FILTER(WHERE state='active')),0) AS longest
+  FROM pg_stat_activity WHERE datname=current_database()
+    AND backend_type='client backend' AND pid<>pg_backend_pid()
+)
+SELECT json_build_object(
+ 'clients',clients,'active',active,'idle',idle,'idleTx',idle_tx,'waiting',waiting,
+ 'oldest',oldest,'longest',longest,'limit',current_setting('max_connections')::int,
+ 'clusterClients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
+ 'pgVersion',current_setting('server_version_num')::int,
+ 'pgUp',extract(epoch FROM now()-pg_postmaster_start_time()),
+ 'dbSize',pg_database_size(current_database()), 'commits',xact_commit,'rolls',xact_rollback,
+ 'hits',blks_hit,'reads',blks_read,'returned',tup_returned,'fetched',tup_fetched,
+ 'inserted',tup_inserted,'updated',tup_updated,'deleted',tup_deleted,
+ 'temp',temp_bytes,'files',temp_files,'deadlocks',deadlocks,'conflicts',conflicts,
+ 'dbReset',d.stats_reset, 'wal',wal_bytes,'checkpoints',checkpoints_timed+checkpoints_req,
+ 'forced',checkpoints_req, 'written',buffers_checkpoint+buffers_clean+buffers_backend,
+ 'archiveAge',extract(epoch FROM now()-last_archived_time),'archiveCount',archived_count,
+ 'archiveFail',failed_count,'archiveBad',coalesce(last_failed_time>coalesce(last_archived_time,'epoch'::timestamptz),false)::int,
+ 'sessionsLost',sessions_abandoned+sessions_fatal+sessions_killed,
+ 'replicas',(SELECT count(*) FROM pg_stat_replication),
+ 'vacuum',(SELECT count(*) FROM pg_stat_progress_vacuum),
+ 'locks',(SELECT count(*) FROM pg_locks WHERE NOT granted)
+) FROM pg_stat_database d, a, pg_stat_wal, pg_stat_bgwriter, pg_stat_archiver
+WHERE d.datname=current_database()
+"""
+tables_sql = """
+WITH t AS MATERIALIZED (
+ SELECT s.relid,s.schemaname||'.'||s.relname AS name, n_live_tup AS live,n_dead_tup AS dead,
+  seq_scan AS scans,idx_scan AS indexes,extract(epoch from now()-greatest(last_autovacuum,last_vacuum)) AS age,
+  c.relpages+coalesce(toast.relpages,0) AS pages
+ FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid LEFT JOIN pg_class toast ON toast.oid=c.reltoastrelid
+), ranked AS (SELECT * FROM t ORDER BY pages DESC LIMIT 40)
+SELECT json_build_object('tablesN',count(*),'live',sum(live),'dead',sum(dead),
+ 'tables',(SELECT json_agg(x) FROM (SELECT ranked.*,pg_total_relation_size(relid) AS bytes,
+ pg_indexes_size(relid) AS idx FROM ranked ORDER BY bytes DESC LIMIT 15) x),
+ 'cleanup',(SELECT json_agg(y) FROM (SELECT * FROM t WHERE dead>0 ORDER BY dead DESC LIMIT 8) y))
+FROM t
+"""
+queries_sql = """
+WITH q AS MATERIALIZED (
+ SELECT queryid::text AS id,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows
+ FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND queryid IS NOT NULL AND calls>0
+)
+SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORDER BY ms DESC LIMIT 12) x),
+ 'calls',sum(calls),'execMs',sum(ms),'qcount',count(*),
+ 'qAge',(SELECT extract(epoch FROM now()-stats_reset) FROM pg_stat_statements_info)) FROM q
+"""
+
+def host():
+    cpu = list(map(int,read("/proc/stat").splitlines()[0].split()[1:9]))
+    mem = {v[0].rstrip(":"):int(v[1])*1024 for v in map(str.split,read("/proc/meminfo").splitlines())}
+    load = read("/proc/loadavg").split()
+    fs = os.statvfs("/")
+    return dict(ticks=sum(cpu),rest=cpu[3]+cpu[4],iow=cpu[4],stolen=cpu[7],cores=os.cpu_count(),
+        up=float(read("/proc/uptime").split()[0]),load1=float(load[0]),load5=float(load[1]),load15=float(load[2]),
+        tasks=int(load[3].split("/")[1]),ram=mem["MemTotal"],avail=mem["MemAvailable"],
+        swap=mem["SwapTotal"],swapFree=mem["SwapFree"],disk=fs.f_blocks*fs.f_frsize,
+        diskFree=fs.f_bavail*fs.f_frsize,diskUsed=(fs.f_blocks-fs.f_bfree)*fs.f_frsize)
+
+def io():
+    dev=os.stat("/").st_dev
+    s=list(map(int,read("/sys/dev/block/%s:%s/stat"%(os.major(dev),os.minor(dev))).split()))
+    return dict(rd=s[2]*512,wr=s[6]*512,ops=s[0]+s[4],ioMs=s[9])
+
+def network():
+    nic=next(line.split()[0] for line in read("/proc/net/route").splitlines()[1:] if line.split()[1]=="00000000")
+    net="/sys/class/net/"+nic+"/statistics/"
+    return dict(rx=int(read(net+"rx_bytes")),tx=int(read(net+"tx_bytes")),
+        drops=int(read(net+"rx_dropped"))+int(read(net+"tx_dropped")))
+
+previous={}
+process_time=None
+def processes():
+    global previous,process_time
+    now=time.monotonic()
+    current={}
+    grouped={}
+    hz=os.sysconf("SC_CLK_TCK")
+    page=os.sysconf("SC_PAGE_SIZE")
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            row=read(path)
+            head,rest=row.rsplit(")",1)
+            fields=rest.split()
+            name=head.split("(",1)[1]
+            if not re.fullmatch(r"[a-zA-Z0-9_. -]{1,16}",name):
+                continue
+            ticks=int(fields[11])+int(fields[12])
+            ident=(path.parent.name,fields[19])
+            current[ident]=ticks
+            mem=int(fields[21])*page
+            if not mem:
+                continue
+            item=grouped.setdefault(name,dict(name=name,count=0,mem=0,cpu=None))
+            item["count"]+=1
+            item["mem"]=max(item["mem"],mem)
+            if ident in previous and process_time and 0<now-process_time<26:
+                item["cpu"]=(item["cpu"] or 0)+100*max(0,ticks-previous[ident])/hz/(now-process_time)
+        except (OSError,ValueError,IndexError,UnicodeError):
+            continue
+    previous=current
+    process_time=now
+    return {"processes":sorted(grouped.values(),key=lambda v:(v["cpu"] or 0,v["mem"]),reverse=True)[:12]}
+
+def services():
+    fmt="{{.Name}} {{.Id}} {{.State.Status}} {{.RestartCount}}"
+    ids=run(*sudo,"docker","ps","-aq").split()
+    result=[]
+    if ids:
+        for line in run(*sudo,"docker","inspect","--type=container","--format",fmt,*ids).splitlines():
+            name,ident,status,restarts=line.split()
+            base="/sys/fs/cgroup/system.slice/docker-"+ident+".scope/"
+            item=dict(name=name.lstrip("/"),status=status,restarts=int(restarts))
+            if status=="running":
+                try:
+                    item["mem"]=int(read(base+"memory.current"))
+                    item["usec"]=int(read(base+"cpu.stat").split()[1])
+                except OSError:
+                    pass
+            result.append(item)
+    return {"containers":result}
+
+def web():
+    # Restrict the aggregate to complete new log lines after the initial sample.
+    global cursor
+    path="/var/log/nginx/access.log"
+    inode,size=map(int,run(*sudo,"stat","-c","%i %s",path).split())
+    old=cursor
+    cursor=(inode,size)
+    if not old or old[0]!=inode or old[1]>size or size-old[1]>2097152:
+        return {}
+    if size==old[1]:
+        return dict(http=0,bad=0,error=0)
+    chunk=subprocess.run([*sudo,"tail","-c","+"+str(old[1]+1),path],stdin=subprocess.DEVNULL,
+        timeout=2,capture_output=True,check=True).stdout[:size-old[1]]
+    codes=re.findall(rb'"\s+([1-5]\d\d)\s+',chunk)
+    if not codes:
+        return {}
+    return dict(http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
+
+def logins():
+    if not shutil.which("journalctl"):
+        raise RuntimeError()
+    if not sudo and os.geteuid()!=0:
+        import grp
+        names={grp.getgrgid(n).gr_name for n in os.getgroups()}
+        if not names.intersection({"systemd-journal","adm","wheel"}):
+            raise PermissionError()
+    raw=run(*sudo,"journalctl","--no-pager","--quiet","--since","24 hours ago",
+        "--output=json","--output-fields=MESSAGE","--lines=5001",
+        "_COMM=sshd","_COMM=sshd-session","_COMM=sshd-auth",limit=3)
+    lines=raw.splitlines()
+    if not lines:
+        return {}
+    accepted=[]
+    failed=0
+    for line in lines[-5000:]:
+        entry=json.loads(line)
+        text=entry.get("MESSAGE","")
+        if not isinstance(text,str):
+            continue
+        if re.match(r"^Failed (?:password|publickey|keyboard-interactive\S*|none|hostbased) for ",text):
+            failed+=1
+        m=re.match(r"^Accepted ([a-zA-Z0-9_./-]+) for ([a-zA-Z0-9_.@-]{1,64}) from ([0-9a-fA-F:.]+) port [0-9]+",text)
+        if m:
+            try:
+                addr=str(ipaddress.ip_address(m.group(3)))
+                accepted.append(dict(at=int(entry["__REALTIME_TIMESTAMP"])//1000000,user=m.group(2),method=m.group(1),address=addr))
+            except (ValueError,KeyError):
+                continue
+    return dict(logins=accepted[::-1][:25],accepted=len(accepted),failed=failed,limited=len(lines)>5000)
+
+def system():
+    result={}
+    def state(unit,prop="ActiveState"):
+        return run("systemctl","show","-p",prop,"--value",unit,limit=2)
+    if shutil.which("systemctl"):
+        if state("nginx.service","LoadState")=="loaded":
+            result["nginx"]=state("nginx.service")
+        if state("postgresql.service","LoadState")=="loaded":
+            result["postgres"]=state("postgresql.service")
+        if options.get("timer"):
+            name=options["timer"]
+            result["backup"]=state(name+".timer")
+            result["backupResult"]=state(name+".service","Result")
+    return result
+
+dbstate=discover()
+if version>=170000:
+    main_sql=main_sql.replace("checkpoints_timed+checkpoints_req","num_timed+num_requested").replace("checkpoints_req","num_requested").replace("buffers_checkpoint+buffers_clean+buffers_backend","buffers_written+buffers_clean").replace("pg_stat_bgwriter,","pg_stat_bgwriter, pg_stat_checkpointer,")
+cursor=None
+cache={}
+print("READY",flush=True)
+for request in control:
+    if request.strip()!="sample":
+        break
+    now=time.monotonic()
+    data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
+    errors=[]
+    for key,fn,ttl in [("host",host,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
+                       ("processes",processes,0),("services",services,0),("system",system,30),("logins",logins,30),
+                       ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
+        if key in ("db","queries","tables") and dbstate!="ok":
+            continue
+        if key=="services" and not shutil.which("docker"):
+            continue
+        if key=="web" and not Path("/var/log/nginx").exists():
+            continue
+        try:
+            if not ttl or key not in cache or now-cache[key][0]>=ttl:
+                cache[key]=(now,fn())
+            data.update(cache[key][1])
+        except Exception as e:
+            errors.append(key)
+    data["errors"]=errors
+    data["took"]=round((time.monotonic()-now)*1000)
+    print(json.dumps(data,separators=(",",":"),allow_nan=False),flush=True)

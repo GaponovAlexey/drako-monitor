@@ -1,0 +1,55 @@
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath $PSScriptRoot
+Add-Type -AssemblyName System.Drawing
+function Get-MonitorIconBytes([Drawing.Bitmap]$source,[int]$size){
+        $bmp=[Drawing.Bitmap]::new($size,$size,[Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+        $g=[Drawing.Graphics]::FromImage($bmp)
+        $data=[IO.MemoryStream]::new()
+        try{
+            $g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $h=[Math]::Round($size*$source.Height/$source.Width)
+            $g.DrawImage($source,[Drawing.Rectangle]::new(0,[int](($size-$h)/2),$size,[int]$h))
+            $bmp.Save($data,[Drawing.Imaging.ImageFormat]::Png)
+            return ,$data.ToArray()
+        } finally {$data.Dispose();$g.Dispose();$bmp.Dispose()}
+}
+$source=[Drawing.Bitmap]::new((Join-Path $PSScriptRoot 'DrakoMonitor.png'))
+$sizes=16,20,24,32,40,48,64,96,128,256
+$images=[Collections.Generic.List[byte[]]]::new()
+try {
+    foreach($size in $sizes){$images.Add((Get-MonitorIconBytes $source $size))}
+} finally {$source.Dispose()}
+$w=[IO.BinaryWriter]::new([IO.File]::Create((Join-Path $PSScriptRoot 'monitor.ico')))
+try{
+    $w.Write([uint16]0);$w.Write([uint16]1);$w.Write([uint16]$sizes.Count)
+    $offset=6+16*$sizes.Count
+    for($i=0;$i -lt $sizes.Count;$i++){
+        $sz=[byte]($sizes[$i]%256)
+        $w.Write($sz);$w.Write($sz);$w.Write([uint16]0)
+        $w.Write([uint16]1);$w.Write([uint16]32)
+        $w.Write([int]$images[$i].Length);$w.Write([int]$offset)
+        $offset+=$images[$i].Length
+    }
+    foreach($bytes in $images){$w.Write([byte[]]$bytes)}
+}finally{$w.Dispose()}
+$lib="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+$refs=@('mscorlib','System','System.Core','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
+$csc=(Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+$fonts=Join-Path $PSScriptRoot 'Drako Monitor.g.resources'
+$writer=[Resources.ResourceWriter]::new($fonts)
+try{
+    $sshIcon=[Drawing.Bitmap]::new((Join-Path $PSScriptRoot 'DrakoSSH.png'))
+    try {
+        $writer.AddResource('images/ssh.png',[IO.MemoryStream]::new((Get-MonitorIconBytes $sshIcon 176)),$true)
+    } finally {$sshIcon.Dispose()}
+    foreach($face in 'Regular','SemiBold'){
+        $file="Inter-$face.ttf"
+        $writer.AddResource("fonts/"+$file.ToLowerInvariant(),[IO.File]::OpenRead((Join-Path $PSScriptRoot $file)),$true)
+    }
+}finally{$writer.Dispose()}
+try{
+dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:collect.py,collect.py /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' @refs Main.cs Charts.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Security.cs Design.cs
+if($LASTEXITCODE -ne 0){throw 'Build failed'}
+}finally{Remove-Item -LiteralPath $fonts}
+Get-Item -LiteralPath 'Drako Monitor.exe' | Select-Object FullName,Length
