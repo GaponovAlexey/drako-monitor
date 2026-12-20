@@ -32,9 +32,24 @@ For PostgreSQL, install psql on the remote host. Configure a local database role
 
 Select a chart range from 5 minutes to 24 hours. Use **Earlier** to browse saved days and **Current metrics** to return. Tables, Queries and Services always show the live connection. Opening them exits the archive. Scroll with a wheel, touchpad, touch or keyboard. High contrast mode keeps the system scrollbar.
 
+## Settings and keyboard shortcuts
+
+Open the gear at the top right. Choose **Add connection** to save a second Linux server without ending your current session. Choose **Switch** on the saved server to close the current SSH session and connect to the new server. Only one connection is active at a time. Each target keeps its own history. Use **Edit** on an inactive profile to update its settings.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl + , | Open settings |
+| Ctrl + N | Add a connection |
+| Ctrl + L | Choose a language |
+| Ctrl + 1 to 7 | Switch tabs |
+| Ctrl + 0 | Return to current metrics |
+| Ctrl + T | Toggle always on top |
+| Esc | Close the current dialog |
+
+
 ## Language
 
-Use the two-letter button at the top right to switch without ending SSH. The initial language follows Windows, with English as the fallback. Available languages are English, Russian, Ukrainian, Polish, Spanish, German, French, Portuguese, Italian and Simplified Chinese. Some translations are machine-assisted. Corrections are welcome in `languages.tsv`.
+Open **Settings → Language** to switch without ending SSH. The initial language follows Windows, with English as the fallback. Available languages are English, Russian, Ukrainian, Polish, Spanish, German, French, Portuguese, Italian and Simplified Chinese. Some translations are machine-assisted. Corrections are welcome in `languages.tsv`.
 
 ## Move to another PC
 
@@ -53,7 +68,7 @@ The SSH account runs the embedded Python collector. The monitor does not install
 
 ## Local data
 
-Only the most recently saved connection is selected on normal startup. Launch with --first-run to practice entering connection details without overwriting saved settings. This uses a separate history folder. Settings include the key path and optional WSL profile, never the key file. Settings and numerical history are stored under the current Windows user's LocalAppData/DrakoMonitor, outside the release. Daily history files use UTC. Chart times use the PC clock. Each target gets a separate history derived from its host, SSH account, port, database selection and WSL configuration. For stable separation use distinct aliases and explicit database names. History is retained until manually reset and needs roughly 2 MiB per day of continuous use. Gaps represent intervals without collection.
+The most recently selected connection is shown on startup. Existing single-server settings are imported when you save a connection. Launch with --first-run to practice entering connection details without overwriting saved settings. This uses a separate history folder. Settings include the key path and optional WSL profile, never the key file. Settings and numerical history are stored under the current Windows user's LocalAppData/DrakoMonitor, outside the release. Daily history files use UTC. Chart times use the PC clock. Each target gets a separate history derived from its host, SSH account, port, database selection and WSL configuration. For stable separation use distinct aliases and explicit database names. History is retained until manually reset and needs roughly 2 MiB per day of continuous use. Gaps represent intervals without collection.
 
 ## Build from source
 
