@@ -17,18 +17,34 @@ sealed class Profile {
     public int Period=15;
     public bool Wsl => Distro!="";
     public static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DrakoMonitor");
-    static string Settings=>Path.Combine(Root,"connection.json");
+    // Local identifiers never leave the PC in a portable profile.
+    public string LocalId=Guid.NewGuid().ToString("N");
+    static string Settings=>Path.Combine(Root,"connections.json");
     public static Profile Load(){
         return FirstRun?new Profile():Saved();
     }
-    public static Profile Saved(){
-        try{var p=new JavaScriptSerializer().Deserialize<Profile>(File.ReadAllText(Settings));p.Validate();return p;}
-        catch{return new Profile();}
+    public static Profile Saved()=>All().FirstOrDefault()??new Profile();
+    static Profile[] ReadProfiles(){
+        var json=new JavaScriptSerializer();
+        var legacy=Path.Combine(Root,"connection.json");
+        if(File.Exists(Settings))return json.Deserialize<Profile[]>(File.ReadAllText(Settings))??throw new InvalidDataException();
+        if(!File.Exists(legacy))return new Profile[0];
+        var prior=json.Deserialize<Profile>(File.ReadAllText(legacy));
+        prior.LocalId="legacy";
+        return new[]{prior};
     }
-    public void Save(){
+    public static Profile[] All(){
+        try{return ReadProfiles().Where(p=>{try{p.Validate();return true;}catch{return false;}}).ToArray();}
+        catch{return new Profile[0];}
+    }
+    public void Save(bool select=true){
         Validate(); if(FirstRun)return; Directory.CreateDirectory(Root);
+        var rows=ReadProfiles().ToList();
+        var index=rows.FindIndex(p=>p.LocalId==LocalId);
+        if(index>=0)rows.RemoveAt(index);
+        rows.Insert(select?0:index<0?rows.Count:index,this);
         var tmp=Settings+".new";
-        File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(this),new UTF8Encoding(false));
+        File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(rows),new UTF8Encoding(false));
         if(File.Exists(Settings))File.Replace(tmp,Settings,null);else File.Move(tmp,Settings);
     }
     public string CachePath(){

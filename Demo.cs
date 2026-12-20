@@ -12,7 +12,7 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 partial class MonitorWindow {
     static bool demo,screenshots;
     void LoadDemo(){
-        settings.Visibility=toggle.Visibility=clear.Visibility=Visibility.Collapsed;
+        toggle.Visibility=clear.Visibility=Visibility.Collapsed;
         server.Text="atlas.example  /  PostgreSQL 16";
         info.Text=Loc.Tr("Demo data");info.Foreground=Paint(Teal);
         var end=new DateTime(2026,6,8,14,30,0,DateTimeKind.Local).ToUniversalTime();

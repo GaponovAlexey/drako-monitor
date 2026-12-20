@@ -2,6 +2,7 @@ using static Loc;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,9 +12,15 @@ using Microsoft.Win32;
 partial class MonitorWindow {
     void Settings(){
         if(feed.Live||feed.Stopping)return;
-        var dialog=ConnectionWindow();dialog.Owner=this;dialog.ShowDialog();
+        EditConnection(profile,false);
     }
-    Window ConnectionWindow(){
+    void EditConnection(Profile item,bool saveOnly){
+        if(demo||feed.Stopping)return;
+        var dialog=ConnectionWindow(item,saveOnly,saveOnly?"":connectError);
+        dialog.Owner=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.IsActive)??this;
+        dialog.ShowDialog();
+    }
+    Window ConnectionWindow(Profile profile,bool saveOnly,string connectError){
         var dialog=new Window{Title=Tr("Drako Monitor  ·  SSH connection"),Icon=Icon,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(696,SystemParameters.WorkArea.Width),Height=Math.Min(SystemParameters.WorkArea.Height,740),MinWidth=558,MinHeight=440,
             Background=Brushes.White};
@@ -33,7 +40,8 @@ partial class MonitorWindow {
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(5,12,5,4),Content=details};
             System.Windows.Automation.AutomationProperties.SetName(exp,name);return exp;
         }
-        int selectedPeriod=period;
+        int selectedPeriod=profile.Period;
+        string localId=profile.LocalId;
         var label=field(profile.Label);var host=field(profile.Host);var user=field(profile.User);var port=field(profile.Port);
         var key=field(profile.Wsl?"":profile.Key);var linuxKey=field(profile.Wsl?profile.Key:"");var known=field(profile.KnownHosts);var database=field(profile.Database);var role=field(profile.Role);var pgPort=field(profile.PgPort);
         var distro=field(profile.Distro);var client=field(profile.Client);var config=field(profile.Config);var timerName=field(profile.Timer);
@@ -110,7 +118,7 @@ partial class MonitorWindow {
         Profile Read(bool forExport=false){
             SplitAddress();
             bool use=wsl.IsChecked==true;
-            var p=new Profile{Host=host.Text.Trim(),User=user.Text.Trim(),Port=port.Text.Trim(),Label=label.Text.Trim(),
+            var p=new Profile{LocalId=localId,Host=host.Text.Trim(),User=user.Text.Trim(),Port=port.Text.Trim(),Label=label.Text.Trim(),
                 Distro=use?distro.Text.Trim():"",Client=use?client.Text.Trim():"",Config=use?config.Text.Trim():"",
                 Key=use?(config.Text.Trim()==""?linuxKey.Text.Trim():""):(agent.IsChecked==true?"":key.Text.Trim()),KnownHosts=use?known.Text.Trim():"",Role=role.Text.Trim(),PgPort=pgPort.Text.Trim(),Database=database.Text.Trim(),
                 Timer=timerName.Text.Trim(),Period=selectedPeriod,Sudo=sudo.IsChecked==true};
@@ -150,6 +158,7 @@ partial class MonitorWindow {
             scroller.ScrollToHome();host.Focus();
         }
         void Fill(Profile p,bool imported=false){
+            localId=p.LocalId;
             selectedPeriod=p.Period;fromFile=imported;
             wsl.IsChecked=false;distro.Text=p.Distro;client.Text=p.Client;config.Text=p.Config;known.Text=p.KnownHosts;
             label.Text=p.Label;host.Text=p.Host;user.Text=p.User;port.Text=p.Port;
@@ -193,7 +202,7 @@ partial class MonitorWindow {
             catch{Notice(Tr("Cannot open profile. Check the file and disk permissions."));}
         },true);
         openProfile.Margin=new Thickness(8,2,8,8);openProfile.Height=46;
-        if(saved.Host!=""){
+        if(saved.Host!=""&&!saveOnly){
             choices.Children.Add(Pair(Shortcut(saved,(Tr("Saved server  ·")+"  ")+saved.Host),openProfile));
         }else choices.Children.Add(openProfile);
         var exportProfile=Btn(Tr("Save profile"),()=>{
@@ -223,9 +232,9 @@ partial class MonitorWindow {
         trust.HorizontalAlignment=HorizontalAlignment.Left;trust.Margin=new Thickness(8,7,8,4);
         verify.IsExpanded=connectError==Tr("The host key changed. Stop and verify the fingerprint with the server owner.") || connectError==Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.");
         var content=Stack(top,form,review,verify,transfer);
-        var save=Btn(profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),async ()=>{
+        var save=Btn(saveOnly?Tr("Save"):profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),async ()=>{
             try{
-                bool connect=profile.Host==""||connectError!=""||chosen;
+                bool connect=!saveOnly&&(profile.Host==""||connectError!=""||chosen||localId!=profile.LocalId);
                 var p=Read();
                 if(fromFile&&p.Wsl){
                     dialog.IsEnabled=false;
@@ -233,18 +242,25 @@ partial class MonitorWindow {
                     finally{dialog.IsEnabled=true;}
                     if(!dialog.IsVisible)return;
                 }
+                if(saveOnly){
+                    p.Save(false);
+                    if(!feed.Live&&(this.profile.Host==""||this.profile.LocalId==p.LocalId)){
+                        this.profile=p;saveAfterLogin=false;LoadHistory();
+                    }
+                    dialog.DialogResult=true;return;
+                }
                 if(!connect)p.Save();
-                saveAfterLogin=connect;profile=p;LoadHistory();dialog.DialogResult=true;
+                saveAfterLogin=connect;this.profile=p;LoadHistory();dialog.DialogResult=true;
                 if(connect)_ = Dispatcher.BeginInvoke(new Action(Connect));
             }catch(Exception ex){if(!dialog.IsVisible)return;if(chosen)Edit();Notice(ex.Message);}
         },false,true);
-        if(profile.Host!=""){
+        if(!saveOnly&&profile.Host!=""){
             review.IsVisibleChanged+=(s,e)=>save.Content=chosen||connectError!=""?Tr("Connect via SSH"):Tr("Save");
         }
         var cancel=Btn(Tr("Cancel"),()=>dialog.Close());cancel.IsCancel=true;
         var reset=Btn(Tr("New server"),()=>Fill(new Profile()));
-        reset.Visibility=profile.Host==""?Visibility.Hidden:Visibility.Visible;reset.HorizontalAlignment=HorizontalAlignment.Left;
-        review.IsVisibleChanged+=(s,e)=>reset.Visibility=chosen||profile.Host!=""?Visibility.Visible:Visibility.Hidden;
+        reset.Visibility=saveOnly||profile.Host==""?Visibility.Hidden:Visibility.Visible;reset.HorizontalAlignment=HorizontalAlignment.Left;
+        review.IsVisibleChanged+=(s,e)=>reset.Visibility=!saveOnly&&(chosen||profile.Host!="")?Visibility.Visible:Visibility.Hidden;
         var actions=Stack(note,Pair(reset,Line(cancel,save)));actions.Margin=new Thickness(28,10,26,20);
         var panel=new DockPanel{Background=Brushes.White};DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
         scroller.Content=content;panel.Children.Add(scroller);

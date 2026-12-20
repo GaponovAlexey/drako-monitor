@@ -17,8 +17,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.5.0.0")]
-[assembly:AssemblyFileVersion("1.5.0.0")]
+[assembly:AssemblyVersion("1.6.0.0")]
+[assembly:AssemblyFileVersion("1.6.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -59,7 +59,8 @@ partial class MonitorWindow : Window {
         }
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.5";
+        Title="Drako Monitor   ·   1.6";
+        PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(1130,SystemParameters.WorkArea.Width);Height=Math.Min(820,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -68,12 +69,13 @@ partial class MonitorWindow : Window {
         var icon=Brand(46);
         var brand=new DockPanel{VerticalAlignment=VerticalAlignment.Center};
         brand.Children.Add(icon);brand.Children.Add(Stack(T("Drako Monitor",21,Ink,true),server));
-        settings=Btn(Tr("Settings"),Settings,true);
+        settings=Btn("",Preferences,true);
+        settings.Width=42;settings.Height=42;settings.Padding=new Thickness(0);
+        settings.Content=Symbol("gear",24);
         toggle=Btn(Tr("Connect via SSH"),()=>{if(feed.Live)Disconnect();else Login();},false,true);
         toggle.MinWidth=154;
         info.Margin=new Thickness(0,0,12,0);
-        language=Btn(Loc.Code,ChooseLanguage);
-        var top=Pair(brand,Line(info,language,settings,toggle));top.Margin=new Thickness(22,12,22,12);
+        var top=Pair(brand,Line(info,settings,toggle));top.Margin=new Thickness(22,12,22,12);
         var header=new Border{Background=Brushes.White,Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         nav.Margin=new Thickness(14,0,14,0);
         var menu=new Border{Background=Brushes.White,Child=nav};
@@ -160,11 +162,7 @@ partial class MonitorWindow : Window {
         nav.Children.Clear();ranges.Children.Clear();
         var titles=tabs;
         for(int i=0;i<titles.Length;i++){
-            int n=i;nav.Children.Add(Tab(titles[i],()=>{
-                page=n;
-                if(DetailOnly&&archive!=null){ReturnToLive();return;}
-                Menu();ShowPage(true);
-            },i==page));
+            int n=i;nav.Children.Add(Tab(titles[i],()=>SelectPage(n),i==page));
         }
         foreach(int n in new[]{5,15,60,360,1440})
             ranges.Children.Add(Btn(n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
@@ -189,7 +187,7 @@ partial class MonitorWindow : Window {
         if(profile.Host==""){Settings();return;}
         connectError="";archive=null;archiveDay=null;fresh=true;period=profile.Period;Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
-        toggle.Content=Tr("Disconnect");settings.IsEnabled=false;clear.IsEnabled=false;
+        toggle.Content=Tr("Disconnect");settings.IsEnabled=true;clear.IsEnabled=false;
         feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){

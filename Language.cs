@@ -48,7 +48,7 @@ static class Loc {
     }
 }
 partial class MonitorWindow {
-    readonly Button language,now;
+    readonly Button now;
     readonly TextBlock cadence=T("",12,Muted);
     void ChooseLanguage(){
         var win=new Window{Owner=this,Title=Loc.Tr("Language"),Icon=Icon,Background=Paint(Bg),ResizeMode=ResizeMode.NoResize,
@@ -81,8 +81,8 @@ partial class MonitorWindow {
         if(!demo)try{Loc.Save();}catch{Note(Loc.Tr("Your language preference could not be saved."));}
     }
     void RefreshLabels(){
-        language.Content=Loc.Code;language.ToolTip=Loc.Tr("Language");
-        settings.Content=Loc.Tr("Settings");
+        settings.ToolTip=Loc.Tr("Settings")+"   Ctrl+,";
+        System.Windows.Automation.AutomationProperties.SetName(settings,Loc.Tr("Settings"));
         toggle.Content=feed.Live?Loc.Tr("Disconnect"):LoginLabel;
         now.Content=Loc.Tr("Current metrics");
         clear.Content=Loc.Tr("Clear history");
