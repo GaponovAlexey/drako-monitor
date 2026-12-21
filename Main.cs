@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.30.0.0")]
-[assembly:AssemblyFileVersion("1.30.0.0")]
+[assembly:AssemblyVersion("1.31.0.0")]
+[assembly:AssemblyFileVersion("1.31.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -135,7 +135,7 @@ partial class MonitorWindow : Window {
         int seconds=Math.Min(300,10<<Math.Min(failures++,5));
         retry.Interval=TimeSpan.FromSeconds(seconds);
         retry.Start();clear.IsEnabled=false;
-        toggle.Content=(page==7?"SSH  ·  ":"")+Tr("Disconnect");
+        toggle.Content=Tr("Disconnect SSH");
         Note(text+"   "+Tr("Retry in")+" "+seconds+" "+Tr("s"));
     }
 
@@ -164,9 +164,10 @@ partial class MonitorWindow : Window {
         RefreshLabels();
         if(demo){LoadDemo();return;}
         LoadHistory();
-        if(!Profile.FirstRun&&Vpn.Configured){
+        if(!Profile.FirstRun&&(Vpn.Configured||File.Exists(WarpClient))){
             try{vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}catch{vpnInfo="Check OpenVPN GUI";}
         }
+        ReadWarp();
         if(startup){
             HideMonitor();
             if(profile.Host!="")Connect();
@@ -195,7 +196,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.30";
+        StartAppearance();Title="Drako Monitor   ·   1.31";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -220,7 +221,16 @@ partial class MonitorWindow : Window {
         controls.Margin=new Thickness(12,0,0,0);
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(settings,true);
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(toggle,true);
-        var top=Pair(brand,Line(info,settings,toggle,controls));top.Margin=new Thickness(22,12,16,12);
+        var links=HeaderLinks();
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(links,true);
+        var status=Pair(brand,info);
+        void FitStatus(){
+            info.Visibility=status.ActualWidth<500?Visibility.Collapsed:Visibility.Visible;
+            if(info.Visibility==Visibility.Collapsed)brand.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text"){Source=info});
+            else brand.ToolTip=null;
+        }
+        status.SizeChanged+=(s,e)=>FitStatus();
+        var top=Pair(status,Line(settings,toggle,links,controls));top.Margin=new Thickness(22,12,16,12);
         var header=new Border{Background=Paint(Surface),Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         nav.Margin=new Thickness(14,0,14,0);
         var menu=new Border{Background=Paint(Surface),Child=nav};
@@ -388,7 +398,7 @@ partial class MonitorWindow : Window {
         if(!recovering){archive=null;archiveDay=null;period=profile.Period;}
         Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
-        toggle.Content=(page==7?"SSH  ·  ":"")+Tr("Disconnect");settings.IsEnabled=true;clear.IsEnabled=false;
+        toggle.Content=Tr("Disconnect SSH");settings.IsEnabled=true;clear.IsEnabled=false;
         feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
@@ -429,7 +439,7 @@ partial class MonitorWindow : Window {
             try{profile.Save();saveAfterLogin=false;}
             catch{alerts.Add(Tr("Connected, but Windows could not save the profile. Check folder permissions."));}
         }
-        try{cache.Append(next);cache.RememberMonitor(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        try{cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
@@ -450,7 +460,7 @@ partial class MonitorWindow : Window {
     void ShowPage(bool top){
         LoadRange();
         Footer();
-        if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?(page==7?"SSH  ·  ":"")+Tr("Disconnect"):LoginLabel;
+        if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?Tr("Disconnect SSH"):LoginLabel;
         description.Text=descriptions[page];
         ranges.Visibility=page<3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();

@@ -197,6 +197,38 @@ def processes():
     process_time=now
     return {"processes":sorted(grouped.values(),key=lambda v:(v["cpu"] or 0,v["mem"]),reverse=True)[:12]}
 
+def docker_storage():
+    if not shutil.which("docker"):
+        return {}
+    try:
+        lines=run(*sudo,"docker","system","df","--format","{{.Type}}|{{.Size}}",limit=3)
+        result={}
+        for line in lines.splitlines():
+            kind,_,size=line.partition("|")
+            key={"Images":"imageBytes","Build Cache":"buildBytes"}.get(kind)
+            m=re.fullmatch(r"([0-9.]+)\s*([kKMGTPE]?)B",size)
+            if key and m:
+                result[key]=int(float(m[1])*1000**" KMGTPE".index(m[2].upper() or " "))
+        return result
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {}
+
+def image_events():
+    # A creation event on this host, not an image build timestamp from a registry.
+    if not shutil.which("journalctl") or not shutil.which("docker"):
+        return {}
+    try:
+        lines=run(*sudo,"journalctl","-u","docker.service","--since=-30days","-n","80",
+                  "--grep=image created","-o","json","--output-fields=MESSAGE","--no-pager",limit=1.5)
+        events=[]
+        for line in lines.splitlines():
+            entry=json.loads(line)
+            if 'msg="image created"' in entry.get("MESSAGE",""):
+                events.append({"utc":int(entry["__REALTIME_TIMESTAMP"])//1000000})
+        return {"imageEvents":events}
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        return {}
+
 def services():
     fmt="{{.Name}} {{.Id}} {{.State.Status}} {{.RestartCount}}"
     ids=run(*sudo,"docker","ps","-aq").split()
@@ -406,7 +438,7 @@ for request in control:
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
-                       ("processes",processes,0),("services",services,0),("system",system,30),("logins",logins,30),
+                       ("processes",processes,0),("services",services,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),
                        ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
             continue

@@ -78,13 +78,28 @@ partial class MonitorWindow {
         var lead=known.FirstOrDefault(p=>p.Diff*total>0);
         double residual=total-known.Sum(p=>p.Diff);
         // Concurrent counters may overlap or live on other volumes. Never infer a process.
+        var image=total>=32*1048576?cache?.NearbyImage(time):null;
         string summary;
         if(total==0)summary=Tr("Used space stayed the same.");
-        else if(lead==null||Math.Abs(residual)>Math.Abs(total)*.5)
-            summary=Tr("The main cause is unknown.");
-        else summary=string.Format(Tr("Largest matching change in {0} ({1})."),lead.Label,SignedSize(lead.Diff));
-        if(residual!=0&&known.Length>0&&total!=0)
-            summary+=" "+string.Format(Tr("Unexplained difference {0}."),SignedSize(residual));
+        else if(lead!=null&&Math.Abs(residual)<=Math.Abs(total)*.5){
+            summary=string.Format(Tr("Largest matching change in {0} ({1})."),lead.Label,SignedSize(lead.Diff));
+            if(residual!=0)summary+=" "+string.Format(Tr("Unexplained difference {0}."),SignedSize(residual));
+        }else if(image.HasValue)
+            summary=string.Format(Tr("Docker created an image at {0}. The build may explain the increase."),image.Value.ToString("HH:mm:ss"));
+        else summary=Tr("No measured category explains most of this change.");
+        int end=i;
+        while(end+1<rows.Count){
+            var r=rows[end+1];
+            var dt=(DateTime)r["timestamp"];
+            if(r.ContainsKey("gap")||(dt-(DateTime)rows[end]["timestamp"]).TotalSeconds>25||
+                (dt-(DateTime)next["timestamp"]).TotalSeconds>22||double.IsNaN(r.N("diskUsed")))break;
+            end++;
+        }
+        if(end>i&&Math.Abs(total)>=1048576){
+            double later=rows[end].N("diskUsed")-next.N("diskUsed");
+            var span=Duration(((DateTime)rows[end]["timestamp"]-(DateTime)next["timestamp"]).TotalSeconds);
+            summary+=" "+string.Format(Tr("Next {0} — {1}."),span,SignedSize(later));
+        }
         var note=WrapText(summary,13,Ink,true);
         note.Margin=new Thickness(0,0,0,5);panel.Children.Add(note);
         foreach(var part in known){
@@ -101,7 +116,11 @@ partial class MonitorWindow {
     UIElement Overview(){
         var changes=Stack();
         var disk=Plot(Tr("Disk space"),"diskUsed",Tr("Used"),Teal,SpaceValue,breakdown:changes);
-        return Stack(Capacity(),Columns(2,disk,Card(changes)),
+        var usage=Columns(3,
+            Metric(Tr("System cache"),Size(d.N("cacheBytes")),"/var/cache"),
+            Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · 2 min")),
+            Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · 2 min")));
+        return Stack(Capacity(),Columns(2,disk,Card(changes)),usage,
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));

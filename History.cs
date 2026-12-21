@@ -64,6 +64,8 @@ sealed class History {
         }
     }
     public List<Row> Load(DateTime? day=null){
+        if(File.Exists(ImageFile))foreach(string line in File.ReadLines(ImageFile).Take(512))
+            if(long.TryParse(line,out var t)&&t>0&&t<253402300799)images.Add(t);
         var rows=new List<Row>();var days=Days();
         if(days.Length==0)return rows;
         var end=day??days.Last();
@@ -77,6 +79,23 @@ sealed class History {
         return rows;
     }
     // The journal timestamp in microseconds is the only retained session attribute.
+    string ImageFile=>Path.Combine(folder,"images.times");
+    readonly SortedSet<long> images=new SortedSet<long>();
+    public DateTime? NearbyImage(DateTime time){
+        long at=new DateTimeOffset(time.ToUniversalTime()).ToUnixTimeSeconds();
+        var nearby=images.GetViewBetween(at-10,at+90);
+        return nearby.Count==0?(DateTime?)null:DateTimeOffset.FromUnixTimeSeconds(nearby.Min).LocalDateTime;
+    }
+    public void RememberImages(Row sample){
+        bool changed=false;
+        foreach(var row in sample.Rows("imageEvents")){
+            var seconds=row.N("utc");
+            if(seconds>0&&seconds<253402300799)changed|=images.Add((long)seconds);
+        }
+        if(!changed)return;
+        while(images.Count>512)images.Remove(images.Min);
+        File.WriteAllLines(ImageFile,images.Select(t=>t.ToString(CultureInfo.InvariantCulture)));
+    }
     string MonitorFile=>Path.Combine(folder,"monitor.times");
     readonly HashSet<long> monitorEvents=new HashSet<long>();
     bool loaded;
@@ -176,6 +195,7 @@ sealed class History {
         Flush();return rows;
     }
     public void Clear(){
+        images.Clear();if(File.Exists(ImageFile))File.Delete(ImageFile);
         monitorEvents.Clear();
         if(File.Exists(MonitorFile))File.Delete(MonitorFile);
         foreach(var day in Days())foreach(var file in Files(day))File.Delete(file);
