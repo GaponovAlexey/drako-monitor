@@ -226,74 +226,80 @@ partial class MonitorWindow {
         }
         RefreshLinks();
     }
-    static readonly string WarpClient=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Cloudflare","Cloudflare WARP","warp-cli.exe");
-    Button warpLink,drakoLink;
-    bool warpBusy;
-    int warpRead;
-    string warpState="";
-    StackPanel HeaderLinks(){
-        drakoLink=Btn("",ToggleDrako,true);
-        warpLink=Btn("",()=>ReadWarp(true),true);
-        var links=Line(drakoLink,warpLink);
-        if(demo)links.Visibility=Visibility.Collapsed;
-        else{
-            Activated+=(s,e)=>ReadWarp();
-            NetworkChange.NetworkAddressChanged+=WarpChanged;
-            Closed+=(s,e)=>NetworkChange.NetworkAddressChanged-=WarpChanged;
-        }
-        return links;
-    }
-    void WarpChanged(object sender,EventArgs e){
-        if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(new Action(()=>ReadWarp()));
-    }
-    bool DrakoOn=>Vpn.Configured||vpn!=null&&(vpn.Active!=null||vpn.Pending!=""||vpn.Busy||vpn.Recovery);
-    void RefreshLinks(){
-        if(demo||warpLink==null)return;
-        bool installed=File.Exists(WarpClient),on=DrakoOn,warp=warpState=="Connected";
-        warpLink.Visibility=installed?Visibility.Visible:Visibility.Collapsed;
-        warpLink.Content=warpBusy?Tr("Applying…"):warp?Tr("Disconnect WARP"):warpState=="Disconnected"?Tr("Connect WARP"):"WARP · "+Tr("Status");
-        warpLink.IsEnabled=!warpBusy&&(!on||warp);
-        warpLink.ToolTip=on&&!warp?Tr("Disconnect Drako VPN first"):"Cloudflare WARP";
-        drakoLink.Content=Tr(on?"Disconnect VPN":"Connect VPN");
-        drakoLink.ToolTip=on&&Vpn.Configured?Tr("Disable automatic VPN"):!on&&warp?Tr("Disconnect WARP first"):"Drako VPN";
-        drakoLink.IsEnabled=!warpBusy&&vpn?.Busy!=true&&(on||!warp);
-        void Tint(Button b,bool active){
-            ToolTipService.SetShowOnDisabled(b,true);
-            b.Background=Paint(active?"#FFE3C2":"#D9F4ED");
-            b.Foreground=Paint(active?"#863500":Teal);
-        }
-        Tint(warpLink,warp);Tint(drakoLink,on);
-    }
-    static string WarpCommand(string args){
-        using(var p=Process.Start(new ProcessStartInfo(WarpClient,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true})){
-            var output=p.StandardOutput.ReadToEndAsync();
-            p.BeginErrorReadLine();
-            if(!p.WaitForExit(4500)||p.ExitCode!=0)throw new InvalidOperationException();
-            return output.GetAwaiter().GetResult();
-        }
-    }
-    static string WarpStatus(){
-        var row=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(WarpCommand("--json status"));
-        return row["status"].ToString();
-    }
-    async void ReadWarp(bool change=false){
-        if(demo||warpBusy||!File.Exists(WarpClient))return;
-        int request=++warpRead;
-        var expected=warpState;
-        if(change){warpBusy=true;RefreshLinks();}
-        try{
-            string state=await System.Threading.Tasks.Task.Run(WarpStatus);
-            if(request!=warpRead)return;
-            warpState=state;
-            if(change&&expected==state&&(state=="Connected"||state=="Disconnected"&&!DrakoOn)){
-                await System.Threading.Tasks.Task.Run(()=>WarpCommand(state=="Connected"?"disconnect":"connect"));
-                warpState=await System.Threading.Tasks.Task.Run(WarpStatus);
+    Button vpnMenu,vpnAction,vpnSettings;
+    Border vpnPanel;
+    TextBlock vpnState,vpnRoute,vpnMode;
+    Button HeaderLinks(){
+        vpnMenu=Btn("",()=>{
+            if(vpnPanel.Visibility==Visibility.Visible){CloseVpnMenu();return;}
+            if(!demo&&vpn==null){
+                try{vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}
+                catch{vpnInfo="Check OpenVPN GUI";}
             }
-        }catch{if(change)Note(Tr("Check Cloudflare WARP"));if(request==warpRead)warpState="";}
-        finally{if(change)warpBusy=false;RefreshLinks();}
+            vpnPanel.Visibility=Visibility.Visible;
+            var point=vpnMenu.TranslatePoint(new Point(vpnMenu.ActualWidth,vpnMenu.ActualHeight),windowStage);
+            vpnPanel.Margin=new Thickness(0,point.Y+5,Math.Max(8,windowStage.ActualWidth-point.X-5),0);
+            RefreshLinks();
+            vpnSettings.Focus();
+        },true);
+        vpnMenu.Height=42;
+        vpnState=T("",13,Teal,true);
+        vpnRoute=T("",15,Ink,true);
+        vpnRoute.Margin=new Thickness(0,10,0,2);
+        vpnMode=WrapText("",12);
+        vpnMode.Margin=new Thickness(0,0,0,12);
+        vpnSettings=Btn("",()=>{CloseVpnMenu();SelectPage(7);});
+
+        vpnAction=Btn("",()=>{CloseVpnMenu();ToggleDrako();});
+        vpnAction.Margin=new Thickness(2,7,2,0);
+        vpnPanel=Card(Stack(Pair(Heading("Drako VPN","VPN"),vpnState),vpnRoute,vpnMode,vpnSettings,vpnAction));
+        vpnPanel.Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=22,ShadowDepth=5,Direction=270,Opacity=.28};
+        vpnPanel.Width=346;vpnPanel.Visibility=Visibility.Collapsed;
+        vpnPanel.HorizontalAlignment=HorizontalAlignment.Right;vpnPanel.VerticalAlignment=VerticalAlignment.Top;
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(vpnPanel,true);
+        System.Windows.Controls.Panel.SetZIndex(vpnPanel,10);
+        windowStage.Children.Add(vpnPanel);
+        PreviewMouseDown+=(s,e)=>{if(!vpnMenu.IsMouseOver&&!vpnPanel.IsMouseOver)CloseVpnMenu();};
+        PreviewKeyDown+=(s,e)=>{
+            if(vpnPanel.Visibility!=Visibility.Visible)return;
+            if(e.Key==System.Windows.Input.Key.Escape){CloseVpnMenu();vpnMenu.Focus();e.Handled=true;}
+            else if(System.Windows.Input.Keyboard.Modifiers==System.Windows.Input.ModifierKeys.Control)CloseVpnMenu();
+        };
+        Deactivated+=(s,e)=>CloseVpnMenu();
+        SizeChanged+=(s,e)=>CloseVpnMenu();
+        return vpnMenu;
+    }
+    void CloseVpnMenu(){
+        if(vpnPanel.Visibility!=Visibility.Visible)return;
+        vpnPanel.Visibility=Visibility.Collapsed;
+        RefreshLinks();
+    }
+    string VpnCommandLabel(bool managed,bool recovery,bool busy,bool installed,bool online,bool waiting,bool selected)=>
+        Tr(busy?"Applying…":recovery?"Restore direct internet":managed?"Disable automatic VPN":!installed?"Install OpenVPN":online?"Disconnect VPN":waiting?"Cancel":!selected?"Add server":"Connect VPN");
+    void RefreshLinks(){
+        if(vpnMenu==null)return;
+        bool busy=vpn?.Busy==true,managed=vpn?.Managed==true,recovery=vpn?.Recovery==true;
+        bool online=demo||vpn?.Active!=null,waiting=busy||managed&&!online||!string.IsNullOrEmpty(vpn?.Pending);
+        bool expanded=vpnPanel.Visibility==Visibility.Visible;
+        var state=Tr(recovery?"Network locked":busy?"Applying…":online?"Connected":waiting?"Connecting…":"Not connected");
+        string color=recovery||waiting?Amber:online?Teal:Muted;
+        vpnMenu.Content=Line(Symbol("VPN",20,color),T("  VPN   "+(expanded?"▴":"▾"),13,color,true));
+        vpnMenu.Background=Paint(online?"#D9F4ED":Bg);
+        vpnMenu.ToolTip="Drako VPN · "+state;
+        System.Windows.Automation.AutomationProperties.SetName(vpnMenu,"Drako VPN · "+state);
+        if(!expanded)return;
+        System.Windows.Automation.AutomationProperties.SetName(vpnSettings,Tr("VPN settings"));
+        vpnSettings.Content=Line(Symbol("gear",18),T("  "+Tr("VPN settings"),13,Ink,true));
+        vpnState.Text=state;vpnState.Foreground=Paint(color);
+        vpnRoute.Text=demo?"Canada":(vpn?.Active??vpn?.Selected)?.Name??Tr("Add server");
+        vpnMode.Text=demo?ModeName(VpnMode.SafeWeb):vpn==null?Tr("Check OpenVPN GUI"):ModeName(vpn.Mode);
+        vpnAction.Content=VpnCommandLabel(managed,recovery,busy,demo||vpn?.Installed==true,online,waiting,demo||vpn?.Selected!=null);
+        vpnAction.IsEnabled=!demo&&!busy&&vpn!=null;
+        vpnAction.Background=Paint(online||managed||recovery?"#FFE3C2":"#D9F4ED");
+        vpnAction.Foreground=Paint(online||managed||recovery?"#863500":Teal);
     }
     void ToggleDrako(){
-        if(demo||warpBusy||vpn?.Busy==true)return;
+        if(demo||vpn?.Busy==true)return;
         if(vpn==null||vpn.Recovery||(!vpn.Managed&&vpn.Active==null&&vpn.Pending==""&&(!vpn.Installed||vpn.Selected==null))){
             if(page!=7){SelectPage(7);return;}
             if(vpn==null)return;
@@ -307,7 +313,7 @@ partial class MonitorWindow {
             vpnInfo="";expandModes=false;
             if(vpn.Managed||vpn.Recovery){_=vpn.ChangeBoot(false);return;}
             if(vpn.Active==null&&vpn.Pending==""){
-                if(warpState=="Connected"||vpn.Warp){Note(Tr("Disconnect WARP first"));return;}
+                if(vpn.Warp){Note(Tr("Disconnect WARP first"));return;}
                 if(vpn.Boot){_=vpn.ChangeBoot(true);return;}
             }
             vpn.Toggle();
@@ -353,7 +359,7 @@ partial class MonitorWindow {
             Center(T(selected==null?Tr("Add server"):selected.Name+"   ·   "+selected.Address,15),8);
             bool switching=!demo&&vpn.Destination.HasValue;
             RefreshLinks();
-            var main=Btn(Tr(busy?"Applying…":recovery?"Restore direct internet":managed?"Disable automatic VPN":!installed?"Install OpenVPN":online?"Disconnect VPN":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),ToggleDrako,false,true);
+            var main=Btn(VpnCommandLabel(managed,recovery,busy,installed,online,waiting,selected!=null),ToggleDrako,false,true);
             main.IsHitTestVisible=main.Focusable=!demo&&!busy;main.MinWidth=196;main.Height=48;
             if(!busy&&(managed||recovery||online&&installed)){
                 main.Background=Paint("#FFE3C2");

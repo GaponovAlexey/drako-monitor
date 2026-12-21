@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.31.0.0")]
-[assembly:AssemblyFileVersion("1.31.0.0")]
+[assembly:AssemblyVersion("1.32.0.0")]
+[assembly:AssemblyFileVersion("1.32.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -164,10 +164,10 @@ partial class MonitorWindow : Window {
         RefreshLabels();
         if(demo){LoadDemo();return;}
         LoadHistory();
-        if(!Profile.FirstRun&&(Vpn.Configured||File.Exists(WarpClient))){
+        if(!Profile.FirstRun){
             try{vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}catch{vpnInfo="Check OpenVPN GUI";}
         }
-        ReadWarp();
+        RefreshLinks();
         if(startup){
             HideMonitor();
             if(profile.Host!="")Connect();
@@ -196,7 +196,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.31";
+        StartAppearance();Title="Drako Monitor   ·   1.32";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
