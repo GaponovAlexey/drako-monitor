@@ -85,7 +85,23 @@ partial class MonitorWindow {
         }
         return Card(p);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false){
+    static void ExplainColumn(FrameworkElement target,string key,string scope){
+        var caption=Tr(key);
+        var id=key=="Rows"&&scope==Tr("Queries by total time")?"Query rows":
+            key=="Memory"&&scope==Tr("Containers")?"Container memory":key;
+        var text=Tr("Column."+id);
+        var tipBody=Stack(T(caption,14,Teal,true),WrapText(text,13,Ink));
+        tipBody.MaxWidth=335;
+        tipBody.Children[0].SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,0,5));
+        var tip=new ToolTip{Content=new Border{Child=tipBody,Background=Paint("#FFFFFF"),CornerRadius=new CornerRadius(9),
+            Padding=new Thickness(15,12,15,13)},Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),
+            Placement=PlacementMode.Bottom,VerticalOffset=4};
+        target.ToolTip=tip;
+        ToolTipService.SetInitialShowDelay(target,550);
+        ToolTipService.SetShowDuration(target,30000);
+        System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
+    }
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false){
         var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
         if(filters!=null)p.Children.Add(filters);
         Action<string[],bool,int> add=(values,head,no)=>{
@@ -93,17 +109,46 @@ partial class MonitorWindow {
             for(int i=0;i<values.Length;i++){
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weights[i],GridUnitType.Star)});
                 var item=T(values[i],head?12:13,head?Muted:(values[i]==Tr("Stopped")||values[i]==Tr("Error")?Amber:Ink),head||i==0);
-                item.Margin=new Thickness(3,1,3,1);item.ToolTip=values[i];if(head)item.TextWrapping=TextWrapping.Wrap; if(i>0)item.TextAlignment=TextAlignment.Right;
-                if(head&&sort!=null){
-                    int index=i;
-                    string label=values[i]+(i==sorted?(descending?"  ↓":"  ↑"):"  ↕");
-                    var change=Btn("",()=>sort(index),i==sorted,stretch:true,radius:5);
-                    change.Padding=new Thickness(4,3,4,3);change.Height=double.NaN;change.MinHeight=30;
-                    item.Text=label;item.Foreground=Paint(i==sorted?Teal:Muted);
-                    change.Content=item;
-                    System.Windows.Automation.AutomationProperties.SetName(change,label);
-                    Grid.SetColumn(change,i);grid.Children.Add(change);
-                }else{Grid.SetColumn(item,i);grid.Children.Add(item);}
+                item.Margin=new Thickness(3,1,3,1);item.ToolTip=values[i];if(head)item.TextWrapping=TextWrapping.Wrap; if(i>0&&!prose)item.TextAlignment=TextAlignment.Right;
+                if(head){
+                    item.ToolTip=null;item.Text=Tr(values[i]);item.TextTrimming=TextTrimming.None;
+                    if(sort!=null){
+                        int index=i;
+                        bool picked=i==sorted;
+                        var change=Btn("",()=>sort(index),picked,stretch:true,radius:6);
+                        change.Padding=new Thickness(2,5,2,5);
+                        change.Height=double.NaN;change.MinHeight=38;
+                        change.VerticalAlignment=VerticalAlignment.Stretch;
+                        if(!picked)change.Background=Brushes.Transparent;
+                        var arrow=T(picked?(descending?"↓":"↑"):"↕",13,Teal,true);
+                        arrow.Width=17;arrow.TextAlignment=TextAlignment.Center;
+                        arrow.Opacity=picked?1:0;
+                        item.Foreground=Paint(picked?Teal:Muted);
+                        var content=i==0?null:Pair(arrow,item);
+                        if(i>0){
+                            content.HorizontalAlignment=HorizontalAlignment.Right;
+                            content.ColumnDefinitions[0].Width=GridLength.Auto;
+                            content.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+                        }
+                        change.Content=i==0?(UIElement)Line(item,arrow):content;
+                        if(!picked){
+                            change.MouseEnter+=(s,e)=>{arrow.Opacity=1;change.Background=Paint("#EDF2F6");};
+                            change.MouseLeave+=(s,e)=>{arrow.Opacity=0;change.Background=Brushes.Transparent;};
+                        }
+                        System.Windows.Automation.AutomationProperties.SetName(change,item.Text+(picked?(descending?"  ↓":"  ↑"):"  ↕"));
+                        ExplainColumn(change,values[i],title);
+                        Grid.SetColumn(change,i);grid.Children.Add(change);
+                    }else{
+                        ExplainColumn(item,values[i],title);
+                        Grid.SetColumn(item,i);grid.Children.Add(item);
+                    }
+                }else{
+                    if(prose){
+                        item.TextWrapping=TextWrapping.Wrap;item.TextTrimming=TextTrimming.None;
+                        item.TextAlignment=TextAlignment.Left;
+                    }
+                    Grid.SetColumn(item,i);grid.Children.Add(item);
+                }
             }
             p.Children.Add(new Border{Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent,Child=grid,CornerRadius=new CornerRadius(6)});
         };

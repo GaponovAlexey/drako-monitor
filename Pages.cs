@@ -171,7 +171,7 @@ partial class MonitorWindow {
         Facts(Tr("System disk"),Tr("Total"),B("disk"),Tr("System reserve"),Size(Math.Max(0,N("disk")-N("diskUsed")-N("diskFree"))),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree"),Tr("Utilization"),Percent(N("ioBusy")),
         Tr("Operations"),Rate(N("opsRate")),Tr("Written"),B("wr"))),
         Table(Tr("Processes"),Tr("Processes are grouped by name. CPU is per core. Memory shows the largest process in each group."),
-        new[]{Tr("Process"),Tr("Count"),Tr("CPU"),Tr("Memory")},new double[]{3,1,1.2,1.3},
+        new[]{"Process","Count","CPU","Memory"},new double[]{3,1,1.2,1.3},
         d.Rows("processes").Select(x=>new[]{x.S("name"),x.S("count"),Percent(x.N("cpu")),Size(x.N("mem"))})));
     UIElement Database()=>Stack(Columns(4,
         Metric(Tr("Database size"),B("dbSize"),V("tablesN")+( " "+Tr("tables")),Blue),
@@ -200,6 +200,35 @@ partial class MonitorWindow {
                     :Metric(Tr("Blocks read"),Rate(N("readsRate")),Tr("PostgreSQL cache")+" · "+Tr("Misses"),Amber)));
         return items;
     }
+    UIElement TableAdvice(List<Row> list){
+        if(list.Count==0||d.S("tracking")=="False")return Stack();
+        var window=list.Where(r=>!double.IsNaN(r.N("recent"))&&!double.IsNaN(r.N("writeDelta"))&&!double.IsNaN(r.N("deadDelta"))).ToList();
+        var hot=window.OrderByDescending(r=>r.N("recent")).FirstOrDefault();
+        var large=list.OrderByDescending(r=>r.N("bytes")).First();
+        var flagged=list.Where(r=>r.N("dead")>=1000&&r.N("dead")>=.1*(r.N("live")+r.N("dead")))
+            .OrderByDescending(r=>r.N("dead")).ToList();
+        var scans=window.Where(r=>r.N("seqDelta")>=10&&r.N("live")>=10000)
+            .OrderByDescending(r=>r.N("seqDelta")).ToList();
+        var quiet=list.Where(r=>r.N("reads")==0&&r.N("writes")==0).ToList();
+        string a=string.Format(Tr("Insight.scope"),Num(list.Count),large.S("name"),Size(large.N("bytes")));
+        if(hot==null)a+=" "+Tr("Insight.wait");
+        else{
+            a+=" "+string.Format(Tr("Insight.changes"),Num(window.Count),Num(window.Sum(r=>r.N("recent"))),
+                Num(window.Sum(r=>r.N("writeDelta"))),Num(window.Sum(r=>r.N("deadDelta")),"","+#,0;-#,0;0"));
+            if(hot.N("recent")>0)a+=" "+string.Format(Tr("Insight.top"),hot.S("name"),Num(hot.N("recent")));
+        }
+        string b=flagged.Count==0?Tr("Insight.clean"):string.Format(Tr("Insight.vac"),Num(flagged.Count));
+        if(scans.Count>0)b+=" "+string.Format(Tr("Insight.scan"),Num(scans.Count));
+        if(quiet.Count>0)b+=" "+string.Format(Tr("Insight.idle"),Num(quiet.Count));
+        var notes=Stack(Heading(Tr("What changed?"),"Tables"),WrapText(a,14,Ink),WrapText(b,14,flagged.Count+scans.Count>0?Amber:Muted));
+        notes.Children[2].SetValue(FrameworkElement.MarginProperty,new Thickness(0,7,0,0));
+        var actions=new List<string[]>();
+        foreach(var r in scans.Take(2))actions.Add(new[]{r.S("name"),Tr("Scans")+"  +"+Num(r.N("seqDelta")),Tr("Insight.plan")});
+        foreach(var r in flagged.Take(2))actions.Add(new[]{r.S("name"),Tr("Dead")+"  "+Num(r.N("dead"))+" · "+Percent(100*r.N("dead")/(r.N("dead")+r.N("live"))),Tr("Insight.check")});
+        if(quiet.Count>0)actions.Add(new[]{quiet.First().S("name"),Tr("No scans or writes"),Tr("Insight.keep")});
+        if(actions.Count==0)actions.Add(new[]{large.S("name"),Tr("Total")+"  "+Size(large.N("bytes")),Tr("Insight.watch")});
+        return Stack(Card(notes),Table(Tr("Insight.actions"),Tr("Insight.help"),new[]{"Table","Signal","Action"},new double[]{2.4,1.7,4},actions,prose:true));
+    }
     int tableMode,tablePage,tableSort=1;
     bool tableDesc=true;
     string tableSearch="";
@@ -213,7 +242,7 @@ partial class MonitorWindow {
             new[]{"name","bytes","idx","live","dead","ratio","age"};
         var labels=active?new[]{"Table","Total scans","Since sample","Scans","Index scans","Modified rows",modern?"Last scan":"Observed scan"}:
             new[]{"Table","Total","Indexes","Rows","Dead","Dead %","Vacuum"};
-        var weights=active?new[]{3.1,1.25,1.05,1,1.25,1.25,1.65}:new[]{3.5,1.25,1.2,1.1,1.05,1,1.25};
+        var weights=active?new[]{2.85,1.25,1.18,1,1.17,1.55,1.65}:new[]{3.5,1.25,1.2,1.1,1.05,1,1.25};
         double Value(Row r,string key){
             if(key!="ratio")return r.N(key);
             double all=r.N("dead")+r.N("live");
@@ -272,12 +301,13 @@ partial class MonitorWindow {
             if(N("tablesN")>rows.Count)help+="  "+Tr("Tables")+" "+rows.Count+" / "+V("tablesN");
             if(d.S("tracking")=="False")help=Tr("PostgreSQL statistics disabled.");
             results.Children.Clear();
-            results.Children.Add(Table(Tr("Tables"),help,labels.Select(x=>Tr(x)).ToArray(),weights,
+            results.Children.Add(Table(Tr("Tables"),help,labels,weights,
                 list.Skip(tablePage*take).Take(take).Select(r=>fields.Select(k=>Cell(r,k)).ToArray()),
                 tools:Line(prev,range,next),sort:i=>{
                     tableDesc=i==tableSort?!tableDesc:i!=0;
                     tableSort=i;tablePage=0;Render();
                 },sorted:tableSort,descending:tableDesc));
+            results.Children.Add(TableAdvice(list));
         }
         search.TextChanged+=(s,e)=>{tableSearch=search.Text;tablePage=0;Render();};
         Render();
@@ -292,10 +322,10 @@ partial class MonitorWindow {
         Columns(2,Metric(Tr("Slow queries"),V("slowN"),Tr("Mean, ms")+" ≥ 100",Amber),
             Metric(Tr("Share of execution time"),Percent(N("slowShare")),Tr("Slow queries"),Violet)),
         Table(Tr("Slow queries"),Tr("Mean, ms")+" ≥ 100  ·  "+Tr("Queries by total time")+"  ·  "+Tr("Cumulative statistics"),
-        new[]{Tr("Query ID"),Tr("Calls"),Tr("Mean, ms"),Tr("Peak, ms"),Tr("Total, ms"),Tr("Temporary writes")},new double[]{2.3,1,1.2,1.2,1.3,1.6},
+        new[]{"Query ID","Calls","Mean, ms","Peak, ms","Total, ms","Temporary writes"},new double[]{2.3,1,1.2,1.2,1.3,1.6},
         d.Rows("slow").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("avg"),"","N1"),Num(x.N("peak"),"","N1"),Num(x.N("ms")),Size(x.N("spill"))})),
         Table(Tr("Queries by total time"),Tr("Updated every minute. Only query IDs are shown for privacy. Times are in milliseconds."),
-        new[]{Tr("Query ID"),Tr("Calls"),Tr("Total, ms"),Tr("Mean, ms"),Tr("Peak, ms"),Tr("Rows")},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
+        new[]{"Query ID","Calls","Total, ms","Mean, ms","Peak, ms","Rows"},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
         d.Rows("queries").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("ms")),Num(x.N("avg"),"","N2"),Num(x.N("peak"),"","N1"),Num(x.N("rows"))})));
     UIElement Services(){
         var containers=d.Rows("containers").OrderByDescending(x=>x.S("status")=="running").ThenByDescending(x=>x.N("mem")).ToList();
@@ -303,6 +333,6 @@ partial class MonitorWindow {
             Facts(Tr("Backups"),Tr("Timer"),State(d.S("backup")),Tr("Service result"),State(d.S("backupResult")),Tr("WAL archive age"),Duration(N("archiveAge"))),
             Facts(Tr("Last interval"),Tr("Nginx requests"),V("http"),Tr("4xx errors"),V("bad"),Tr("5xx errors"),V("error"))),
             Table(Tr("Containers"),Tr("100% CPU equals one core. Memory includes cache. Stopped containers may be from older releases."),
-            new[]{Tr("Name"),Tr("Status"),Tr("CPU"),Tr("Memory"),Tr("Restarts")},new double[]{3.6,1.5,1.1,1.25,1.25},containers.Select(x=>new[]{x.S("name"),State(x.S("status")),Percent(x.N("cpu")),Size(x.N("mem")),x.S("restarts")})));
+            new[]{"Name","Status","CPU","Memory","Restarts"},new double[]{3.6,1.5,1.1,1.25,1.25},containers.Select(x=>new[]{x.S("name"),State(x.S("status")),Percent(x.N("cpu")),Size(x.N("mem")),x.S("restarts")})));
     }
 }

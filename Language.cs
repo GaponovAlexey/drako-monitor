@@ -23,8 +23,11 @@ static class Loc {
             string line;
             while((line=reader.ReadLine())!=null){
                 var row=line.Split('\t');
-                if(row.Length!=Codes.Length || row.Any(String.IsNullOrWhiteSpace))throw new InvalidDataException("Incomplete translation");
-                labels.Add(row[0],row);
+                // An optional stable key precedes the translations for contextual help.
+                string key=row[0];
+                if(row.Length==Codes.Length+1)row=row.Skip(1).ToArray();
+                if(string.IsNullOrWhiteSpace(key)||row.Length!=Codes.Length || row.Any(String.IsNullOrWhiteSpace))throw new InvalidDataException("Incomplete translation");
+                labels.Add(key,row);
             }
         }
     }

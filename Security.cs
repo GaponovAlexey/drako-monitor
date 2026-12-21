@@ -248,7 +248,7 @@ partial class MonitorWindow {
         string help=Tr("Country estimates refer to the source IP. UDP has no connection count.");
         if(sources.Any(r=>r.N("dbip")==1))help+="  ·  IP Geolocation by DB-IP (db-ip.com)";
         return Table(Tr("Blocked sources")+"  ·  "+sources.Select(r=>r.S("address")).Where(a=>a!="").Distinct().Count()+" IP",
-            help,new[]{Tr("Source IP"),Tr("Country"),Tr("Destination port"),Tr("TCP attempts"),Tr("Packets"),Tr("Last seen")},
+            help,new[]{"Source IP","Country","Destination port","TCP attempts","Packets","Last seen"},
             new double[]{2.25,2,1.55,1.5,1.1,1.65},rows,controls,filters,Sort,blockSort,blockDesc);
     }
     UIElement FirewallPanel(){
@@ -336,7 +336,7 @@ partial class MonitorWindow {
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
             Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
-            new[]{Tr("Time"),Tr("User"),Tr("Device"),Tr("Address and network"),Tr("Exit region"),Tr("Method")},
+            new[]{"Time","User","Device","Address and network","Exit region","Method"},
             new double[]{2.25,1.0,1.85,2.05,2.25,1.08},LoginRows()));
     }
 }

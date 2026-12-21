@@ -120,9 +120,13 @@ def table_sample():
             continue
         if prev and prev[0]<=scans and prev[1]<=indexes:
             row["recent"]=scans+indexes-prev[0]-prev[1]
+            row["seqDelta"]=scans-prev[0]
+            row["deadDelta"]=row["dead"]-prev[3]
+            if row["writes"]>=prev[4]:
+                row["writeDelta"]=row["writes"]-prev[4]
             if version<160000:
                 row["lastscan"]=observed if row["recent"] else prev[2]
-        new[key]=(scans,indexes,row["lastscan"])
+        new[key]=(scans,indexes,row["lastscan"],row["dead"],row["writes"])
     scan_state,scan_reset=new,result["resetAt"]
     return result
 
