@@ -142,6 +142,7 @@ partial class MonitorWindow {
         Metric(Tr("PostgreSQL cache"),Percent(N("cache")),Tr("Since statistics reset"),Teal),
         Metric(Tr("Cluster sessions"),V("clusterClients")+" / "+V("limit"),Tr("Excluding this monitor"),Violet),
         Metric(Tr("Transactions"),Rate(N("tps")),Tr("Including this monitor"),Blue)),
+        CacheDetails(),
         Columns(2,Connections(),Transactions(),Plot(Tr("Modified rows"),"writeRows",Tr("Total"),Violet,Rate,"deletedRate",Tr("Deleted"),Amber),
         Plot(Tr("WAL and temporary files"),"walRate","WAL",Teal,BytesRate,"tempRate",Tr("Temporary"),Amber)),
         Columns(3,Facts(Tr("Database sessions"),Tr("Idle"),V("idle"),Tr("Idle in transaction"),V("idleTx"),Tr("Lock waits"),V("waiting"),
@@ -150,6 +151,19 @@ partial class MonitorWindow {
         Tr("Inserted"),Rate(N("insertedRate")),Tr("Updated"),Rate(N("updatedRate")),Tr("Blocks read"),Rate(N("readsRate")),Tr("Cached blocks"),Rate(N("hitsRate")),Tr("Temporary files"),V("files")),
         Facts(Tr("PostgreSQL cluster"),Tr("Version"),double.IsNaN(N("pgVersion"))?"—":Num(Math.Floor(N("pgVersion")/10000))+"."+Num(N("pgVersion")%10000),Tr("Uptime"),Duration(N("pgUp")),
         Tr("Checkpoints"),V("checkpoints"),Tr("Requested"),V("forced"),Tr("Vacuum workers"),V("vacuum"),Tr("Lock waits"),V("locks"),Tr("Replicas"),V("replicas"))));
+    UIElement CacheDetails(){
+        var items=Stack(Columns(2,
+            Plot(Tr("Cache hits"),"intervalCache",Tr("PostgreSQL cache"),Teal,Percent,cap:100),
+            Plot(Tr("Reads and writes"),"hitsRate",Tr("Cached blocks"),Teal,Rate,"readsRate",Tr("Blocks read"),Amber)));
+        bool sessions=!double.IsNaN(N("authChecks"));
+        items.Children.Insert(0,Columns(3,
+            Metric(Tr("Shared buffers"),B("buffers"),Tr("PostgreSQL cluster"),Blue),
+            sessions?Metric(Tr("Session cache"),Percent(N("authPct")),Tr("Calls")+" · "+V("authChecks")+" / 10 "+Tr("min"),Teal)
+                    :Metric(Tr("Cached blocks"),Rate(N("hitsRate")),Tr("Cache hits"),Teal),
+            sessions?Metric(Tr("Database lookups avoided"),"≈ "+V("authSaved"),Tr("Session cache")+" · 10 "+Tr("min"),Violet)
+                    :Metric(Tr("Blocks read"),Rate(N("readsRate")),Tr("PostgreSQL cache")+" · "+Tr("Misses"),Amber)));
+        return items;
+    }
     UIElement Tables(){
         var labels=new[]{Tr("Table"),Tr("Total"),Tr("Indexes"),Tr("Rows"),Tr("Dead"),Tr("Scans"),Tr("Index scans"),Tr("Vacuum")};
         return Stack(Columns(3,Metric(Tr("Tables"),V("tablesN"),Tr("User schemas"),Blue),
@@ -165,6 +179,11 @@ partial class MonitorWindow {
         Metric(Tr("Distinct queries"),V("qcount"),(Tr("Over")+" ")+Duration(N("qAge")),Violet),
         Metric(Tr("Calls"),V("calls"),Tr("Cumulative statistics"),Blue),
         Metric(Tr("Average time"),Num(N("execMs")/N("calls"),( " "+Tr("ms")),"N2"),Tr("Execution time only"),Teal)),
+        Columns(2,Metric(Tr("Slow queries"),V("slowN"),Tr("Mean, ms")+" ≥ 100",Amber),
+            Metric(Tr("Share of execution time"),Percent(N("slowShare")),Tr("Slow queries"),Violet)),
+        Table(Tr("Slow queries"),Tr("Mean, ms")+" ≥ 100  ·  "+Tr("Queries by total time")+"  ·  "+Tr("Cumulative statistics"),
+        new[]{Tr("Query ID"),Tr("Calls"),Tr("Mean, ms"),Tr("Peak, ms"),Tr("Total, ms"),Tr("Temporary writes")},new double[]{2.3,1,1.2,1.2,1.3,1.6},
+        d.Rows("slow").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("avg"),"","N1"),Num(x.N("peak"),"","N1"),Num(x.N("ms")),Size(x.N("spill"))})),
         Table(Tr("Queries by total time"),Tr("Updated every minute. Only query IDs are shown for privacy. Times are in milliseconds."),
         new[]{Tr("Query ID"),Tr("Calls"),Tr("Total, ms"),Tr("Mean, ms"),Tr("Peak, ms"),Tr("Rows")},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
         d.Rows("queries").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("ms")),Num(x.N("avg"),"","N2"),Num(x.N("peak"),"","N1"),Num(x.N("rows"))})));

@@ -37,6 +37,7 @@ static class Stats {
         d["diskPct"]=Pct(n("diskUsed"),n("disk"));
         d["swapUsed"]=n("swap")-n("swapFree");
         d["cache"]=Pct(n("hits"),n("hits")+n("reads"));
+        d["slowShare"]=Pct(n("slowN")==0?0:n("slowMs"),n("execMs"));
         d["connPct"]=Pct(n("clusterClients"),n("limit"));
         if(!(dt>0 && dt<26))return;
         d["cpu"]=Pct(diff("ticks")-diff("rest"),diff("ticks"));
@@ -45,6 +46,8 @@ static class Stats {
         d["ioBusy"]=Math.Min(100,diff("ioMs")/(dt*10));
         foreach(var k in new[]{"rd","wr","ops","rx","tx","drops","wal","temp","reads","hits","commits","rolls","returned","fetched","inserted","updated","deleted"})
             d[k+"Rate"]=diff(k)/dt;
+        if(d.S("dbReset")==prev.S("dbReset") && n("pgUp")>=prev.N("pgUp"))
+            d["intervalCache"]=Pct(diff("hits"),diff("hits")+diff("reads"));
         d["tps"]=n("commitsRate")+n("rollsRate");
         d["writeRows"]=n("insertedRate")+n("updatedRate")+n("deletedRate");
         d["rps"]=n("http")/dt;

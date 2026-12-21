@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.37.0.0")]
-[assembly:AssemblyFileVersion("1.37.0.0")]
+[assembly:AssemblyVersion("1.38.0.0")]
+[assembly:AssemblyFileVersion("1.38.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.37";
+        StartAppearance();Title="Drako Monitor   ·   1.38";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -445,7 +445,7 @@ partial class MonitorWindow : Window {
         try{cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
-        var names=new Dictionary<string,string>{{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
+        var names=new Dictionary<string,string>{{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
         foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add((Tr("No data •")+" ")+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
         if(next.N("diskPct")>=90)alerts.Add(Tr("Low disk space"));
         if(next.N("ramPct")>=95)alerts.Add(Tr("Less than 5% memory available"));

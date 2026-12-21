@@ -72,7 +72,7 @@ SELECT json_build_object(
  'pgVersion',current_setting('server_version_num')::int,
  'pgUp',extract(epoch FROM now()-pg_postmaster_start_time()),
  'dbSize',pg_database_size(current_database()), 'commits',xact_commit,'rolls',xact_rollback,
- 'hits',blks_hit,'reads',blks_read,'returned',tup_returned,'fetched',tup_fetched,
+ 'buffers',pg_size_bytes(current_setting('shared_buffers')), 'hits',blks_hit,'reads',blks_read,'returned',tup_returned,'fetched',tup_fetched,
  'inserted',tup_inserted,'updated',tup_updated,'deleted',tup_deleted,
  'temp',temp_bytes,'files',temp_files,'deadlocks',deadlocks,'conflicts',conflicts,
  'dbReset',d.stats_reset, 'wal',wal_bytes,'checkpoints',checkpoints_timed+checkpoints_req,
@@ -101,11 +101,15 @@ FROM t
 """
 queries_sql = """
 WITH q AS MATERIALIZED (
- SELECT queryid::text AS id,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows
- FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+ SELECT queryid::text AS id,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows,
+ temp_blks_written::numeric * current_setting('block_size')::int AS spill
+ FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
  AND queryid IS NOT NULL AND calls>0
 )
 SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORDER BY ms DESC LIMIT 12) x),
+ 'slow',(SELECT json_agg(x) FROM (SELECT * FROM q WHERE avg>=100 ORDER BY ms DESC LIMIT 12) x),
+ 'slowN',count(*) FILTER(WHERE avg>=100),
+ 'slowMs',sum(ms) FILTER(WHERE avg>=100),
  'calls',sum(calls),'execMs',sum(ms),'qcount',count(*),
  'qAge',(SELECT extract(epoch FROM now()-stats_reset) FROM pg_stat_statements_info)) FROM q
 """
@@ -533,6 +537,30 @@ def system():
 dbstate=discover()
 if version>=170000:
     main_sql=main_sql.replace("checkpoints_timed+checkpoints_req","num_timed+num_requested").replace("checkpoints_req","num_requested").replace("buffers_checkpoint+buffers_clean+buffers_backend","buffers_written+buffers_clean").replace("pg_stat_bgwriter,","pg_stat_bgwriter, pg_stat_checkpointer,")
+def session_cache():
+    # Local opt-in only. No proxy, redirects, credentials, identifiers or SQL text.
+    if not Path("/etc/drako-monitor/session-cache.enabled").is_file():
+        return {}
+    import http.client
+    conn=http.client.HTTPConnection("127.0.0.1",3000,timeout=1)
+    try:
+        conn.request("GET","/api/health/deep")
+        res=conn.getresponse()
+        if res.status!=200:
+            raise ValueError()
+        summary=json.loads(res.read(65536))["auth_10m"]
+        count=summary["session_lookups"]
+        ratio=summary["cache_hit_ratio"]
+        if type(count)!=int or count<0 or summary["window_s"]!=600:
+            raise ValueError()
+        if count==0:
+            return {"authChecks":0,"authSaved":0}
+        if type(ratio) not in (float,int) or not 0<=ratio<=1:
+            raise ValueError()
+        return {"authChecks":count,"authSaved":round(count*ratio),"authPct":100*ratio}
+    finally:
+        conn.close()
+
 cursor=None
 cache={}
 print("READY",flush=True)
@@ -544,7 +572,7 @@ for request in control:
     errors=[]
     for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
+                       ("authCache",session_cache,60),("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):

@@ -167,3 +167,11 @@ The most recently selected connection is shown on startup. Existing single-serve
 On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./build.ps1` from the source directory. The output is a standalone unsigned Windows executable. No NuGet packages are needed. The build embeds multiple Windows icon sizes from DrakoMonitor.png. The bundled Regular and SemiBold subsets of Inter are derived from Inter by the Inter Project Authors, licensed under SIL OFL 1.1 (Inter-OFL.txt). The Python collector is embedded as a resource, sent to Bash through SSH and run without writing a server-side script. Do not run untrusted executables.
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
+
+## Cache and slow queries
+
+PostgreSQL charts show hits between samples and shared buffer hits versus reads per second. The memory figure is the configured cluster buffer pool, not current per-database occupancy. Reads can also be served by the operating system. Older recordings have gaps for new metrics.
+
+Queries uses pg_stat_statements(false) once a minute. Only top-level statements with visible IDs are included. Slow entries average at least 100 ms since the statistics reset. The table ranks up to 12 by total execution time, with cumulative temporary writes. Their share is measured across all qualifying slow entries, not just the displayed ones. No SQL text or parameter values are collected.
+
+On a Drako host only, an administrator can opt into session metrics by creating an empty /etc/drako-monitor/session-cache.enabled file. This reads the loopback health endpoint on port 3000 once a minute. Saved lookups are estimated from the rounded session hit ratio over the last ten minutes. These overlapping windows must not be summed. Remove the marker to stop collection.
