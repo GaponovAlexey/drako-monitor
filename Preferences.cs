@@ -207,7 +207,7 @@ partial class MonitorWindow {
             var add=Btn("+  "+Tr("Add connection"),()=>{AddConnection();Rebuild();},false,true);
             var row=Pair(Heading(Tr("Connections"),"hosts",16),add);
             row.Margin=new Thickness(0,0,0,8);connections.Children.Add(row);
-            connections.Children.Add(WrapText(Tr("One live connection at a time. Adding a server keeps this session open."),12));
+            connections.Children.Add(WrapText(Tr("Watch other servers in Overview."),12));
             foreach(var p in Profile.All()){
                 bool active=p.LocalId==profile.LocalId&&feed.Live;
                 var caption=p.Label!=""?p.Label:p.Host;
@@ -217,8 +217,11 @@ partial class MonitorWindow {
                 },true);
                 connect.IsEnabled=!active;
                 var edit=Btn(Tr("Edit"),()=>{EditConnection(p,true);Rebuild();});
-                edit.IsEnabled=!active;
-                var item=Pair(Stack(WrapText(caption,14,active?Teal:Ink,true),WrapText(address,12)),active?(UIElement)T("●  "+Tr("Connected"),14,Teal,true):Line(edit,connect));
+                bool watching=sides.ContainsKey(p.CachePath());
+                var watch=Btn(watching?Tr("Stop watching"):Tr("Watch"),()=>{Watch(p);Rebuild();ShowPage(false);},watching);
+                watch.IsEnabled=feed.Live&&profile.CachePath()!=p.CachePath()||watching;
+                edit.IsEnabled=!active&&!watching;
+                var item=Pair(Stack(WrapText(caption,14,active?Teal:Ink,true),WrapText(address,12)),active?(UIElement)T("●  "+Tr("Connected"),14,Teal,true):Line(watch,edit,connect));
                 item.Margin=new Thickness(0,13,0,2);connections.Children.Add(item);
             }
         }
@@ -236,7 +239,7 @@ partial class MonitorWindow {
         }
         Hint("Settings","Ctrl + ,");
         if(!demo)Hint("Add connection","Ctrl + N");
-        Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 8");
+        Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 9");
         Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");

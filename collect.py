@@ -12,9 +12,7 @@ def run(*args, data=None, limit=4):
     return subprocess.run(args, input=data or "", text=True, errors="replace",
         capture_output=True, timeout=limit, check=True, cwd="/tmp").stdout.strip()
 
-def read(path):
-    return Path(path).read_text().strip()
-
+# @COUNTERS@
 def sql(q,db=None):
     statement = """BEGIN READ ONLY;
     SET LOCAL statement_timeout='2200ms';
@@ -145,17 +143,6 @@ SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORD
  'qAge',(SELECT extract(epoch FROM now()-stats_reset) FROM pg_stat_statements_info)) FROM q
 """
 
-def host():
-    cpu = list(map(int,read("/proc/stat").splitlines()[0].split()[1:9]))
-    mem = {v[0].rstrip(":"):int(v[1])*1024 for v in map(str.split,read("/proc/meminfo").splitlines())}
-    load = read("/proc/loadavg").split()
-    fs = os.statvfs("/")
-    return dict(ticks=sum(cpu),rest=cpu[3]+cpu[4],iow=cpu[4],stolen=cpu[7],cores=os.cpu_count(),
-        up=float(read("/proc/uptime").split()[0]),load1=float(load[0]),load5=float(load[1]),load15=float(load[2]),
-        tasks=int(load[3].split("/")[1]),ram=mem["MemTotal"],avail=mem["MemAvailable"],
-        swap=mem["SwapTotal"],swapFree=mem["SwapFree"],disk=fs.f_blocks*fs.f_frsize,
-        diskFree=fs.f_bavail*fs.f_frsize,diskUsed=(fs.f_blocks-fs.f_bfree)*fs.f_frsize)
-
 def disk_parts(groups):
     # Only fixed, local directories. Never follow links or scan the whole volume.
     root=os.stat("/").st_dev
@@ -186,17 +173,6 @@ def disk_totals():
     sizes.update(disk_parts({"updateBytes":["/var/lib/apt/lists","/var/lib/snapd/snaps"]}))
     sizes.update(disk_parts({"tempBytes":["/tmp","/var/tmp"]}))
     return sizes
-
-def io():
-    dev=os.stat("/").st_dev
-    s=list(map(int,read("/sys/dev/block/%s:%s/stat"%(os.major(dev),os.minor(dev))).split()))
-    return dict(rd=s[2]*512,wr=s[6]*512,ops=s[0]+s[4],ioMs=s[9])
-
-def network():
-    nic=next(line.split()[0] for line in read("/proc/net/route").splitlines()[1:] if line.split()[1]=="00000000")
-    net="/sys/class/net/"+nic+"/statistics/"
-    return dict(rx=int(read(net+"rx_bytes")),tx=int(read(net+"tx_bytes")),
-        drops=int(read(net+"rx_dropped"))+int(read(net+"tx_dropped")))
 
 previous={}
 process_time=None
@@ -375,7 +351,19 @@ def web():
     codes=re.findall(rb'"\s+([1-5]\d\d)\s+',chunk)
     if not codes:
         return {}
-    return dict(http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
+    methods={}
+    for m in re.finditer(rb'"(GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS) /api/[^"\n]*" ([1-5]\d\d) ([^\n]*)',chunk):
+        verb=m[1].decode()
+        row=methods.setdefault(verb,dict(method=verb,n=0,errors=0,slow=0,timed=0))
+        row["n"]+=1
+        row["errors"]+=int(m[2].startswith(b"5"))
+        rt=re.search(rb'(?:^|\s)(?:rt|request_time)=(\d+(?:\.\d+)?)$',m[3].rstrip())
+        if rt:
+            seconds=float(rt[1])
+            row["timed"]+=1
+            row["slow"]+=int(seconds>=1)
+            row["peak"]=max(row.get("peak",0),round(seconds*1000))
+    return dict(methods=list(methods.values()),http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
 
 # Match just this transport. A shared key or a shared network is not a device ID.
 def connection():
@@ -475,6 +463,8 @@ def annotate_geo(rows,country_only=False):
                     code=place.country.iso_code or ""
                     if city==dbip:
                         row["dbip"]=1
+                    if city.is_file() and place.location.latitude is not None and place.location.longitude is not None:
+                        row.update(lat=round(place.location.latitude),lon=round(place.location.longitude),country=code)
                     if country_only:
                         row["country"]=code
                     elif city.is_file():
@@ -652,22 +642,122 @@ def session_cache():
     import http.client
     conn=http.client.HTTPConnection("127.0.0.1",3000,timeout=1)
     try:
+        begin=time.monotonic()
         conn.request("GET","/api/health/deep")
         res=conn.getresponse()
         if res.status!=200:
             raise ValueError()
         summary=json.loads(res.read(65536))["auth_10m"]
+        elapsed=round(1000*(time.monotonic()-begin))
         count=summary["session_lookups"]
         ratio=summary["cache_hit_ratio"]
         if type(count)!=int or count<0 or summary["window_s"]!=600:
             raise ValueError()
         if count==0:
-            return {"authChecks":0,"authSaved":0}
+            return {"healthMs":elapsed,"authChecks":0,"authSaved":0}
         if type(ratio) not in (float,int) or not 0<=ratio<=1:
             raise ValueError()
-        return {"authChecks":count,"authSaved":round(count*ratio),"authPct":100*ratio}
+        return {"healthMs":elapsed,"authChecks":count,"authSaved":round(count*ratio),"authPct":100*ratio}
     finally:
         conn.close()
+
+# Numeric history is returned in bounded daily pages. Never open another user's
+# database as root. Drop privileges to the collector account first.
+minute_day=None
+minute_stop=False
+minute_refresh=0
+minute_export=r"""
+import os,sys,json,sqlite3,stat
+base="/var/lib/drako-minute"
+info=os.stat(base)
+if not info.st_uid or not stat.S_ISDIR(info.st_mode):sys.exit(1)
+if os.getuid()==0:
+    os.setgroups([])
+    os.setgid(info.st_gid)
+    os.setuid(info.st_uid)
+db=sqlite3.connect("file:"+base+"/history.sqlite?mode=ro",uri=True,timeout=1)
+db.execute("PRAGMA trusted_schema=off")
+a=int(sys.argv[1])
+tag=sys.argv[2]
+rows=[]
+for t,data in db.execute("select t,data from samples where t>=? and t<? and tag=? order by t limit 1440",(a,a+1440,tag)):
+    item=json.loads(data)
+    if type(item)==dict:
+        rows.append(dict({k:v for k,v in item.items() if type(v) in (float,int) and len(k)<25},minute=t))
+limits=db.execute("select min(t),max(t) from samples where tag=?",(tag,)).fetchone()
+latest=db.execute("select data from samples where tag=? order by t desc limit 1",(tag,)).fetchone()
+print(json.dumps([rows,limits,int(bool(latest and "dbSize" in json.loads(latest[0])))],allow_nan=False))
+"""
+def minutes():
+    import hashlib
+    global minute_day,minute_stop,minute_refresh
+    if (minute_stop and time.monotonic()<minute_refresh) or not (sudo or os.geteuid()==0) or not os.path.isfile("/usr/local/lib/drako-minute/.owned"):
+        return {}
+    now=int(time.time())//60
+    if minute_stop or minute_day is None:minute_day=now//1440*1440
+    tag=hashlib.sha256(json.dumps([options.get(k,"") for k in ("database","role","port")]).encode()).hexdigest()
+    rows,(first,last),pg=json.loads(run(*sudo,"/usr/bin/python3","-I","-",str(-1440 if minute_stop else minute_day),tag,data=minute_export,limit=4))
+    result={"minutes":[] if minute_stop else rows,"minuteAt":last*60 if last else None,"minutePg":pg}
+    minute_day-=1440
+    if first is None or minute_day+1440<=first or minute_day+1440<=now-43200:minute_stop=True
+    minute_refresh=time.monotonic()+300
+    return result
+
+
+def unused():
+    return sql("""SELECT json_build_object('statsSince',(SELECT extract(epoch from stats_reset)::bigint FROM pg_stat_database WHERE datname=current_database()),
+    'unused',coalesce((SELECT json_agg(x) FROM (
+      SELECT s.schemaname||'.'||s.relname AS relation,s.indexrelname AS name,pg_relation_size(s.indexrelid) AS bytes
+      FROM pg_stat_user_indexes s JOIN pg_index i ON i.indexrelid=s.indexrelid
+      WHERE s.idx_scan=0 AND i.indisvalid AND NOT (i.indisunique OR i.indisprimary OR i.indisexclusion OR i.indisreplident)
+      AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid=s.indexrelid)
+      ORDER BY bytes DESC NULLS LAST LIMIT 12) x),'[]'::json))""")
+
+health_time=0
+health_data={}
+def health():
+    global health_time
+    if time.monotonic()>=health_time:
+        health_time=time.monotonic()+600
+        threading.Thread(target=probe,daemon=True).start()
+    return health_data
+
+def probe():
+    global health_data
+    out={}
+    if shutil.which("apt"):
+        try:
+            lines=run("apt","list","--upgradable",limit=7).splitlines()
+            rows=[x for x in lines if "/" in x and " " in x]
+            out.update(updates=len(rows),securityUpdates=sum("-security" in x for x in rows),
+                       reboot=int(Path("/run/reboot-required").exists()))
+        except Exception:pass
+    try:
+        import email.utils
+        pem=run(*sudo,"find","/etc/letsencrypt/live","-name","fullchain.pem","-exec","openssl","x509","-noout","-enddate","-in","{}",";")
+        out["certUntil"]=min(email.utils.parsedate_to_datetime(x.split("=",1)[1]).timestamp() for x in pem.splitlines() if x.startswith("notAfter="))
+    except Exception:pass
+    if shutil.which("pgbackrest") and database:
+        try:
+            elevated=["sudo","-n","-u","postgres"] if sudo or os.geteuid()==0 else []
+            config=[]
+            if re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}",database):
+                file="/etc/pgbackrest/"+database+".conf"
+                try:
+                    run(*elevated,"test","-r",file)
+                    config=["--config="+file,"--stanza="+database]
+                except Exception:pass
+            reports=json.loads(run(*elevated,"pgbackrest",*config,"info","--output=json",limit=9))
+            if len(reports)==1 and (config or reports[0].get("name")==database):
+                report=reports[0]
+                out["repoStatus"]=report["status"]["code"]
+                copies=[x for x in report["backup"] if not x.get("error")]
+                out["copies"]=len(copies)
+                if copies:
+                    last=max(copies,key=lambda b:b["timestamp"]["stop"])
+                    out.update(copyAt=last["timestamp"]["stop"],copySize=last["info"]["size"])
+        except Exception:pass
+    health_data=out
 
 cursor=None
 cache={}
@@ -678,10 +768,10 @@ for request in control:
     now=time.monotonic()
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
-    for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
+    for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:sql(queries_sql),60)]:
-        if key in ("db","queries","tables") and dbstate!="ok":
+                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:sql(queries_sql),60)]:
+        if key in ("db","queries","tables","indexes") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):
             continue

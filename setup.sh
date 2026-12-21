@@ -59,11 +59,16 @@ monitor_setup() {
            { (( docker )) || { ! has containerd && ! has podman; }; }; then canvpn=1; fi
     fi
     if [[ ! $addr =~ ^[0-9.]+$ ]]; then addr=0; fi
-    echo "DM37 $admin$apt$py$geo$db$pg$fw$vpn$canvpn$canfw$web$tls$docker $addr $port ${packages[*]}" >&3
-    local wantvpn wantfw wantgeo token
-    IFS=' ' read -r -t 300 answer wantvpn wantfw wantgeo token || return 13
-    [[ $answer == APPLY && $admin$apt == 11 && $wantvpn$wantfw$wantgeo =~ ^[01]{3}$ && $token =~ ^[a-f0-9]{32}$ ]] || return 13
-    (( wantvpn <= canvpn && wantfw <= canfw )) || return 13
+    local cansample=0 sampling=0
+    if [[ -d /run/systemd/system ]] && has systemctl;then
+        cansample=1
+        if systemctl is-active --quiet drako-minute.timer;then sampling=1;fi
+    fi
+    echo "DM37 $admin$apt$py$geo$db$pg$fw$vpn$canvpn$canfw$web$tls$docker$cansample$sampling $addr $port ${packages[*]}" >&3
+    local wantvpn wantfw wantgeo wantminute mdb mrole mport token
+    IFS=' ' read -r -t 300 answer wantvpn wantfw wantgeo wantminute mdb mrole mport token || return 13
+    [[ $answer == APPLY && $admin$apt == 11 && $wantvpn$wantfw$wantgeo$wantminute =~ ^[01]{4}$ && $token =~ ^[a-f0-9]{32}$ ]] || return 13
+    (( wantminute <= cansample && wantvpn <= canvpn && wantfw <= canfw )) || return 13
     if (( wantvpn && !docker )); then packages+=(docker.io); fi
     if (( wantvpn )) && [[ ! $addr =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then return 22; fi
     if (( wantfw )) && ! "${elevate[@]}" test -x /usr/sbin/ufw; then packages+=(ufw); fi
@@ -153,6 +158,11 @@ printf 'PROFILE ' >&3
 base64 -w0 "$profile" >&3
 printf '\n' >&3
 GATEWAY
+    fi
+    if (( wantminute )); then
+        "${elevate[@]}" bash -se -- "$mdb" "$mrole" "$mport" <<'MINUTESH' || return 27
+@MINUTE_SETUP@
+MINUTESH
     fi
     echo "DONE $token" >&3
 }

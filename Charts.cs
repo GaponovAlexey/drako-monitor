@@ -199,7 +199,7 @@ partial class MonitorWindow {
         if(data.Count==0)data.Add(d);
         double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
         double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
-        bool gap(int i)=>i==0||data[i].ContainsKey("gap")||(!data[i].ContainsKey("compact")&&(at(data[i])-at(data[i-1])).TotalSeconds>25);
+        bool gap(int i)=>i==0||(data[i].ContainsKey("compact")?data[i].ContainsKey("gap"):History.Break(data[i-1],data[i]));
         double delta(int i)=>gap(i)?double.NaN:data[i].ContainsKey("compact")?data[i].N(a+"Change"):data[i].N(a)-data[i-1].N(a);
         double low=0,high=1,min=double.PositiveInfinity,max=0,biggest=0;
         int jump=-1;
@@ -373,6 +373,11 @@ partial class MonitorWindow {
             System.Windows.Automation.AutomationProperties.SetName(scale,(full?zero:auto).Text+" · "+title);
         }
         ShowScale();
+        if(samples==null)cv.MouseLeftButtonDown+=(s,e)=>{
+            hover();if(hovered<0)return;
+            this.inspect=data[hovered];
+            Dispatcher.BeginInvoke(new Action(()=>ShowPage(true)));
+        };
         if(breakdown!=null){
             void ShowChange(int i)=>DescribeChange(breakdown,data,i,jump);
             int pinned=selectedChange.HasValue?data.FindIndex(r=>at(r)==selectedChange.Value):-1;

@@ -657,3 +657,36 @@ Insight.keep	Check when counters reset and review scheduled jobs before drawing 
 Insight.watch	Compare size over time. Size alone is not a problem.	Сравни размер с предыдущими замерами. Большой размер сам по себе не указывает на проблему.	Порівняй розмір у часі.	Porównaj rozmiar w czasie.	Compara el tamaño en el tiempo.	Größenverlauf vergleichen.	Comparer la taille dans le temps.	Compare o tamanho ao longo do tempo.	Confronta le dimensioni nel tempo.	对比不同时间的大小。
 Insight.actions	Recommended checks	Что стоит проверить	Що перевірити	Co sprawdzić	Qué revisar	Empfehlungen	Points à vérifier	O que verificar	Cosa verificare	建议检查
 Insight.help	Examples from the filtered list. Thresholds are hints, not PostgreSQL settings.	Примеры из всей выборки с учётом поиска. Пороги служат ориентиром. Монитор не меняет базу.	Приклади з вибірки. Пороги орієнтовні.	Przykłady z wyboru. Progi są orientacyjne.	Ejemplos filtrados. Umbrales orientativos.	Gefilterte Beispiele. Schwellen sind Richtwerte.	Exemples filtrés. Seuils indicatifs.	Exemplos filtrados. Limites indicativos.	Esempi filtrati. Soglie indicative.	筛选后的示例，阈值仅供参考。
+Keep history on the server	Собирать историю на сервере	Збирати історію на сервері	Zapisuj historię na serwerze	Guardar historial en el servidor	Verlauf auf dem Server speichern	Conserver l’historique sur le serveur	Gravar histórico no servidor	Salva cronologia sul server	在服务器上保存历史
+Every minute for 30 days. Requires sudo to sync. No open port.	Замер каждую минуту, хранение 30 дней. Для синхронизации нужен sudo. Порты не открываются.	Щохвилини, 30 днів. Для синхронізації потрібен sudo. Без відкритих портів.	Co minutę przez 30 dni. Synchronizacja wymaga sudo. Bez otwierania portów.	Cada minuto durante 30 días. Requiere sudo para sincronizar. Sin abrir puertos.	Minütlich, 30 Tage. Abgleich mit sudo. Keine offenen Ports.	Chaque minute sur 30 jours. Synchronisation avec sudo. Aucun port ouvert.	A cada minuto por 30 dias. Sincronização com sudo. Sem abrir portas.	Ogni minuto per 30 giorni. Sincronizzazione con sudo. Nessuna porta aperta.	每分钟一次，保留30天。同步需要 sudo。无需开放端口。
+Reliability	Надёжность	Надійність	Niezawodność	Fiabilidad	Zuverlässigkeit	Fiabilité	Confiabilidade	Affidabilità	可靠性
+Server history	История сервера	Історія сервера	Historia serwera	Historial del servidor	Serververlauf	Historique serveur	Histórico do servidor	Cronologia server	服务器历史
+Watch other servers in Overview.	За другими серверами можно следить в сводке.	Інші сервери видно в огляді.	Inne serwery w przeglądzie.	Otros servidores en Resumen.	Weitere Server in der Übersicht.	Autres serveurs dans la vue générale.	Outros servidores no resumo.	Altri server nel riepilogo.	在概览查看其他服务器。
+Watch	В сводку	В огляд	Obserwuj	Seguir	Beobachten	Suivre	Acompanhar	Segui	关注
+Stop watching	Убрать из сводки	Зняти з огляду	Przestań obserwować	Dejar de seguir	Entfernen	Ne plus suivre	Parar	Rimuovi	取消关注
+Age	Прошло	Минуло	Wiek	Antigüedad	Alter	Âge	Idade	Età	距今
+At this time	В выбранный момент	У вибраний момент	W wybranej chwili	En ese momento	Zum Zeitpunkt	À cet instant	Nesse momento	In questo istante	所选时间
+By hour	Нагрузка по часам	За годинами	Godzinowo	Por hora	Pro Stunde	Par heure	Por hora	Per ora	每小时
+CPU above 90%	Процессор загружен на 90% или больше	Процесор від 90%	Procesor ≥ 90%	CPU ≥ 90%	CPU ≥ 90%	CPU ≥ 90%	CPU ≥ 90%	CPU ≥ 90%	CPU ≥ 90%
+Cannot read history.	Не удалось прочитать историю.	Не вдалося прочитати історію.	Błąd odczytu historii.	Error de historial.	Verlauf nicht lesbar.	Historique illisible.	Erro no histórico.	Errore cronologia.	无法读取历史。
+Check disk operations	Проверьте операции с диском	Перевірте операції диска	Sprawdź operacje dysku	Revisa el disco	Datenträger prüfen	Vérifier le disque	Verifique o disco	Controlla disco	检查磁盘操作
+Current interval	За интервал	За інтервал	W okresie	Intervalo actual	Aktuelles Intervall	Intervalle actuel	Intervalo atual	Intervallo attuale	当前区间
+Disk trend	При таком росте места хватит	За такого зростання місця вистачить	Trend dysku	Tendencia del disco	Speichertrend	Tendance du disque	Tendência do disco	Tendenza disco	磁盘趋势
+Events	События за сутки	Події за добу	Zdarzenia 24 h	Eventos de 24 h	Ereignisse 24 h	Événements 24 h	Eventos 24 h	Eventi 24 h	24小时内事件
+Indexes without scans	Индексы без чтений	Індекси без читань	Indeksy bez odczytów	Índices sin lecturas	Indizes ohne Zugriffe	Index sans lecture	Índices sem leituras	Indici senza letture	未扫描的索引
+Review only. Statistics reset	Нулевой счётчик не повод удалять индекс. Последний сброс статистики	Не видаляйте за лічильником. Скидання статистики	Tylko przegląd. Reset statystyk	Solo revisión. Reinicio de estadísticas	Nur prüfen. Statistik zurückgesetzt	À vérifier. Remise à zéro	Apenas análise. Estatísticas reiniciadas	Solo verifica. Azzeramento statistiche	仅供参考。统计重置
+Last 7 days / previous 7	7 дней / предыдущие 7	7 днів / попередні 7	7 dni / poprzednie 7	7 días / 7 anteriores	7 Tage / 7 davor	7 jours / 7 précédents	7 dias / 7 anteriores	7 giorni / 7 precedenti	近7天 / 前7天
+Last backup	Последняя копия	Остання копія	Ostatnia kopia	Última copia	Letzte Sicherung	Dernière sauvegarde	Última cópia	Ultima copia	最近备份
+Network exits	Выходы в сеть · приблизительно	Виходи в мережу	Wyjścia sieciowe	Salidas de red	Netzausgänge	Sorties réseau	Saídas de rede	Uscite di rete	网络出口
+New listeners	Новые порты	Нові порти	Nowe porty	Puertos nuevos	Neue Ports	Nouveaux ports	Novas portas	Nuove porte	新增端口
+No threshold exceeded	По доступным замерам превышений нет	Перевищень не виявлено	Bez przekroczeń	Sin excesos	Keine Grenzüberschreitung	Aucun dépassement	Sem excessos	Nessun superamento	未超过阈值
+Not verified	Не проверено	Не перевірено	Nie sprawdzono	Sin verificar	Ungeprüft	Non vérifié	Não verificado	Non verificato	未验证
+Offline	Вне сети	Поза мережею	Offline	Sin conexión	Offline	Hors ligne	Offline	Offline	离线
+Recovery	Восстановление	Відновлення	Odzyskiwanie	Recuperación	Wiederherstellung	Récupération	Recuperação	Ripristino	恢复
+Remember these ports	Запомнить текущие порты для сравнения	Запам’ятати порти	Zapamiętaj porty	Guardar puertos	Ports merken	Mémoriser les ports	Lembrar portas	Memorizza porte	记住当前端口
+Restart	Перезагрузка	Перезапуск	Restart	Reinicio	Neustart	Redémarrage	Reiniciar	Riavvio	重启
+Restore	Пробное восстановление	Пробне відновлення	Próbne odzyskanie	Restauración de prueba	Testwiederherstellung	Restauration de test	Teste de restauração	Prova di ripristino	恢复演练
+Review events	Проверьте события	Перевірте події	Sprawdź zdarzenia	Revisa eventos	Ereignisse prüfen	Vérifier les événements	Verifique eventos	Controlla eventi	检查事件
+Review processes	Проверьте процессы	Перевірте процеси	Sprawdź procesy	Revisa procesos	Prozesse prüfen	Vérifier les processus	Verifique processos	Controlla processi	检查进程
+Today / yesterday	Сегодня / вчера	Сьогодні / вчора	Dziś / wczoraj	Hoy / ayer	Heute / gestern	Aujourd’hui / hier	Hoje / ontem	Oggi / ieri	今天 / 昨天
+Index	Индекс	Індекс	Indeks	Índice	Index	Index	Índice	Indice	索引

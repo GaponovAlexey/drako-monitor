@@ -21,6 +21,22 @@ sealed class History {
     string PathFor(DateTime day,int version=4)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v"+version);
     IEnumerable<string> Files(DateTime day)=>Enumerable.Range(1,schemas.Length).Select(v=>PathFor(day,v)).Where(File.Exists);
     static string[] Schema(string name)=>schemas[int.Parse(Path.GetExtension(name).Substring(2),CultureInfo.InvariantCulture)-1];
+    public Dictionary<DateTime,double[]> Hourly(){
+        var bins=new Dictionary<DateTime,double[]>();
+        foreach(var day in Days().Where(x=>x>=DateTime.UtcNow.Date.AddDays(-15))){
+            var rows=new List<Row>();ReadDay(day,rows);
+            foreach(var r in rows){
+                var t=((DateTime)r["timestamp"]).ToLocalTime();
+                var key=t.Date.AddHours(t.Hour);
+                if(!bins.TryGetValue(key,out var sums))bins[key]=sums=new double[8];
+                double weight=r.ContainsKey("minute")?60:10;
+                void Add(int i,double n){if(!double.IsNaN(n)){sums[i]+=n*weight;sums[i+4]+=weight;}}
+                Add(0,r.N("cpu"));Add(1,r.N("ramPct"));Add(2,r.N("rps"));Add(3,r.N("rxRate")+r.N("txRate"));
+            }
+        }
+        foreach(var b in bins.Values)for(int i=0;i<4;i++)b[i]=b[i+4]>0?b[i]/b[i+4]:double.NaN;
+        return bins;
+    }
     public DateTime[] Days(){
         if(!Directory.Exists(folder))return new DateTime[0];
         return Enumerable.Range(1,schemas.Length).SelectMany(v=>Directory.GetFiles(folder,"*.v"+v)).Select(f=>DateTime.TryParseExact(Path.GetFileNameWithoutExtension(f),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var t)?t:DateTime.MinValue).Where(t=>t!=DateTime.MinValue).Distinct().OrderBy(t=>t).ToArray();
@@ -30,6 +46,48 @@ sealed class History {
         if(r.ContainsKey("gap"))result["gap"]=true;
         foreach(var key in fields)if(r.TryGetValue(key,out var value))result[key]=value;
         return result;
+    }
+    // Only fill holes. An existing live sample within half a minute always wins.
+    public int MergeMinutes(Row sample){
+        var incoming=sample.Rows("minutes").Where(r=>r.N("minute")>0&&r.N("minute")<253402214400L/60)
+            .Select(r=>new{r,t=DateTimeOffset.FromUnixTimeSeconds((long)r.N("minute")*60).UtcDateTime})
+            .Where(x=>x.t<=DateTime.UtcNow&&x.t>DateTime.UtcNow.AddDays(-31)).Take(1440).ToArray();
+        if(incoming.Length==0)return 0;
+        var day=incoming[0].t.Date;
+        var list=new List<Row>();ReadDay(day,list);
+        var stamps=new SortedSet<long>(list.Select(r=>((DateTime)r["timestamp"]).Ticks));
+        long margin=30*TimeSpan.TicksPerSecond;
+        var additions=new List<Row>();
+        foreach(var x in incoming){
+            if(x.t.Date!=day||stamps.GetViewBetween(x.t.Ticks-margin,x.t.Ticks+margin).Count>0||double.IsNaN(x.r.N("diskUsed")))continue;
+            x.r["timestamp"]=x.t;x.r["minute"]=true;
+            additions.Add(x.r);stamps.Add(x.t.Ticks);
+        }
+        if(additions.Count==0)return 0;
+        int added=additions.Count;
+        Directory.CreateDirectory(folder);
+        var path=PathFor(day);
+        if(File.Exists(path)){
+            if(new FileInfo(path).Length%record!=0)throw new InvalidDataException();
+            int n=additions.Count;ReadFile(day,path,additions);
+            if((additions.Count-n)*record!=new FileInfo(path).Length)throw new InvalidDataException();
+        }
+        var temp=path+".merge";
+        using(var file=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None))
+        using(var w=new BinaryWriter(file)){
+            foreach(var r in additions.OrderBy(r=>(DateTime)r["timestamp"])){
+                w.Write(((DateTime)r["timestamp"]).Ticks);
+                w.Write((byte)(r.ContainsKey("minute")?2:r.ContainsKey("gap")?1:0));
+                foreach(var name in fields)w.Write((float)r.N(name));
+            }
+            w.Flush();file.Flush(true);
+        }
+        if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+        return added;
+    }
+    public static bool Break(Row a,Row b){
+        bool minute=a.ContainsKey("minute")||b.ContainsKey("minute");
+        return (!minute&&b.ContainsKey("gap"))||((DateTime)b["timestamp"]-(DateTime)a["timestamp"]).TotalSeconds>(minute?91:25);
     }
     public void Append(Row r){
         var utc=(DateTime)r["timestamp"];
@@ -49,13 +107,13 @@ sealed class History {
         var schema=Schema(name);
         int record=9+4*schema.Length;
         if(!File.Exists(name))return;
-        using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+        using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
         using(var reader=new BinaryReader(f)){
             while(f.Length-f.Position>=record){
                 long ticks=reader.ReadInt64();
                 if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks){f.Position+=record-8;continue;}
                 Row r=new Row{{"timestamp",new DateTime(ticks,DateTimeKind.Utc)}};
-                if(reader.ReadBoolean())r["gap"]=true;
+                byte flags=reader.ReadByte();if(flags==1)r["gap"]=true;else if(flags==2)r["minute"]=true;
                 foreach(var key in schema){
                     var n=reader.ReadSingle();
                     if(!float.IsNaN(n)&&!float.IsInfinity(n))r[key]=(double)n;
@@ -184,8 +242,11 @@ sealed class History {
                         var at=new DateTime(ticks,DateTimeKind.Utc);
                         long next=(ticks-from.Ticks)/stride;
                         if(next!=bin){Flush();bin=next;}
-                        bool gap=previous==null||buf[pos+8]!=0||(at-(DateTime)previous["timestamp"]).TotalSeconds>25;
+                        
                         var row=new Row(24){{"timestamp",at},{"compact",true}};
+                        if(buf[pos+8]==2)row["minute"]=true;
+                        if(buf[pos+8]==1)row["gap"]=true;
+                        bool gap=previous==null||Break(previous,row);
                         if(gap){
                             row["gap"]=true;keep.Add(row);
                             if(previous!=null&&rows.LastOrDefault()!=previous)keep.Add(previous);

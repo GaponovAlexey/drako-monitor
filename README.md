@@ -1,6 +1,6 @@
 <h1 align="center"><img src="DrakoMonitor.png" width="60" alt=""><br>Drako Monitor</h1>
 
-A portable Windows dashboard for Linux and PostgreSQL. Follow load, database activity and service health over one SSH connection. Samples refresh every 10 seconds. No monitoring daemon or separate dashboard server is required.
+A portable Windows dashboard for Linux and PostgreSQL. Follow load, database activity and service health over one SSH connection per host. Samples refresh every 10 seconds. No monitoring daemon or separate dashboard server is required.
 
 [**Download for Windows x64**](https://github.com/GaponovAlexey/drako-monitor/releases/latest/download/Drako-Monitor.exe) · [Releases and checksums](https://github.com/GaponovAlexey/drako-monitor/releases) · [MIT license](LICENSE)
 
@@ -85,6 +85,22 @@ With limited access, other distributions or --first-run, setup only checks capab
 - **Set up VPN** requires a dedicated server with a public IPv4 assigned directly to the SSH endpoint, systemd, TUN, ss, free UDP 1194 and no existing Drako gateway. Disconnect other VPNs first. The wizard may install Docker from APT and start it. Docker can change forwarding and expose UDP 1194 independently of UFW. On Windows, WinGet can install OpenVPN Community if missing. Windows may ask for elevation. The wizard validates the generated profile over SSH and imports it locally. Open **VPN** to connect when ready. No tunnel is switched automatically.
 - Setup can finish partially. Check the server before retrying. An existing gateway is never replaced. Use the manual steps below for another device. See **VPN** for network requirements and limitations.
 
+### Optional history while the PC is off
+
+Choose **Automatic setup → Keep history on the server** and confirm. For an existing active profile, disconnect SSH first, then open **Settings → Edit**. On Ubuntu or Debian with systemd, Python 3.8+ and root or passwordless sudo, this installs a one-shot service and a timer. The option is off by default. No extra port, web API, SSH key copy or database password is required. Check the latest sample in **Reliability**. The first sample has no rates.
+
+One collector per host writes one numeric sample per minute to /var/lib/drako-minute/history.sqlite. It retains 30 days of CPU, memory, root filesystem, network and disk counters. Specify a local database, role and port before setup for PostgreSQL samples (local postgres account and existing socket authentication required). A missing database reading does not stop host history. Match these same settings on each PC. The collector never stores SQL text, process names, IP addresses, SSH events or HTTP paths. Remote history does not include live-only web, security or service details.
+
+On SSH connection, days arrive newest first, one per live sample. Leave the app connected for up to 31 samples to import a full month. Local readings within 30 seconds take precedence. Clearing local history does not clear the server, so reconnecting can import it again. The desktop samples every 10 seconds while connected. No data can be collected during a host outage. To stop server sampling without deleting the records, run `sudo systemctl disable --now drako-minute.timer`. Use `sudo systemctl enable --now drako-minute.timer` to resume.
+
+### Reading the insights
+
+Select a chart point for the nearby metrics. Overview combines threshold warnings, an approximate disk runway after six hours of observations and recent events. Simultaneous events do not establish cause. Tray alerts require three consecutive samples and are limited to once per hour per profile and warning during a session. Other servers added with **Watch** have independent SSH sessions and numeric history. Watches last until removed, disconnected or the app exits.
+
+**Reliability** compares local hourly averages using available samples, including partial days. Empty hours are unknown. APT uses the local package lists. TLS shows the earliest expiry of local Let's Encrypt full chains. Remembered ports are a comparison baseline for listeners, not a public reachability test. The schematic map uses approximate exit locations from the server's local GeoIP database. Backup information uses pgBackRest with a matching stanza. The reported database size is before compression. Repository status and WAL statistics cannot verify a restore.
+
+Nginx API summaries group /api/ requests by HTTP verb for the current interval. Slow counts (one second or more) and peak duration require an access log ending with rt=$request_time or request_time=$request_time. No Nginx settings are changed. **Tables** lists up to twelve large indexes with zero reported scans, excluding unique, primary, exclusion, replica identity and constraint indexes. Check observation time, resets and infrequent workloads before making changes.
+
 ## Connect your first server
 
 1. Use Windows 10 or 11 x64 with .NET Framework 4.8 and the OpenSSH client. The Linux server needs Bash, Python 3.8 or newer, procfs and sysfs. Use an account with only the permissions you need.
@@ -111,14 +127,14 @@ Select 5 or 15 minutes, 1, 6 or 24 hours, 7 days, 30 days or **All**. All uses t
 
 ## Settings and keyboard shortcuts
 
-Open the gear at the top right. Choose **Add connection** to save a second Linux server without ending your current session. Choose **Switch** on the saved server to close the current SSH session and connect to the new server. Only one connection is active at a time. Each target keeps its own history. Use **Edit** on an inactive profile to update its settings.
+Open the gear at the top right. Choose **Add connection** to save a second Linux server without ending your current session. Choose **Switch** on the saved server to close the current SSH session and connect to the new server. Use **Watch** for additional live server summaries. Each target keeps its own history. Use **Edit** on an inactive profile to update its settings.
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl + , | Open settings |
 | Ctrl + N | Add a connection |
 | Ctrl + L | Choose a language |
-| Ctrl + 1 to 8 | Switch tabs |
+| Ctrl + 1 to 9 | Switch tabs |
 | Ctrl + 0 | Return to current metrics |
 | Ctrl + T | Toggle always on top |
 | Esc | Close the current dialog |
@@ -138,7 +154,7 @@ Under **Move to another PC**, select **Save profile**. On the new PC, choose **O
 
 ## Permissions and privacy
 
-The SSH account runs the embedded Python collector. The monitor does not install a background process. Do not enable sudo unless you trust the server and have reviewed its permissions.
+The SSH account runs the embedded Python collector. Background sampling is installed only when selected. Do not enable sudo unless you trust the server and have reviewed its permissions.
 
 
 - Linux CPU, memory, disk usage and throughput, default-route interface, process groups and network traffic. Restricted procfs, overlay filesystems, containers, alternative network configurations and missing utilities can limit the available data.

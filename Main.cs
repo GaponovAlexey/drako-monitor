@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.41.0.0")]
-[assembly:AssemblyFileVersion("1.41.0.0")]
+[assembly:AssemblyVersion("1.42.0.0")]
+[assembly:AssemblyFileVersion("1.42.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -41,9 +41,9 @@ partial class MonitorWindow : Window {
         Tr("Queries ranked by total time. Only IDs are shown. Updated every minute."),
         Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
         Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately."),
-        Tr("Choose an exit server for this PC. SSH monitoring runs separately.")
+        Tr("Choose an exit server for this PC. SSH monitoring runs separately."),Tr("Server history")+"   ·   TLS   ·   pgBackRest   ·   API"
     };
-    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN"};
+    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN",Tr("Reliability")};
     readonly TextBlock info=T("",13,Teal,true),message=T("",13,Amber,true);
     readonly WrapPanel nav=new WrapPanel();
     readonly StackPanel ranges=Line();
@@ -150,7 +150,7 @@ partial class MonitorWindow : Window {
         tray=new Forms.NotifyIcon{Icon=trayIcon,Text="Drako Monitor",ContextMenu=trayMenu};
         tray.MouseClick+=(s,e)=>{if(e.Button==Forms.MouseButtons.Left)RestoreMonitor();};
         SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Wake);
-        Closed+=(s,e)=>{tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();};
+        Closed+=(s,e)=>{foreach(var key in sides.Keys.ToArray())DropSide(key);tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();};
     }
     IntPtr Wake(IntPtr handle,int message,IntPtr w,IntPtr l,ref bool handled){
         if(message==WakeMessage){
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.41";
+        StartAppearance();Title="Drako Monitor   ·   1.42";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -312,13 +312,13 @@ partial class MonitorWindow : Window {
         StopRetry();
         operationLimit=5;selectedChange=null;period=profile.Period;archiveDay=null;archive=null;
         server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:Tr("Linux and PostgreSQL monitoring");
-        cache=new History(profile);
+        inspect=null;buckets.Clear();refreshHeat=DateTime.MinValue;cache=new History(profile);
         history.Clear();latestRow=null;string warning="";
         try{history.AddRange(cache.Load());latestRow=history.LastOrDefault();}
         catch{warning=Tr("Cannot read local history. Check folder permissions.");}
         defense.Reset(); Menu();Offline(warning,false);
     }
-    bool DetailOnly=>page>=3&&page<=5;
+    bool DetailOnly=>page>=3&&page<=5||page==8;
     void ReturnToLive(){
         archiveDay=null;archive=null;period=profile.Period;
         Menu();ShowPage(true);
@@ -401,7 +401,7 @@ partial class MonitorWindow : Window {
         Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
         toggle.Content=Tr("Disconnect SSH");settings.IsEnabled=true;clear.IsEnabled=false;
-        feed.Start(profile);ShowPage(false);
+        DropSide(profile.CachePath());feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
         StopRetry();
@@ -424,7 +424,8 @@ partial class MonitorWindow : Window {
         bool reuse=!first&&next.ContainsKey("reuseTables")&&latestRow!=null&&latestRow.ContainsKey("tables")&&next.S("database")==latestRow.S("database");
         if(reuse)next["tables"]=latestRow["tables"];
         if(first){tableSearch="";tablePage=0;}
-        Calculate(next,first?null:latestRow);
+        if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
+        Calculate(next,first?null:latestRow);Signal(next,first);
         fresh=false;
         var stamp=(DateTime)next["timestamp"];
         if(first||!(next.N("dt")>0&&next.N("dt")<26))next["gap"]=true;
@@ -445,10 +446,19 @@ partial class MonitorWindow : Window {
             try{profile.Save();saveAfterLogin=false;}
             catch{alerts.Add(Tr("Connected, but Windows could not save the profile. Check folder permissions."));}
         }
-        try{cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);cache.RememberOperations(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        try{
+            cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);cache.RememberOperations(next);
+            if(cache.MergeMinutes(next)>0){
+                refreshHeat=DateTime.MinValue;ResetRange();
+                if(next.Rows("minutes").Any(x=>x.N("minute")*60>=UnixNow-86400)){
+                    var restored=cache.Load();history.Clear();history.AddRange(restored);
+                }
+            }
+            next.Remove("minutes");
+        }catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
-        var names=new Dictionary<string,string>{{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
+        var names=new Dictionary<string,string>{{"minutes",Tr("Server history")},{"indexes",Tr("Indexes without scans")},{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
         foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add((Tr("No data •")+" ")+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
         if(next.N("diskPct")>=90)alerts.Add(Tr("Low disk space"));
         if(next.N("ramPct")>=95)alerts.Add(Tr("Less than 5% memory available"));
@@ -498,7 +508,8 @@ partial class MonitorWindow : Window {
                 panel.Children.Add(Card(T(Tr("PostgreSQL unavailable. Check psql, the database name and read permissions."),14,Muted)));
             }else{
                 if(page==2 && d.S("database")!="")panel.Children.Add(T(( "  "+Tr("Database")+"   ")+d.S("database"),14,Teal,true));
-                Func<UIElement>[] views={Overview,Server,Database,Tables,Queries,Services,Security};
+                Func<UIElement>[] views={Overview,Server,Database,Tables,Queries,Services,Security,null,Reliability};
+                if(page<3)panel.Children.Add(Moment());
                 panel.Children.Add(views[page]());
             }
         }

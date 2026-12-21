@@ -79,14 +79,14 @@ partial class MonitorWindow {
         var back=Btn("◆  "+Tr("Largest change"),()=>{selectedChange=null;DescribeChange(panel,rows,jump,jump);},true);
         back.Height=30;back.FontSize=14;back.IsEnabled=i!=jump&&jump>0;
         panel.Children.Add(Pair(title,back));
-        if(i<1||rows[i].ContainsKey("gap")){
+        if(i<1){
             panel.Children.Add(WrapText(Tr("Select a point on the disk chart."),14));
             return;
         }
         var prev=rows[i-1];var next=rows[i];
         var time=((DateTime)next["timestamp"]).ToLocalTime();
         var then=((DateTime)prev["timestamp"]).ToLocalTime();
-        if(((DateTime)next["timestamp"]-(DateTime)prev["timestamp"]).TotalSeconds>25){
+        if(next.ContainsKey("compact")?next.ContainsKey("gap"):History.Break(prev,next)){
             panel.Children.Add(WrapText(Tr("No sample"),14));return;
         }
         double total=next.N("diskUsed")-prev.N("diskUsed");
@@ -156,7 +156,7 @@ partial class MonitorWindow {
             Metric(Tr("System cache"),Size(d.N("cacheBytes")),"/var/cache"),
             Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · 2 min")),
             Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · 2 min")));
-        return Stack(Capacity(),Columns(2,disk,Card(changes)),usage,OperationHistory(),
+        return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),OperationHistory(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));
@@ -313,7 +313,7 @@ partial class MonitorWindow {
         Render();
         return Stack(Columns(3,Metric(Tr("Tables"),V("tablesN"),Tr("User schemas"),Blue),
             Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
-            toolbar,results);
+            toolbar,results,IndexPanel());
     }
     UIElement Queries()=>Stack(Columns(3,
         Metric(Tr("Distinct queries"),V("qcount"),(Tr("Over")+" ")+Duration(N("qAge")),Violet),
