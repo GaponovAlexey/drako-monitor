@@ -61,20 +61,42 @@ partial class MonitorWindow {
         if(((DateTime)next["timestamp"]-(DateTime)prev["timestamp"]).TotalSeconds>25){
             panel.Children.Add(WrapText(Tr("No sample"),14));return;
         }
-        var header=Pair(T(then.ToString("dd.MM  HH:mm:ss")+"  →  "+time.ToString("HH:mm:ss"),13,Muted),
-            T(SignedSize(next.N("diskUsed")-prev.N("diskUsed")),16,Teal,true));
-        header.Margin=new Thickness(0,6,0,5);panel.Children.Add(header);
-        void Part(string label,string field){
-            double from=prev.N(field),to=next.N(field),diff=to-from;
-            var caption=T(Tr(label),13,Muted);
-            var number=T(SignedSize(diff),13,double.IsNaN(diff)?Muted:diff<0?Teal:Ink,true);
-            var line=Pair(caption,number);
-            if(!double.IsNaN(diff))line.ToolTip=SpaceValue(from)+"  →  "+SpaceValue(to);
-            line.Margin=new Thickness(0,2,0,2);panel.Children.Add(line);
+        double total=next.N("diskUsed")-prev.N("diskUsed");
+        if(double.IsNaN(total)){
+            panel.Children.Add(WrapText(Tr("No sample"),14));return;
         }
-        Part("PostgreSQL","dbSize");Part("System logs","logBytes");Part("System cache","cacheBytes");Part("Local backups","backupBytes");
-        var hint=WrapText(Tr("Same interval. A dash means no data."),12);
-        hint.Margin=new Thickness(0,5,0,0);panel.Children.Add(hint);
+        var header=Pair(T(then.ToString("dd.MM  HH:mm:ss")+"  →  "+time.ToString("HH:mm:ss"),13,Muted),
+            T(total==0?SignedSize(total):string.Format(Tr(total>0?"Used {0} more":"Freed {0}"),Size(Math.Abs(total))),14,Teal,true));
+        header.Margin=new Thickness(0,5,0,4);panel.Children.Add(header);
+        var parts=new[]{
+            ("PostgreSQL","dbSize"),("System logs","logBytes"),("System cache","cacheBytes"),
+            ("Local backups","backupBytes"),("Temp folders","tempBytes"),("System packages","updateBytes")
+        }.Select(p=>new {Label=Tr(p.Item1),Before=prev.N(p.Item2),After=next.N(p.Item2)})
+         .Select(p=>new {p.Label,p.Before,p.After,Diff=p.After-p.Before})
+         .OrderByDescending(p=>Math.Abs(p.Diff)).ToArray();
+        var known=parts.Where(p=>!double.IsNaN(p.Diff)).ToArray();
+        var lead=known.FirstOrDefault(p=>p.Diff*total>0);
+        double residual=total-known.Sum(p=>p.Diff);
+        // Concurrent counters may overlap or live on other volumes. Never infer a process.
+        string summary;
+        if(total==0)summary=Tr("Used space stayed the same.");
+        else if(lead==null||Math.Abs(residual)>Math.Abs(total)*.5)
+            summary=Tr("The main cause is unknown.");
+        else summary=string.Format(Tr("Largest matching change in {0} ({1})."),lead.Label,SignedSize(lead.Diff));
+        if(residual!=0&&known.Length>0&&total!=0)
+            summary+=" "+string.Format(Tr("Unexplained difference {0}."),SignedSize(residual));
+        var note=WrapText(summary,13,Ink,true);
+        note.Margin=new Thickness(0,0,0,5);panel.Children.Add(note);
+        foreach(var part in known){
+            var line=Pair(T(part.Label,13,Muted),T(SignedSize(part.Diff),13,part.Diff<0?Teal:Ink,true));
+            line.ToolTip=SpaceValue(part.Before)+"  →  "+SpaceValue(part.After);
+            line.Margin=new Thickness(0,1,0,1);panel.Children.Add(line);
+        }
+        if(known.Length<parts.Length){
+            var missing=parts.Where(p=>double.IsNaN(p.Diff)).Select(p=>p.Label);
+            var hint=WrapText(string.Format(Tr("Not measured — {0}."),string.Join(", ",missing)),12);
+            hint.Margin=new Thickness(0,4,0,0);panel.Children.Add(hint);
+        }
     }
     UIElement Overview(){
         var changes=Stack();

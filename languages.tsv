@@ -496,8 +496,16 @@ Select a point on the disk chart.	Выбери точку на графике д
 System logs	Системные журналы	Системні журнали	Dzienniki systemowe	Registros del sistema	Systemprotokolle	Journaux système	Registos do sistema	Log di sistema	系统日志
 System cache	Системный кэш	Системний кеш	Pamięć podręczna	Caché del sistema	Systemcache	Cache système	Cache do sistema	Cache di sistema	系统缓存
 Local backups	Локальные копии	Локальні копії	Kopie lokalne	Copias locales	Lokale Sicherungen	Sauvegardes locales	Cópias locais	Backup locali	本地备份
-Same interval. A dash means no data.	За тот же интервал. Прочерк означает, что нет замера.	За той самий час. Риска означає відсутність даних.	Ten sam okres. Kreska oznacza brak danych.	Mismo intervalo. Un guion indica que faltan datos.	Gleicher Zeitraum. Ein Strich bedeutet fehlende Daten.	Même période. Un tiret indique une mesure absente.	Mesmo intervalo. Um traço indica falta de dados.	Stesso intervallo. Il trattino indica dati mancanti.	同一时段，横线表示没有数据。
+Temp folders	Временные папки	Тимчасові теки	Foldery tymczasowe	Carpetas temporales	Temporäre Ordner	Dossiers temporaires	Pastas temporárias	Cartelle temporanee	临时目录
+System packages	Пакеты системы	Пакунки системи	Pakiety systemowe	Paquetes del sistema	Systempakete	Paquets système	Pacotes do sistema	Pacchetti di sistema	系统软件包
+Used space stayed the same.	Занятое место не изменилось.	Зайняте місце не змінилося.	Zajęte miejsce bez zmian.	El espacio usado no cambió.	Belegter Speicher unverändert.	Espace utilisé inchangé.	O espaço usado não mudou.	Spazio usato invariato.	已用空间没有变化。
+The main cause is unknown.	Основную причину определить не удалось.	Основну причину не вдалося визначити.	Główna przyczyna nieznana.	Se desconoce la causa principal.	Hauptursache unbekannt.	La cause principale reste inconnue.	A causa principal é desconhecida.	Causa principale sconosciuta.	无法确定主要原因。
+Largest matching change in {0} ({1}).	Самое заметное изменение — {0} ({1}).	Найпомітніша зміна — {0} ({1}).	Największa zgodna zmiana — {0} ({1}).	Mayor cambio coincidente en {0} ({1}).	Größte passende Änderung bei {0} ({1}).	Variation correspondante la plus forte — {0} ({1}).	Maior variação correspondente em {0} ({1}).	Variazione corrispondente maggiore in {0} ({1}).	最大同向变化为{0}（{1}）。
+Unexplained difference {0}.	Без объяснения осталось {0}.	Без пояснення залишилося {0}.	Niewyjaśniona różnica {0}.	Diferencia sin explicar de {0}.	Unerklärte Differenz {0}.	Écart inexpliqué de {0}.	Diferença sem explicação de {0}.	Differenza non spiegata di {0}.	未解释的差额为{0}。
+Not measured — {0}.	Нет замеров — {0}.	Немає вимірів — {0}.	Brak pomiarów — {0}.	Sin medición — {0}.	Keine Messwerte — {0}.	Mesures manquantes — {0}.	Sem medições — {0}.	Misure mancanti — {0}.	未测量项为{0}。
 Minimize window	Свернуть	Згорнути	Minimalizuj	Minimizar	Minimieren	Réduire	Minimizar	Riduci a icona	最小化
 Maximize window	Развернуть	Розгорнути	Maksymalizuj	Maximizar	Maximieren	Agrandir	Maximizar	Ingrandisci	最大化
 Restore window	Вернуть прежний размер	Відновити розмір	Przywróć rozmiar	Restaurar	Wiederherstellen	Restaurer	Restaurar	Ripristina	还原
 Hide in tray	Свернуть в трей	Згорнути в трей	Ukryj w zasobniku	Ocultar en la bandeja	Im Infobereich ausblenden	Masquer dans la zone de notification	Ocultar na bandeja	Nascondi nell’area di notifica	隐藏到系统托盘
+Used {0} more	Занято ещё {0}	Зайнято ще {0}	Zajęto dodatkowo {0}	Ocupados {0} más	{0} mehr belegt	{0} de plus utilisés	Mais {0} usados	Usati altri {0}	新增占用 {0}
+Freed {0}	Освободилось {0}	Звільнено {0}	Zwolniono {0}	Liberados {0}	{0} freigegeben	{0} libérés	{0} liberados	Liberati {0}	释放了 {0}

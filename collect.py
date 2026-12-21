@@ -121,10 +121,8 @@ def host():
         swap=mem["SwapTotal"],swapFree=mem["SwapFree"],disk=fs.f_blocks*fs.f_frsize,
         diskFree=fs.f_bavail*fs.f_frsize,diskUsed=(fs.f_blocks-fs.f_bfree)*fs.f_frsize)
 
-def disk_parts():
+def disk_parts(groups):
     # Only fixed, local directories. Never follow links or scan the whole volume.
-    groups={"logBytes":["/var/log"],"cacheBytes":["/var/cache"],
-            "backupBytes":["/var/backups","/var/lib/pgbackrest"]}
     root=os.stat("/").st_dev
     paths={}
     for key,items in groups.items():
@@ -145,6 +143,14 @@ def disk_parts():
         return {k:sum(sizes[p] for p in items) for k,items in paths.items() if all(p in sizes for p in items)}
     except (ValueError,OSError,subprocess.TimeoutExpired):
         return {}
+
+def disk_totals():
+    sizes=disk_parts({"logBytes":["/var/log"],"cacheBytes":["/var/cache"],
+                      "backupBytes":["/var/backups","/var/lib/pgbackrest"]})
+    # Keep permission errors and slow temporary trees isolated from core totals.
+    sizes.update(disk_parts({"updateBytes":["/var/lib/apt/lists","/var/lib/snapd/snaps"]}))
+    sizes.update(disk_parts({"tempBytes":["/tmp","/var/tmp"]}))
+    return sizes
 
 def io():
     dev=os.stat("/").st_dev
@@ -399,7 +405,7 @@ for request in control:
     now=time.monotonic()
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
-    for key,fn,ttl in [("host",host,0),("diskParts",disk_parts,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
+    for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("system",system,30),("logins",logins,30),
                        ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
