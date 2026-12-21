@@ -273,6 +273,12 @@ partial class MonitorWindow {
                 UpdateVpn();
             },false,true);
             main.IsHitTestVisible=main.Focusable=!demo&&!busy;main.MinWidth=196;main.Height=48;
+            if(!busy&&(managed||recovery||online&&installed)){
+                main.Background=Paint("#FFE3C2");
+                main.Foreground=Paint("#863500");
+                main.MouseEnter+=(s,e)=>{main.Opacity=1;main.Background=Paint("#FFD29E");};
+                main.MouseLeave+=(s,e)=>main.Background=Paint("#FFE3C2");
+            }
             if(switching){
                 Center(T(ModeName(vpn.Destination.Value),17,Teal,true),18);
                 Center(WrapText(Tr("Choose another mode at any time."),14),8);
