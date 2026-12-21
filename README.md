@@ -10,6 +10,8 @@ All screenshots use built-in demo data. Try the dashboard without connecting to 
 
 ## Track disk space
 
+**Tables** refreshes every two minutes. Search by schema or name and sort before paging. The list includes up to 3,000 user tables by relation ID. Totals cover the database. Activity counts sequential and index scans, not SQL statements. Writes count inserted, updated and deleted rows. The interval column needs two samples. PostgreSQL 16+ supplies last scan times. Earlier versions show when this connection detected a counter increase. Missing observations are unknown. Zero counters after a reset are not grounds for deleting a table.
+
 **Overview** and **Server** chart used space separately from disk read and write speeds. **Server** also charts database size when PostgreSQL metrics are available. Wide windows show three columns.
 
 Hover over a chart to inspect a sample in local time. The disk chart shows used and available space, the percentage used and the change since the previous sample. The amber diamond marks the largest absolute change between consecutive samples in view. The disk scale defaults to zero through the largest capacity recorded in view. The button at the top right of each chart shows the current scale. Click it to switch between From zero and Auto scale for a closer look at changes. Percentage plots use 0–100% and connections use the configured limit when available. Metrics with no known capacity use zero and the observed peak with headroom. These settings are saved locally. Available space excludes system reserves. Gaps stay blank. No change is calculated across a disconnect.

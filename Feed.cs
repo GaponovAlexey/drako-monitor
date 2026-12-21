@@ -160,7 +160,7 @@ sealed class Feed {
         if(!line.StartsWith("{"))return;
         busy=false;
         try{
-            var data=new JavaScriptSerializer().Deserialize<Row>(line);
+            var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
             if(!data.ContainsKey("time"))throw new FormatException();
             receive(data);
         }catch{Stop(Tr("Cannot read metrics. Please reconnect."));}

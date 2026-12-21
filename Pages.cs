@@ -200,16 +200,90 @@ partial class MonitorWindow {
                     :Metric(Tr("Blocks read"),Rate(N("readsRate")),Tr("PostgreSQL cache")+" · "+Tr("Misses"),Amber)));
         return items;
     }
+    int tableMode,tablePage,tableSort=1;
+    bool tableDesc=true;
+    string tableSearch="";
+    static string TableTime(double value)=>value>0&&value<253402300799?
+        DateTimeOffset.FromUnixTimeSeconds((long)value).LocalDateTime.ToString("dd.MM.yy HH:mm"):"—";
     UIElement Tables(){
-        var labels=new[]{Tr("Table"),Tr("Total"),Tr("Indexes"),Tr("Rows"),Tr("Dead"),Tr("Scans"),Tr("Index scans"),Tr("Vacuum")};
+        var rows=d.Rows("tables").ToList();
+        bool active=tableMode==1;
+        bool modern=N("pgVersion")>=160000;
+        var fields=active?new[]{"name","reads","recent","scans","indexes","writes","lastscan"}:
+            new[]{"name","bytes","idx","live","dead","ratio","age"};
+        var labels=active?new[]{"Table","Total scans","Since sample","Scans","Index scans","Modified rows",modern?"Last scan":"Observed scan"}:
+            new[]{"Table","Total","Indexes","Rows","Dead","Dead %","Vacuum"};
+        var weights=active?new[]{3.1,1.25,1.05,1,1.25,1.25,1.65}:new[]{3.5,1.25,1.2,1.1,1.05,1,1.25};
+        double Value(Row r,string key){
+            if(key!="ratio")return r.N(key);
+            double all=r.N("dead")+r.N("live");
+            return all>0?100*r.N("dead")/all:double.NaN;
+        }
+        string Cell(Row r,string key){
+            double v=Value(r,key);
+            switch(key){
+                case "name":return r.S(key);
+                case "bytes":case "idx":return Size(v);
+                case "age":return Duration(v);
+                case "ratio":return Percent(v);
+                case "lastscan":return TableTime(v);
+                default:return Num(v);
+            }
+        }
+        var modes=Line();
+        var titles=new[]{"Disk space","Activity","No scans or writes","Vacuum queue"};
+        for(int j=0;j<titles.Length;j++){
+            int m=j;
+            var b=Btn(Tr(titles[m]),()=>{
+                tableMode=m;tablePage=0;tableDesc=true;tableSort=m==3?4:1;ShowPage(false);
+            },m==tableMode,radius:6);
+            b.Margin=new Thickness(0,0,4,0);modes.Children.Add(b);
+        }
+        var search=Entry(new TextBox{Text=tableSearch,MaxLength=128,MinWidth=145,ToolTip=Tr("Search")});
+        System.Windows.Automation.AutomationProperties.SetName(search,Tr("Search"));
+        var caption=T(Tr("Search"),13,Muted);caption.Margin=new Thickness(10,0,10,0);
+        var toolbar=Pair(Line(modes,caption),search);
+        // Keep the search input mounted as the result list changes.
+        toolbar.ColumnDefinitions[0].Width=GridLength.Auto;
+        toolbar.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        toolbar.Margin=new Thickness(5,6,5,6);
+        var results=Stack();
+        void Render(){
+            var filtered=rows.Where(r=>r.S("name").IndexOf(tableSearch.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
+            if(tableMode==2)filtered=filtered.Where(r=>r.N("reads")==0&&r.N("writes")==0);
+            if(tableMode==3)filtered=filtered.Where(r=>r.N("dead")>0);
+            var key=fields[tableSort];
+            var ordered=tableSort==0?
+                (tableDesc?filtered.OrderByDescending(r=>r.S("name"),StringComparer.OrdinalIgnoreCase):filtered.OrderBy(r=>r.S("name"),StringComparer.OrdinalIgnoreCase)):
+                filtered.OrderBy(r=>double.IsNaN(Value(r,key))).ThenBy(r=>Value(r,key)*(tableDesc?-1:1));
+            var list=ordered.ThenBy(r=>r.S("name"),StringComparer.Ordinal).ToList();
+            const int take=15;
+            int last=Math.Max(0,(list.Count-1)/take);
+            tablePage=Math.Max(0,Math.Min(tablePage,last));
+            var prev=Btn("‹",()=>{tablePage--;Render();});
+            var next=Btn("›",()=>{tablePage++;Render();});
+            prev.IsEnabled=tablePage>0;next.IsEnabled=tablePage<last;
+            var range=T(list.Count==0?"0":(1+tablePage*take)+"–"+Math.Min(list.Count,(tablePage+1)*take)+" / "+list.Count,13,Muted,true);
+            range.Margin=new Thickness(12,0,12,0);
+            string help=Tr(active?"Scans are not query counts. Changes count affected rows.":tableMode==2?
+                "Zero counters do not mean a table is obsolete.":tableMode==3?"Tables with the most dead tuples. Updated every two minutes.":"Size includes indexes. Vacuum shows elapsed time.");
+            if(active)help+=" "+Tr(modern?"Last scan in local time.":"Approximate detection time since connecting.");
+            if(active||tableMode==2)help+="  "+Tr("Statistics reset")+" "+TableTime(N("resetAt"));
+            if(N("tablesN")>rows.Count)help+="  "+Tr("Tables")+" "+rows.Count+" / "+V("tablesN");
+            if(d.S("tracking")=="False")help=Tr("PostgreSQL statistics disabled.");
+            results.Children.Clear();
+            results.Children.Add(Table(Tr("Tables"),help,labels.Select(x=>Tr(x)).ToArray(),weights,
+                list.Skip(tablePage*take).Take(take).Select(r=>fields.Select(k=>Cell(r,k)).ToArray()),
+                tools:Line(prev,range,next),sort:i=>{
+                    tableDesc=i==tableSort?!tableDesc:i!=0;
+                    tableSort=i;tablePage=0;Render();
+                },sorted:tableSort,descending:tableDesc));
+        }
+        search.TextChanged+=(s,e)=>{tableSearch=search.Text;tablePage=0;Render();};
+        Render();
         return Stack(Columns(3,Metric(Tr("Tables"),V("tablesN"),Tr("User schemas"),Blue),
             Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
-            Table(Tr("Largest tables"),Tr("Up to 15 of the 40 largest tables by estimated pages. Size includes indexes. The last column shows time since vacuum."),
-            labels,new double[]{2.9,1.25,1.25,1.1,1.1,1.05,1.25,1.2},
-            d.Rows("tables").Select(x=>new[]{x.S("name"),Size(x.N("bytes")),Size(x.N("idx")),Num(x.N("live")),Num(x.N("dead")),Num(x.N("scans")),Num(x.N("indexes")),Duration(x.N("age"))})),
-            Table(Tr("Vacuum queue"),Tr("Tables with the most dead tuples. Updated every two minutes."),
-            new[]{Tr("Table"),Tr("Live"),Tr("Dead"),Tr("Last vacuum")},new double[]{4,1.3,1.3,2},
-            d.Rows("cleanup").Select(x=>new[]{x.S("name"),Num(x.N("live")),Num(x.N("dead")),Duration(x.N("age"))})));
+            toolbar,results);
     }
     UIElement Queries()=>Stack(Columns(3,
         Metric(Tr("Distinct queries"),V("qcount"),(Tr("Over")+" ")+Duration(N("qAge")),Violet),

@@ -73,6 +73,8 @@ Enable **Connect in the tray at Windows sign-in** in Settings to launch the curr
 
 For PostgreSQL, install psql on the remote host. Configure a local database role that can read the statistics you need. When more than one database is found, select one under **PostgreSQL and backups**. Query IDs require pg_stat_statements.
 
+Tables refreshes every two minutes. Search by schema or name and sort before paging. The list includes up to 3,000 user tables by relation ID. Totals cover the database. Activity counts sequential and index scans, not SQL statements. Writes count inserted, updated and deleted rows. The interval column needs two samples. PostgreSQL 16+ supplies last scan times. Earlier versions show when this connection detected a counter increase. Missing observations are unknown. Zero counters after a reset are not grounds for deleting a table.
+
 Select 5 or 15 minutes, 1, 6 or 24 hours, 7 days, 30 days or **All**. All uses the complete local history for this connection. Longer ranges retain peaks and gaps while reducing the number of displayed points. Raw files stay intact. Use **Earlier** to browse saved days and **Current metrics** to return. Tables, Queries and Services always show the live connection. Opening them exits the archive. Scroll with a wheel, touchpad, touch or keyboard. High contrast mode keeps the system scrollbar.
 
 ## Settings and keyboard shortcuts

@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.39.0.0")]
-[assembly:AssemblyFileVersion("1.39.0.0")]
+[assembly:AssemblyVersion("1.40.0.0")]
+[assembly:AssemblyFileVersion("1.40.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -37,7 +37,7 @@ partial class MonitorWindow : Window {
         Tr("Select a point on the disk chart to compare it with the previous sample."),
         Tr("CPU, memory, disk, network traffic and the busiest processes."),
         Tr("Database connections, activity and locks. Cache hits show reads served from memory."),
-        Tr("Largest tables and dead tuples. Updated every two minutes."),
+        Tr("Sort by column or search by name. Updated every two minutes."),
         Tr("Queries ranked by total time. Only IDs are shown. Updated every minute."),
         Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
         Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately."),
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.39";
+        StartAppearance();Title="Drako Monitor   ·   1.40";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -421,6 +421,9 @@ partial class MonitorWindow : Window {
         if(!demo)MeasureTraffic();
         failures=0;
         bool first=fresh;
+        bool reuse=!first&&next.ContainsKey("reuseTables")&&latestRow!=null&&latestRow.ContainsKey("tables")&&next.S("database")==latestRow.S("database");
+        if(reuse)next["tables"]=latestRow["tables"];
+        if(first){tableSearch="";tablePage=0;}
         Calculate(next,first?null:latestRow);
         fresh=false;
         var stamp=(DateTime)next["timestamp"];
@@ -458,7 +461,7 @@ partial class MonitorWindow : Window {
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
-        if(IsVisible&&page!=7)ShowPage(false);
+        if(IsVisible&&page!=7&&!(page==3&&reuse))ShowPage(false);
     }
     void ShowPage(bool top){
         LoadRange();

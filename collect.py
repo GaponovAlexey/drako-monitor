@@ -89,16 +89,43 @@ WHERE d.datname=current_database()
 tables_sql = """
 WITH t AS MATERIALIZED (
  SELECT s.relid,s.schemaname||'.'||s.relname AS name, n_live_tup AS live,n_dead_tup AS dead,
-  seq_scan AS scans,idx_scan AS indexes,extract(epoch from now()-greatest(last_autovacuum,last_vacuum)) AS age,
-  c.relpages+coalesce(toast.relpages,0) AS pages
- FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid LEFT JOIN pg_class toast ON toast.oid=c.reltoastrelid
-), ranked AS (SELECT * FROM t ORDER BY pages DESC LIMIT 40)
+  seq_scan AS scans,coalesce(idx_scan,0) AS indexes,seq_scan+coalesce(idx_scan,0) AS reads,
+  n_tup_ins+n_tup_upd+n_tup_del AS writes,
+  extract(epoch from now()-greatest(last_autovacuum,last_vacuum)) AS age,
+  LAST_SCAN AS lastscan
+ FROM pg_stat_user_tables s
+), listed AS (SELECT * FROM t ORDER BY relid LIMIT 3000)
 SELECT json_build_object('tablesN',count(*),'live',sum(live),'dead',sum(dead),
- 'tables',(SELECT json_agg(x) FROM (SELECT ranked.*,pg_total_relation_size(relid) AS bytes,
- pg_indexes_size(relid) AS idx FROM ranked ORDER BY bytes DESC LIMIT 15) x),
- 'cleanup',(SELECT json_agg(y) FROM (SELECT * FROM t WHERE dead>0 ORDER BY dead DESC LIMIT 8) y))
+ 'tracking',current_setting('track_counts')='on',
+ 'resetAt',(SELECT extract(epoch from stats_reset) FROM pg_stat_database WHERE datname=current_database()),
+ 'tables',(SELECT json_agg(x) FROM (SELECT listed.*,pg_total_relation_size(relid) AS bytes,
+ pg_indexes_size(relid) AS idx FROM listed) x))
 FROM t
 """
+scan_state={}
+scan_reset=None
+def table_sample():
+    global scan_state,scan_reset
+    last="extract(epoch from greatest(last_seq_scan,last_idx_scan))" if version>=160000 else "NULL::numeric"
+    result=sql(tables_sql.replace("LAST_SCAN",last))
+    observed=int(time.time())
+    new={}
+    for row in result["tables"] or []:
+        key=(row["relid"],row["name"])
+        prev=scan_state.get(key) if result["resetAt"]==scan_reset else None
+        scans,indexes=row["scans"],row["indexes"]
+        if not result["tracking"]:
+            for k in ("reads","writes","scans","indexes","lastscan"):
+                row[k]=None
+            continue
+        if prev and prev[0]<=scans and prev[1]<=indexes:
+            row["recent"]=scans+indexes-prev[0]-prev[1]
+            if version<160000:
+                row["lastscan"]=observed if row["recent"] else prev[2]
+        new[key]=(scans,indexes,row["lastscan"])
+    scan_state,scan_reset=new,result["resetAt"]
+    return result
+
 queries_sql = """
 WITH q AS MATERIALIZED (
  SELECT queryid::text AS id,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows,
@@ -649,7 +676,7 @@ for request in control:
     errors=[]
     for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("authCache",session_cache,60),("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
+                       ("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):
@@ -659,6 +686,10 @@ for request in control:
         try:
             if not ttl or key not in cache or now-cache[key][0]>=ttl:
                 cache[key]=(now,fn())
+            elif key=="tables":
+                data["reuseTables"]=True
+                data.update({k:v for k,v in cache[key][1].items() if k!="tables"})
+                continue
             data.update(cache[key][1])
         except Exception as e:
             errors.append(key)

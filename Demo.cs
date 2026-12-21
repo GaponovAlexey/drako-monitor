@@ -39,8 +39,8 @@ partial class MonitorWindow {
         }
         var tables=new[]{"events","order_items","products","orders","invoices","customers","regions","tags"}.Select((name,i)=>
             new Row{{"name","public."+name},{"bytes",mb*2412/(i+1)},{"idx",mb*377/(i+1)},{"live",1000000/(i+1)},
-                {"dead",2500/(i+1)},{"scans",43+i*7},{"indexes",14720/(i+1)},{"age",224+i*560}}).ToArray();
-        latestRow["tables"]=tables;latestRow["cleanup"]=tables;
+                {"reads",43+i*7+14720/(i+1)},{"recent",100/(i+1)},{"writes",3000/(i+1)},{"dead",2500/(i+1)},{"scans",43+i*7},{"indexes",14720/(i+1)},{"age",224+i*560}}).ToArray();
+        latestRow["tables"]=tables;latestRow["tablesN"]=tables.Length;
         latestRow["queries"]=Enumerable.Range(1,8).Select(i=>new Row{{"id",(91872542159L+i*3928347).ToString()},
             {"calls",16102/i},{"ms",100241/i},{"avg",6.23},{"peak",120-i*8},{"rows",87212/i}}).ToArray();
         latestRow["containers"]=new[]{"api","worker","proxy","scheduler"}.Select((name,i)=>new Row{
