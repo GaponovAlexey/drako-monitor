@@ -122,12 +122,13 @@ partial class MonitorWindow {
         bool disk=a=="diskUsed",space=disk||a=="dbSize";
         var latest=(DateTime)d["timestamp"];
         DateTime at(Row r)=>(DateTime)r["timestamp"];
-        var data=(archive??history).Where(r=>at(r)<=latest && latest-at(r)<=TimeSpan.FromMinutes(period)).ToList();
+        var source=archive==null&&period>1440?older.Concat(history):archive??history;
+        var data=source.Where(r=>at(r)<=latest && latest-at(r)<=TimeSpan.FromMinutes(period)).ToList();
         if(data.Count==0)data.Add(d);
         double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
         double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
-        bool gap(int i)=>i==0||data[i].ContainsKey("gap")||(at(data[i])-at(data[i-1])).TotalSeconds>25;
-        double delta(int i)=>gap(i)?double.NaN:data[i].N(a)-data[i-1].N(a);
+        bool gap(int i)=>i==0||data[i].ContainsKey("gap")||(!data[i].ContainsKey("compact")&&(at(data[i])-at(data[i-1])).TotalSeconds>25);
+        double delta(int i)=>gap(i)?double.NaN:data[i].ContainsKey("compact")?data[i].N(a+"Change"):data[i].N(a)-data[i-1].N(a);
         double low=0,high=cap;
         int jump=-1;
         if(space){
@@ -150,12 +151,12 @@ partial class MonitorWindow {
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
         if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(N(b)),12,color2,true));
         if(space&&jump>=0){
-            var marker=T("◆  "+at(data[jump]).ToLocalTime().ToString("HH:mm:ss")+"   "+SignedSize(delta(jump)),12,Amber,true);
+            var marker=T("◆  "+at(data[jump]).ToLocalTime().ToString(period>1440?"dd.MM HH:mm":"HH:mm:ss")+"   "+SignedSize(delta(jump)),12,Amber,true);
             marker.ToolTip=Tr("Largest change between samples");legend.Children.Add(marker);
         }
         const double top=22,bottom=100;
         var cv=new Canvas{Height=122,Margin=new Thickness(0,4,0,0),Background=Brushes.Transparent,Cursor=Cursors.Cross};
-        string stamp=period>=360?"dd.MM  HH:mm":"HH:mm:ss";
+        string stamp=period>1440?"dd.MM.yy HH:mm":period>=360?"dd.MM  HH:mm":"HH:mm:ss";
         var start=T(latest.AddSeconds(-span).ToLocalTime().ToString(stamp),11,Muted);
         var end=T(latest.ToLocalTime().ToString(stamp),11,Muted);
         double width=0;
@@ -205,7 +206,7 @@ partial class MonitorWindow {
             value2.Visibility=value2.Text==""?Visibility.Collapsed:Visibility.Visible;
             double diff=space&&!missing?delta(i):double.NaN;
             changeText.Visibility=double.IsNaN(diff)?Visibility.Collapsed:Visibility.Visible;
-            if(!double.IsNaN(diff))changeText.Text="Δ   "+SignedSize(diff)+"   /   "+Duration((when-at(data[i-1])).TotalSeconds);
+            if(!double.IsNaN(diff))changeText.Text="Δ   "+SignedSize(diff)+"   /   "+Duration(r.ContainsKey("compact")?r.N("interval"):(when-at(data[i-1])).TotalSeconds);
             tip.MaxWidth=Math.Min(330,width-1);
             tip.Measure(new Size(tip.MaxWidth,cv.Height));
             double tw=tip.DesiredSize.Width;

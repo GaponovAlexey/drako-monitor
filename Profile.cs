@@ -14,6 +14,8 @@ sealed class Profile {
     public string Distro="",Client="",Config="",KnownHosts="";
     public static bool FirstRun;
     public bool Sudo=false;
+    public const int AllTime=int.MaxValue;
+    public static readonly int[] Periods={5,15,60,360,1440,10080,43200,AllTime};
     public int Period=15;
     public bool Wsl => Distro!="";
     public static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DrakoMonitor");
@@ -141,7 +143,7 @@ sealed class Profile {
         if(Key!=""&&LooksLikeConfig(Key))throw new Exception(Tr("This is an SSH profile. Choose a private key or open a saved connection."));
         if(Key.EndsWith(".pub",StringComparison.OrdinalIgnoreCase)||Key.EndsWith(".age",StringComparison.OrdinalIgnoreCase))
             throw new Exception(Tr("Select an OpenSSH private key without .pub or .age."));
-        if(!new[]{5,15,60,360,1440}.Contains(Period))Period=15;
+        if(!Periods.Contains(Period))Period=15;
         if(Label.Length>64 || Label.Any(char.IsControl))throw new Exception(Tr("Use a name of up to 64 characters."));
     }
     public ProcessStartInfo Command(bool trust=false){

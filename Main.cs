@@ -20,8 +20,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.10.0.0")]
-[assembly:AssemblyFileVersion("1.10.0.0")]
+[assembly:AssemblyVersion("1.11.0.0")]
+[assembly:AssemblyFileVersion("1.11.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -53,6 +53,8 @@ partial class MonitorWindow : Window {
     bool fresh,saveAfterLogin;
     [STAThread] public static void Main(string[] args){
         demo=args.Contains("--demo");
+        startup=args.Contains("--startup")&&!demo&&!args.Contains("--first-run");
+        if(startup&&!StartupEnabled())return;
         screenshots=demo&&args.Contains("--screenshots");
         Loc.Init(args.FirstOrDefault(a=>a.StartsWith("--lang="))?.Substring(7));
         string id=demo?"DrakoMonitorDemo":"DrakoMonitorPortableV1";
@@ -61,7 +63,7 @@ partial class MonitorWindow : Window {
         using(var shown=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\"+id+".Shown"))
         using(var guard=new Mutex(true,@"Local\"+id,out bool first)){
             if(!first){
-                if(shown.WaitOne(TimeSpan.FromSeconds(5)))BringBack(id);
+                if(!startup&&shown.WaitOne(TimeSpan.FromSeconds(5)))BringBack(id);
                 return;
             }
             shown.Reset();
@@ -103,7 +105,35 @@ partial class MonitorWindow : Window {
     Forms.NotifyIcon tray;
     Forms.ContextMenu trayMenu;
     System.Drawing.Icon trayIcon;
-    bool quitting;
+    bool quitting,wanted;
+    static bool startup;
+    readonly DispatcherTimer retry=new DispatcherTimer();
+    int failures;
+    const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    static string StartupCommand=>"\""+Assembly.GetExecutingAssembly().Location+"\" --startup";
+    static bool StartupEnabled(){
+        using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunPath))
+            return string.Equals(key?.GetValue("DrakoMonitor") as string,StartupCommand,StringComparison.OrdinalIgnoreCase);
+    }
+    static void SetStartup(bool enable){
+        using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunPath)){
+            if(enable)key.SetValue("DrakoMonitor",StartupCommand);
+            else if(StartupEnabled())key.DeleteValue("DrakoMonitor",false);
+        }
+    }
+    void StopRetry(){
+        wanted=false;failures=0;retry.Stop();
+    }
+    void Report(string text){
+        Offline(text);
+        if(!wanted||quitting||!feed.MayRetry||feed.Stopping){StopRetry();return;}
+        int seconds=Math.Min(300,10<<Math.Min(failures++,5));
+        retry.Interval=TimeSpan.FromSeconds(seconds);
+        retry.Start();clear.IsEnabled=false;
+        toggle.Content=Tr("Disconnect");
+        Note(text+"   "+Tr("Retry in")+" "+seconds+" "+Tr("s"));
+    }
+
     void SetupTray(){
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("monitor.ico"))
         using(var icon=new System.Drawing.Icon(stream,24,24))
@@ -124,6 +154,16 @@ partial class MonitorWindow : Window {
         }
         return IntPtr.Zero;
     }
+    void OnOpened(object sender,RoutedEventArgs e){
+        Loaded-=OnOpened;
+        RefreshLabels();
+        if(demo){LoadDemo();return;}
+        LoadHistory();
+        if(startup){
+            HideMonitor();
+            if(profile.Host!="")Connect();
+        }
+    }
     void HideMonitor(){
         if(quitting)return;
         trayMenu.MenuItems[0].Text=Tr("Open");
@@ -133,6 +173,7 @@ partial class MonitorWindow : Window {
     }
     void RestoreMonitor(){
         if(quitting)return;
+        ShowActivated=true;
         Show();
         var handle=new WindowInteropHelper(this).Handle;
         if(IsIconic(handle))ShowWindowAsync(handle,9);
@@ -142,24 +183,29 @@ partial class MonitorWindow : Window {
     }
     void QuitMonitor(){
         if(quitting)return;
-        quitting=true;
+        StopRetry();quitting=true;
         Close();
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.10";
+        Title="Drako Monitor   ·   1.11";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Typography(this);Background=Paint(Bg);
-        feed=new Feed(Dispatcher,Sample,error=>Offline(error));
+        feed=new Feed(Dispatcher,Sample,Report);
+        retry.Tick+=(s,e)=>{
+            if(IsVisible&&!IsEnabled)return;
+            retry.Stop();
+            if(wanted&&!quitting&&!feed.Live&&!feed.Stopping)Connect(true);
+        };
         var icon=Brand(46);
         var brand=new DockPanel{VerticalAlignment=VerticalAlignment.Center};
         brand.Children.Add(icon);brand.Children.Add(Stack(T("Drako Monitor",21,Ink,true),server));
         settings=Btn("",Preferences,true);
         settings.Width=42;settings.Height=42;settings.Padding=new Thickness(0);
         settings.Content=Symbol("gear",24);
-        toggle=Btn(Tr("Connect via SSH"),()=>{if(feed.Live)Disconnect();else Login();},false,true);
+        toggle=Btn(Tr("Connect via SSH"),()=>{if(feed.Live||retry.IsEnabled)Disconnect();else Login();},false,true);
         toggle.MinWidth=154;
         info.Margin=new Thickness(0,0,12,0);
         var top=Pair(brand,Line(info,settings,toggle));top.Margin=new Thickness(22,12,22,12);
@@ -180,11 +226,8 @@ partial class MonitorWindow : Window {
         foot.Margin=new Thickness(16,5,16,8);DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
         body.Padding=new Thickness(15,0,15,2);root.Children.Add(body);
         root.Background=Paint(Bg);Content=root;
-        Loaded+=(s,e)=>{
-            RefreshLabels();
-            if(demo){LoadDemo();return;}
-            LoadHistory();
-        };
+        if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
+        Loaded+=OnOpened;
         if(!demo)SetupTray();
         Closing+=async(s,e)=>{
             if(!demo&&!quitting){
@@ -209,7 +252,39 @@ partial class MonitorWindow : Window {
         var mark=new Image{Source=source??BrandFrame(128),Width=size,Height=size,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,12,0)};
         RenderOptions.SetBitmapScalingMode(mark,BitmapScalingMode.HighQuality);return mark;
     }
+    List<Row> older=new List<Row>();
+    CancellationTokenSource rangeRead;
+    int loadedPeriod;
+    int tail;
+    void ResetRange(){
+        rangeRead?.Cancel();rangeRead=null;
+        older=new List<Row>();tail=0;loadedPeriod=0;
+    }
+    async void LoadRange(){
+        if(demo||archive!=null||period<=1440||history.Count==0||!IsVisible||page>2)return;
+        if(loadedPeriod==period&&tail<8640)return;
+        ResetRange();
+        loadedPeriod=period;
+        var source=cache;
+        var read=rangeRead=new CancellationTokenSource();
+        var before=(DateTime)history[0]["timestamp"];
+        var latest=(DateTime)history.Last()["timestamp"];
+        int selected=period;
+        try{
+            var result=await System.Threading.Tasks.Task.Run(()=>source.Older(before,latest,selected,read.Token));
+            if(rangeRead!=read)return;
+            result.AddRange(older);older=result;
+        }catch(OperationCanceledException){return;}
+        catch{if(rangeRead==read)Note(Tr("Cannot read local history. Check folder permissions."));}
+        finally{read.Dispose();}
+        if(rangeRead==read){
+            rangeRead=null;
+            if(IsVisible)ShowPage(false);
+        }
+    }
     void LoadHistory(){
+        ResetRange();
+        StopRetry();
         period=profile.Period;archiveDay=null;archive=null;
         server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:Tr("Linux and PostgreSQL monitoring");
         cache=new History(profile);
@@ -236,7 +311,7 @@ partial class MonitorWindow : Window {
         }catch{Note(Tr("Cannot open the selected day."));}
     }
     void ResetHistory(){
-        if(feed.Live||feed.Stopping)return;
+        if(feed.Live||feed.Stopping||retry.IsEnabled)return;
         if(MessageBox.Show(this,Tr("Clear all local history for this connection? Server data will stay intact."),Tr("Clear history"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         try{cache.Clear();LoadHistory();}catch{Note(Tr("Cannot clear history. Check folder permissions."));}
     }
@@ -246,9 +321,15 @@ partial class MonitorWindow : Window {
         backDay.Visibility=nextDay.Visibility=DetailOnly||demo?Visibility.Collapsed:Visibility.Visible;
         nextDay.IsEnabled=past;
         backDay.IsEnabled=history.Count>0;
-        clear.IsEnabled=!demo&&!feed.Live&&!feed.Stopping&&history.Count>0;
+        clear.IsEnabled=!demo&&!feed.Live&&!feed.Stopping&&!retry.IsEnabled&&history.Count>0;
         if(demo){storeState.Text=Tr("Demo data");return;}
         if(DetailOnly){storeState.Text=feed.Live&&!fresh?Tr("Current metrics"):"";return;}
+        if(!past&&period>1440&&history.Count>0){
+            var end=(DateTime)history.Last()["timestamp"];
+            var start=older.Concat(history).First(r=>end-(DateTime)r["timestamp"]<=TimeSpan.FromMinutes(period));
+            storeState.Text=rangeRead!=null?"  …":"  "+((DateTime)start["timestamp"]).ToLocalTime().ToString("dd.MM.yy")+" — "+end.ToLocalTime().ToString("dd.MM.yy");
+            return;
+        }
         storeState.Text=past?( "   "+Tr("Archive for")+" ")+archiveDay.Value.ToString("dd.MM.yyyy")+" UTC":( "   "+Tr("Local   ·")+"   ")+history.Count+( " "+Tr("samples in 24 h"));
     }
     void Menu(){
@@ -257,8 +338,10 @@ partial class MonitorWindow : Window {
         for(int i=0;i<titles.Length;i++){
             int n=i;nav.Children.Add(Tab(titles[i],()=>SelectPage(n),i==page));
         }
-        foreach(int n in new[]{5,15,60,360,1440})
-            ranges.Children.Add(Btn(n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
+        foreach(int n in Profile.Periods)
+            ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
+                if(n>1440){archiveDay=null;archive=null;}
+                if(n<=1440)ResetRange();
                 period=n;
                 if(!demo&&!archiveDay.HasValue && profile.Host!=""){
                     try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
@@ -272,18 +355,25 @@ partial class MonitorWindow : Window {
     }
     string LoginLabel=>connectError!=""?Tr("Edit connection"):profile.Host==""?Tr("Set up SSH"):Tr("Connect via SSH");
     void Login(){
+        StopRetry();
         if(connectError!=""||profile.Host=="")Settings();
         else Connect();
     }
-    void Connect(){
+    void Connect()=>Connect(false);
+    void Connect(bool recovering){
         if(feed.Stopping||feed.Live)return;
         if(profile.Host==""){Settings();return;}
-        connectError="";archive=null;archiveDay=null;fresh=true;period=profile.Period;Menu();
+        if(!recovering)StopRetry();
+        wanted=true;connectError="";fresh=true;
+        if(!recovering){archive=null;archiveDay=null;period=profile.Period;}
+        Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
         toggle.Content=Tr("Disconnect");settings.IsEnabled=true;clear.IsEnabled=false;
         feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
+        StopRetry();
+        if(!feed.Live){Offline("",false);return;}
         info.Text=Tr("Closing SSH…");toggle.IsEnabled=false;
         feed.Stop("");
     }
@@ -295,6 +385,7 @@ partial class MonitorWindow : Window {
         Note(text);ShowPage(false);
     }
     void Sample(Row next){
+        failures=0;
         bool first=fresh;
         Calculate(next,first?null:latestRow);
         fresh=false;
@@ -302,7 +393,16 @@ partial class MonitorWindow : Window {
         if(first||!(next.N("dt")>0&&next.N("dt")<26))next["gap"]=true;
         latestRow=next;
         if(next.S("limited")=="True")next["limitedCount"]=1;
-        history.Add(History.Compact(next));history.RemoveAll(r=>stamp-(DateTime)r["timestamp"]>TimeSpan.FromDays(1));
+        history.Add(History.Compact(next));
+        int expired=0;
+        while(expired<history.Count&&stamp-(DateTime)history[expired]["timestamp"]>TimeSpan.FromDays(1))expired++;
+        if(expired>0){
+            if(loadedPeriod>1440){
+                if(tail+expired>=8640)ResetRange();
+                else{older.AddRange(history.Take(expired));tail+=expired;}
+            }
+            history.RemoveRange(0,expired);
+        }
         var alerts=new List<string>();
         if(first&&saveAfterLogin){
             try{profile.Save();saveAfterLogin=false;}
@@ -327,6 +427,7 @@ partial class MonitorWindow : Window {
         if(IsVisible)ShowPage(false);
     }
     void ShowPage(bool top){
+        LoadRange();
         Footer();
         description.Text=descriptions[page];
         ranges.Visibility=page<3&&d!=null?Visibility.Visible:Visibility.Collapsed;

@@ -66,6 +66,9 @@ sealed class Feed {
     string options;
     const string Lost="SSH disconnected. Check the address, port and sign-in method.";
     volatile string fail;
+    volatile bool blocked;
+    public bool MayRetry {get;private set;}
+    const string Timeout="Server not responding. Check your network and reconnect.";
     static string Reason(string line){
         var s=line.Replace("\0","").ToLowerInvariant();
         if(s.Contains("could not resolve")||s.Contains("name or service not known"))return Tr("Host not found. Check the address or select the SSH profile for this alias.");
@@ -97,7 +100,7 @@ sealed class Feed {
     }
     public void Start(Profile profile){
         if(Live||Stopping)return;
-        fail=Lost;
+        fail=Lost;blocked=false;MayRetry=false;
         var p=new Process();
         try{
             p.StartInfo=profile.Command();
@@ -109,9 +112,12 @@ sealed class Feed {
         proc=p;
         p.OutputDataReceived+=(s,e)=>Dispatch(p,()=>OnLine(e.Data));
         p.ErrorDataReceived+=(s,e)=>{
-            if(e.Data==null||fail!=Lost)return;
-            var reason=Reason(e.Data);
-            if(reason!=null)fail=reason;
+            if(e.Data==null||blocked)return;
+            var line=e.Data.ToLowerInvariant();
+            var reason=Reason(line);
+            if(reason==null)return;
+            if(!new[]{"could not resolve","name or service not known","connection refused","timed out","timeout","no route","network is unreachable"}.Any(line.Contains))blocked=true;
+            fail=reason;
         };
         try {
             p.Start(); p.BeginErrorReadLine();p.BeginOutputReadLine();
@@ -135,7 +141,7 @@ sealed class Feed {
     void Request(){
         if(!Live)return;
         if(busy){
-            if((DateTime.UtcNow-started).TotalSeconds>24)Stop(Tr("Server not responding. Check your network and reconnect."));
+            if((DateTime.UtcNow-started).TotalSeconds>24)Stop(Timeout);
             return;
         }
         try{busy=true;started=DateTime.UtcNow;Write(proc,"sample\n");}
@@ -177,7 +183,8 @@ sealed class Feed {
             if(!ui.HasShutdownStarted)ui.BeginInvoke(new Action(()=>{
                 Stopping=!done;
                 if(!done){report(Tr("Waiting for SSH to close before another sign-in."));return;}
-                if(message!=null)report(message==Lost?Tr(fail):message);
+                MayRetry=!blocked&&(message==Lost||message==Timeout);
+                if(message!=null)report(message==Lost?Tr(fail):message==Timeout?Tr(Timeout):message);
             }));
         });
     }

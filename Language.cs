@@ -83,7 +83,7 @@ partial class MonitorWindow {
     void RefreshLabels(){
         settings.ToolTip=Loc.Tr("Settings")+"   Ctrl+,";
         System.Windows.Automation.AutomationProperties.SetName(settings,Loc.Tr("Settings"));
-        toggle.Content=feed.Live?Loc.Tr("Disconnect"):LoginLabel;
+        toggle.Content=(feed.Live||retry.IsEnabled)?Loc.Tr("Disconnect"):LoginLabel;
         now.Content=Loc.Tr("Current metrics");
         clear.Content=Loc.Tr("Clear history");
         backDay.Content=Loc.Tr("‹ Earlier");nextDay.Content=Loc.Tr("Later ›");

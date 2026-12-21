@@ -87,6 +87,82 @@ sealed class History {
         File.WriteAllLines(MonitorFile,times.Select(n=>n.ToString(CultureInfo.InvariantCulture)));
         monitorEvents.Clear();monitorEvents.UnionWith(times);
     }
+    // Older samples are streamed once per selected range. Keep real observations
+    // for bucket extrema, discontinuities and both sides of the largest changes.
+    public List<Row> Older(DateTime before,DateTime latest,int minutes,System.Threading.CancellationToken stop){
+        var rows=new List<Row>();
+        var days=Days();
+        if(days.Length==0)return rows;
+        var from=minutes==Profile.AllTime?days[0]:latest.AddMinutes(-minutes);
+        long stride=Math.Max(1,(before-from).Ticks/480);
+        int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).ToArray();
+        int[] values=plotted.Concat(new[]{21,25,27}).ToArray();
+        long bin=-1;
+        Row previous=null;
+        var keep=new HashSet<Row>();
+        var min=new Row[fields.Length];var max=new Row[fields.Length];
+        var delta=new double[2];
+        var pair=new Row[4];
+        void Flush(){
+            if(previous==null)return;
+            keep.Add(previous);
+            foreach(var r in min.Concat(max).Concat(pair))if(r!=null)keep.Add(r);
+            if(rows.Count>0)keep.Remove(rows.Last());
+            rows.AddRange(keep.OrderBy(r=>(DateTime)r["timestamp"]));
+            keep.Clear();Array.Clear(min,0,min.Length);Array.Clear(max,0,max.Length);
+            Array.Clear(delta,0,2);Array.Clear(pair,0,4);
+        }
+        foreach(var day in days.Where(t=>t>=from.Date&&t<=before.Date)){
+            stop.ThrowIfCancellationRequested();
+            using(var f=new FileStream(PathFor(day),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                var buf=new byte[record*256];
+                while(f.Position+record<=f.Length){
+                    stop.ThrowIfCancellationRequested();
+                    int size=(int)Math.Min(buf.Length,(f.Length-f.Position)/record*record);
+                    for(int offset=0;offset<size;){
+                        int n=f.Read(buf,offset,size-offset);
+                        if(n==0)throw new EndOfStreamException();
+                        offset+=n;
+                    }
+                    for(int pos=0;pos<size;pos+=record){
+                        long ticks=BitConverter.ToInt64(buf,pos);
+                        if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks||ticks<from.Ticks||ticks>=before.Ticks)continue;
+                        var at=new DateTime(ticks,DateTimeKind.Utc);
+                        long next=(ticks-from.Ticks)/stride;
+                        if(next!=bin){Flush();bin=next;}
+                        bool gap=previous==null||buf[pos+8]!=0||(at-(DateTime)previous["timestamp"]).TotalSeconds>25;
+                        var row=new Row(24){{"timestamp",at},{"compact",true}};
+                        if(gap){
+                            row["gap"]=true;keep.Add(row);
+                            if(previous!=null&&rows.LastOrDefault()!=previous)keep.Add(previous);
+                        }
+                        foreach(int i in values){
+                            float v=BitConverter.ToSingle(buf,pos+9+4*i);
+                            if(!float.IsNaN(v)&&!float.IsInfinity(v))row[fields[i]]=(double)v;
+                        }
+                        foreach(int i in plotted){
+                            string key=fields[i];
+                            if(!row.TryGetValue(key,out var val))continue;
+                            double v=(double)val;
+                            if(min[i]==null||v<(double)min[i][key])min[i]=row;
+                            if(max[i]==null||v>(double)max[i][key])max[i]=row;
+                        }
+                        if(!gap)for(int k=0;k<2;k++){
+                            string key=k==0?"diskUsed":"dbSize";
+                            if(!row.TryGetValue(key,out var curr)||!previous.TryGetValue(key,out var last))continue;
+                            double diff=(double)curr-(double)last;
+                            row[key+"Change"]=diff;row["interval"]=(at-(DateTime)previous["timestamp"]).TotalSeconds;
+                            if(Math.Abs(diff)>delta[k]){
+                                delta[k]=Math.Abs(diff);pair[k*2]=previous;pair[k*2+1]=row;
+                            }
+                        }
+                        previous=row;
+                    }
+                }
+            }
+        }
+        Flush();return rows;
+    }
     public void Clear(){
         monitorEvents.Clear();
         if(File.Exists(MonitorFile))File.Delete(MonitorFile);

@@ -64,6 +64,14 @@ partial class MonitorWindow {
         var locale=Btn(Names[Index]+"   ›",()=>{dialog.Close();ChooseLanguage();},true);
         var choice=Pair(T(Tr("Language"),14,Ink,true),locale);
         choice.Margin=new Thickness(0,0,0,10);content.Children.Add(Card(Stack(choice,pin)));
+        if(!Profile.FirstRun){
+            var boot=Option(Tr("Connect in the tray at Windows sign-in"),StartupEnabled());
+            boot.Click+=(s,e)=>{
+                try{SetStartup(boot.IsChecked==true);}
+                catch{boot.IsChecked=StartupEnabled();MessageBox.Show(dialog,Tr("Could not change startup settings."));}
+            };
+            content.Children.Add(Card(boot));
+        }
         var connections=Stack();
         void Rebuild(){
             connections.Children.Clear();

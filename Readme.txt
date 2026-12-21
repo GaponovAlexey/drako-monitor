@@ -4,11 +4,13 @@
 2. Choose **Set up SSH**. Paste `monitor@server.example` or enter the host and SSH username separately. Adjust the port under **Port, name and WSL** if needed.
 3. Choose an OpenSSH **private key** on your PC. Do not select the .pub file or the SSH configuration file. For an encrypted key, unlock it with ssh-agent first. You can also select **Use ssh-agent or default keys**.
 4. For an unfamiliar server, expand **First connection verification** and choose **Verify host key**. Compare the fingerprint with the owner through a trusted channel. Stop if it differs. Verification opens a separate short session.
-5. Choose **Connect via SSH**. Rates appear after the second sample. **Disconnect** ends the session. The app does not reconnect in a loop.
+5. Choose **Connect via SSH**. Rates appear after the second sample. **Disconnect** ends the session. Network failures trigger retries after 10, 20, 40, 80 and 160 seconds, then every five minutes. Disconnect cancels retries. Check your settings manually after an authentication or host key error.
+
+Enable **Connect in the tray at Windows sign-in** in Settings to launch the current executable and connect to the last selected saved profile when you sign into Windows. This per-user option is off by default. Keep the executable in a stable location. Turn it off before moving the file. SSH must work without interactive prompts.
 
 For PostgreSQL, install psql on the remote host. Configure a local database role that can read the statistics you need. When more than one database is found, select one under **PostgreSQL and backups**. Query IDs require pg_stat_statements.
 
-Select a chart range from 5 minutes to 24 hours. Use **Earlier** to browse saved days and **Current metrics** to return. Tables, Queries and Services always show the live connection. Opening them exits the archive. Scroll with a wheel, touchpad, touch or keyboard. High contrast mode keeps the system scrollbar.
+Select 5 or 15 minutes, 1, 6 or 24 hours, 7 days, 30 days or **All**. All uses the complete local history for this connection. Longer ranges retain peaks and gaps while reducing the number of displayed points. Raw files stay intact. Use **Earlier** to browse saved days and **Current metrics** to return. Tables, Queries and Services always show the live connection. Opening them exits the archive. Scroll with a wheel, touchpad, touch or keyboard. High contrast mode keeps the system scrollbar.
 
 ## Settings and keyboard shortcuts
 

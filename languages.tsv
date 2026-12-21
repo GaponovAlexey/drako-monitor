@@ -404,3 +404,7 @@ Disk I/O	Чтение и запись	Читання та запис	Odczyt i za
 Largest change between samples	Наибольшее изменение между замерами	Найбільша зміна між вимірами	Największa zmiana między pomiarami	Mayor cambio entre mediciones	Größte Änderung zwischen Messungen	Plus grand écart entre deux mesures	Maior variação entre medições	Variazione massima tra due misure	相邻采样的最大变化
 Open	Открыть	Відкрити	Otwórz	Abrir	Öffnen	Ouvrir	Abrir	Apri	打开
 Exit	Выйти	Вийти	Zakończ	Salir	Beenden	Quitter	Sair	Esci	退出
+All	Всё	Усе	Wszystko	Todo	Alle	Tout	Tudo	Tutto	全部
+Retry in	Повтор через	Повтор через	Ponowienie za	Reintento en	Erneut in	Nouvel essai dans	Nova tentativa em	Riprova tra	重试倒计时
+Connect in the tray at Windows sign-in	Запускать в трее и подключаться при входе в Windows	Запускати в треї та підключатися при вході у Windows	Połącz w zasobniku po zalogowaniu do Windows	Iniciar en la bandeja y conectar al entrar en Windows	Bei Windows-Anmeldung im Infobereich verbinden	Se connecter en arrière-plan à l’ouverture de Windows	Conectar na bandeja ao entrar no Windows	Connetti nell’area di notifica all’accesso a Windows	登录 Windows 时在托盘启动并连接
+Could not change startup settings.	Не удалось изменить настройки автозапуска.	Не вдалося змінити параметри автозапуску.	Nie udało się zmienić ustawień uruchamiania.	No se pudo cambiar el inicio automático.	Autostart konnte nicht geändert werden.	Modification du démarrage impossible.	Não foi possível alterar a inicialização.	Impossibile modificare l’avvio automatico.	无法更改启动设置。
