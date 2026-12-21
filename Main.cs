@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.34.0.0")]
-[assembly:AssemblyFileVersion("1.34.0.0")]
+[assembly:AssemblyVersion("1.35.0.0")]
+[assembly:AssemblyFileVersion("1.35.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -174,6 +174,7 @@ partial class MonitorWindow : Window {
         }
     }
     void HideMonitor(){
+        CloseBlockPicker();
         if(quitting)return;
         trayMenu.MenuItems[0].Text=Tr("Open");
         trayMenu.MenuItems[2].Text=Tr("Exit");
@@ -196,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.34";
+        StartAppearance();Title="Drako Monitor   ·   1.35";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -306,7 +307,7 @@ partial class MonitorWindow : Window {
         }
     }
     void LoadHistory(){
-        showBlocks=false;blockPage=0;
+        ResetBlockView();
         ResetRange();
         StopRetry();
         selectedChange=null;period=profile.Period;archiveDay=null;archive=null;
@@ -409,6 +410,7 @@ partial class MonitorWindow : Window {
         feed.Stop("");
     }
     void Offline(string text,bool failure=true){
+        CloseBlockPicker();
         info.Text=feed.Stopping?Tr("Checking SSH"):Tr("●   Offline");
         connectError=text!=""&&!feed.Stopping&&failure?text:"";
         info.Foreground=Paint(Muted);toggle.Content=LoginLabel;

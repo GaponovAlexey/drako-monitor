@@ -85,15 +85,25 @@ partial class MonitorWindow {
         }
         return Card(p);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null){
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false){
         var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
+        if(filters!=null)p.Children.Add(filters);
         Action<string[],bool,int> add=(values,head,no)=>{
             var grid=new Grid{Margin=new Thickness(9,6,9,6)};
             for(int i=0;i<values.Length;i++){
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weights[i],GridUnitType.Star)});
                 var item=T(values[i],head?12:13,head?Muted:(values[i]==Tr("Stopped")||values[i]==Tr("Error")?Amber:Ink),head||i==0);
                 item.Margin=new Thickness(3,1,3,1);item.ToolTip=values[i];if(head)item.TextWrapping=TextWrapping.Wrap; if(i>0)item.TextAlignment=TextAlignment.Right;
-                Grid.SetColumn(item,i);grid.Children.Add(item);
+                if(head&&sort!=null){
+                    int index=i;
+                    string label=values[i]+(i==sorted?(descending?"  ↓":"  ↑"):"  ↕");
+                    var change=Btn("",()=>sort(index),i==sorted,stretch:true,radius:5);
+                    change.Padding=new Thickness(4,3,4,3);change.Height=double.NaN;change.MinHeight=30;
+                    item.Text=label;item.Foreground=Paint(i==sorted?Teal:Muted);
+                    change.Content=item;
+                    System.Windows.Automation.AutomationProperties.SetName(change,label);
+                    Grid.SetColumn(change,i);grid.Children.Add(change);
+                }else{Grid.SetColumn(item,i);grid.Children.Add(item);}
             }
             p.Children.Add(new Border{Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent,Child=grid,CornerRadius=new CornerRadius(6)});
         };
