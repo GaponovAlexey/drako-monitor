@@ -65,6 +65,8 @@ sealed class History {
         }
     }
     public List<Row> Load(DateTime? day=null){
+        if(!day.HasValue&&File.Exists(ActivityFile))foreach(var line in File.ReadLines(ActivityFile).Take(4096))
+            if(long.TryParse(line,out long code)&&code>=100&&code<25340230079900L&&code%100>=1&&code%100<=10)activity.Add(code);
         if(File.Exists(ImageFile))foreach(string line in File.ReadLines(ImageFile).Take(512))
             if(long.TryParse(line,out var t)&&t>0&&t<253402300799)images.Add(t);
         var rows=new List<Row>();var days=Days();
@@ -80,6 +82,27 @@ sealed class History {
         return rows;
     }
     // The journal timestamp in microseconds is the only retained session attribute.
+    string ActivityFile=>Path.Combine(folder,"disk.events");
+    readonly SortedSet<long> activity=new SortedSet<long>();
+    public void RememberOperations(Row sample){
+        bool changed=false;
+        foreach(var row in sample.Rows("diskEvents")){
+            var t=row.N("utc");var k=row.N("kind");
+            if(t>0&&t<253402300799&&k>=1&&k<=10)changed|=activity.Add((long)t*100+(int)k);
+        }
+        if(!changed)return;
+        while(activity.Count>4096)activity.Remove(activity.Min);
+        var temp=ActivityFile+".tmp";
+        File.WriteAllLines(temp,activity.Select(x=>x.ToString(CultureInfo.InvariantCulture)));
+        if(File.Exists(ActivityFile))File.Replace(temp,ActivityFile,null);
+        else File.Move(temp,ActivityFile);
+    }
+    public IEnumerable<(DateTime Time,int Kind)> Operations(DateTime start,DateTime end){
+        long from=new DateTimeOffset(start).ToUnixTimeSeconds(),to=new DateTimeOffset(end).ToUnixTimeSeconds();
+        if(to<from)yield break;
+        foreach(var value in activity.GetViewBetween(from*100,to*100+99).Reverse())
+            yield return (DateTimeOffset.FromUnixTimeSeconds(value/100).LocalDateTime,(int)(value%100));
+    }
     string ImageFile=>Path.Combine(folder,"images.times");
     readonly SortedSet<long> images=new SortedSet<long>();
     public DateTime? NearbyImage(DateTime time){
@@ -196,6 +219,7 @@ sealed class History {
         Flush();return rows;
     }
     public void Clear(){
+        activity.Clear();if(File.Exists(ActivityFile))File.Delete(ActivityFile);
         images.Clear();if(File.Exists(ImageFile))File.Delete(ImageFile);
         monitorEvents.Clear();
         if(File.Exists(MonitorFile))File.Delete(MonitorFile);

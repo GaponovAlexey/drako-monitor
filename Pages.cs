@@ -44,6 +44,34 @@ partial class MonitorWindow {
     Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
     Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
     Border Memory()=>Plot(Tr("Memory"),"ramPct",Tr("Used")+"  "+B("busyRam")+" "+Tr("of")+" "+B("ram")+"  ·",Violet,Percent,cap:100);
+    static readonly string[] operationLabels={"","Temporary PostgreSQL copy removal","PostgreSQL test restore","PostgreSQL restore","Docker cleanup","Docker image creation","System update","Package cleanup","Log cleanup","Docker build or pull","PostgreSQL backup"};
+    static bool FitsDiskChange(int kind,double delta){
+        return delta<0?(kind==1||kind==4||kind==7||kind==8):
+               delta>0&&(kind==2||kind==3||kind==5||kind==6||kind==9||kind==10);
+    }
+    int operationLimit=5;
+    UIElement OperationHistory(){
+        var box=Stack(Heading(Tr("Disk operations history"),"Disk space"));
+        var end=(DateTime)d["timestamp"];
+        var start=archiveDay??end.AddMinutes(-period);
+        var events=cache?.Operations(start,end).ToList();
+        if(events==null||events.Count==0){
+            box.Children.Add(WrapText(Tr("No recorded operations in this period."),14));
+        }else{
+            foreach(var e in events.Take(operationLimit)){
+                var line=Pair(T(Tr(operationLabels[e.Kind]),14,Ink),T(e.Time.ToString("dd.MM  HH:mm:ss"),14,Muted));
+                line.Margin=new Thickness(0,5,0,1);box.Children.Add(line);
+            }
+            if(events.Count>5){
+                var more=Btn(operationLimit>=events.Count?Tr("Show fewer"):Tr("Show more"),()=>{
+                    operationLimit=operationLimit>=events.Count?5:operationLimit+20;ShowPage(false);
+                },true);
+                more.HorizontalAlignment=HorizontalAlignment.Left;
+                box.Children.Add(more);
+            }
+        }
+        return Card(box);
+    }
     DateTime? selectedChange;
     void DescribeChange(StackPanel panel,List<Row> rows,int i,int jump){
         panel.Children.Clear();
@@ -87,6 +115,14 @@ partial class MonitorWindow {
         }else if(image.HasValue)
             summary=string.Format(Tr("Docker created an image at {0}. The build may explain the increase."),image.Value.ToString("HH:mm:ss"));
         else summary=Tr("No measured category explains most of this change.");
+        var matches=cache?.Operations((DateTime)prev["timestamp"],(DateTime)next["timestamp"])
+            .Where(e=>FitsDiskChange(e.Kind,total)).ToList();
+        if(matches!=null&&matches.Count>0){
+            string clues=string.Join(" · ",matches.GroupBy(e=>e.Kind).Take(3)
+                .Select(g=>g.First().Time.ToString("HH:mm:ss")+"  "+Tr(operationLabels[g.Key])));
+            var message=string.Format(Tr("Possible cause based on time: {0}."),clues);
+            summary=lead!=null&&Math.Abs(residual)<=Math.Abs(total)*.5?message+" "+summary:message;
+        }
         int end=i;
         while(end+1<rows.Count){
             var r=rows[end+1];
@@ -120,7 +156,7 @@ partial class MonitorWindow {
             Metric(Tr("System cache"),Size(d.N("cacheBytes")),"/var/cache"),
             Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · 2 min")),
             Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · 2 min")));
-        return Stack(Capacity(),Columns(2,disk,Card(changes)),usage,
+        return Stack(Capacity(),Columns(2,disk,Card(changes)),usage,OperationHistory(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));

@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.38.0.0")]
-[assembly:AssemblyFileVersion("1.38.0.0")]
+[assembly:AssemblyVersion("1.39.0.0")]
+[assembly:AssemblyFileVersion("1.39.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.38";
+        StartAppearance();Title="Drako Monitor   ·   1.39";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -310,7 +310,7 @@ partial class MonitorWindow : Window {
         ResetBlockView();
         ResetRange();
         StopRetry();
-        selectedChange=null;period=profile.Period;archiveDay=null;archive=null;
+        operationLimit=5;selectedChange=null;period=profile.Period;archiveDay=null;archive=null;
         server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:Tr("Linux and PostgreSQL monitoring");
         cache=new History(profile);
         history.Clear();latestRow=null;string warning="";
@@ -332,7 +332,7 @@ partial class MonitorWindow : Window {
             var when=target<days.Length?(DateTime?)days[target]:null;
             var list=when.HasValue?cache.Load(when):null;
             if(list!=null && list.Count==0){Note(Tr("No saved samples for this date."));return;}
-            selectedChange=null;archiveDay=when;archive=list;period=when.HasValue?1440:profile.Period;Menu();ShowPage(true);
+            operationLimit=5;selectedChange=null;archiveDay=when;archive=list;period=when.HasValue?1440:profile.Period;Menu();ShowPage(true);
         }catch{Note(Tr("Cannot open the selected day."));}
     }
     void ResetHistory(){
@@ -374,7 +374,7 @@ partial class MonitorWindow : Window {
             ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
                 if(n>1440){archiveDay=null;archive=null;}
                 if(n<=1440)ResetRange();
-                selectedChange=null;period=n;
+                operationLimit=5;selectedChange=null;period=n;
                 if(!demo&&!archiveDay.HasValue && profile.Host!=""){
                     try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
                 }
@@ -442,7 +442,7 @@ partial class MonitorWindow : Window {
             try{profile.Save();saveAfterLogin=false;}
             catch{alerts.Add(Tr("Connected, but Windows could not save the profile. Check folder permissions."));}
         }
-        try{cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        try{cache.Append(next);cache.RememberMonitor(next);cache.RememberImages(next);cache.RememberOperations(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};

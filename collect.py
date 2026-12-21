@@ -217,6 +217,83 @@ def docker_storage():
     except (OSError,ValueError,subprocess.SubprocessError):
         return {}
 
+# Only numeric event kinds leave the host. sudo logs record intent, not exit status.
+operation_since=0
+def disk_operations():
+    global operation_since
+    if not shutil.which("journalctl"):
+        return {}
+    now=int(time.time())
+    start=max(now-86400,operation_since-60)
+    pattern=r'COMMAND=/(usr/)?bin/(rm [^\n]{0,500}precheck-|(ba)?sh [^\n]{0,1500}precheck-|pgbackrest |docker ((system|builder|image|volume|container|buildx) prune|rmi |build |pull )|apt(-get)? |journalctl --vacuum)|msg="image created"|^Started drako-noble-upgrade-'
+    try:
+        lines=run(*sudo,"journalctl","--no-pager","--quiet","--since=@"+str(start),
+                  "-n","250","--grep="+pattern,"--output-fields=MESSAGE,_COMM","-o","json",
+                  "SYSLOG_IDENTIFIER=sudo","SYSLOG_IDENTIFIER=dockerd","SYSLOG_IDENTIFIER=systemd",limit=45)
+    except subprocess.CalledProcessError as err:
+        if err.returncode!=1 or err.stderr.strip():
+            return {}
+        lines=""
+    events=set()
+    for line in lines.splitlines():
+        record=json.loads(line)
+        msg=record.get("MESSAGE")
+        if not isinstance(msg,str):
+            continue
+        comm=record.get("_COMM")
+        kind=0
+        if comm=="dockerd" and 'msg="image created"' in msg:
+            kind=5
+        elif comm=="systemd" and re.match(r"Started drako-noble-upgrade-",msg):
+            kind=6
+        elif comm=="sudo" and "COMMAND=" in msg:
+            cmd=msg.split("COMMAND=",1)[1]
+            if re.search(r"(?:^|[;&\s])(?:/usr/bin/|/bin/)?rm\s+[^;&|]*\s/var/lib/postgresql/precheck-[\w.-]+(?=['\s;]|$)",cmd):
+                kind=1
+            elif re.match(r"\S*/pgbackrest .*?\brestore\b",cmd):
+                kind=2 if "--pg1-path=/var/lib/postgresql/precheck-" in cmd else 3
+            elif re.match(r"\S*/docker (?:rmi |(?:system|builder|image|volume|container|buildx) prune\b)",cmd):
+                kind=4
+            elif re.match(r"\S*/docker (?:pull|build) ",cmd):
+                kind=9
+            elif re.match(r"\S*/apt(?:-get)? (?:\S+ )*(?:remove|purge|clean|autoremove)\b",cmd):
+                kind=7
+            elif re.match(r"\S*/apt(?:-get)? (?:\S+ )*(?:upgrade|install)\b",cmd):
+                kind=6
+            elif re.match(r"\S*/journalctl --vacuum-",cmd):
+                kind=8
+            elif re.match(r"\S*/pgbackrest (?:\S+ )*backup\b",cmd):
+                kind=10
+        if kind:
+            events.add((int(record["__REALTIME_TIMESTAMP"])//1000000,kind))
+    operation_since=now
+    return {"diskEvents":[{"utc":t,"kind":k} for t,k in sorted(events)]}
+
+
+# Backfill outside the sample path. Never queue overlapping journal scans.
+import threading, queue
+operation_results=queue.Queue()
+operation_thread=None
+operation_due=0
+def read_operations():
+    try:
+        operation_results.put(disk_operations())
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        operation_results.put({})
+
+def operation_sample():
+    global operation_thread,operation_due
+    result={}
+    if operation_thread is None or not operation_thread.is_alive():
+        if not operation_results.empty():
+            result=operation_results.get_nowait()
+        if time.monotonic()<operation_due:
+            return result
+        operation_due=time.monotonic()+30
+        operation_thread=threading.Thread(target=read_operations,daemon=True)
+        operation_thread.start()
+    return result
+
 def image_events():
     # A creation event on this host, not an image build timestamp from a registry.
     if not shutil.which("journalctl") or not shutil.which("docker"):
@@ -571,7 +648,7 @@ for request in control:
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
-                       ("processes",processes,0),("services",services,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
+                       ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
                        ("authCache",session_cache,60),("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
             continue
