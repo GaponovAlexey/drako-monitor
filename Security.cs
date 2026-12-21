@@ -108,7 +108,7 @@ partial class MonitorWindow {
             else if(notes.TryGetValue(r.S("at")+" "+user+" "+ip,out var label)&&
                 logins.Count(l=>l.N("at")==time&&l.S("user")==user&&l.S("address")==ip)==1)device=label;
             if(region==""&&notes.TryGetValue(ip,out var place))region=place;
-            yield return new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,ip,region==""?"—":region,
+            yield return new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
                 r.S("method")=="publickey"?Tr("SSH key"):r.S("method")};
         }
     }
@@ -138,7 +138,7 @@ partial class MonitorWindow {
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
             Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
-            new[]{Tr("Time"),Tr("User"),Tr("Device"),Tr("Source address"),Tr("Network region"),Tr("Method")},
-            new double[]{2.22,1.17,1.99,1.8,2.15,1.15},LoginRows()));
+            new[]{Tr("Time"),Tr("User"),Tr("Device"),Tr("Address and network"),Tr("Exit region"),Tr("Method")},
+            new double[]{2.25,1.0,1.85,2.05,2.25,1.08},LoginRows()));
     }
 }

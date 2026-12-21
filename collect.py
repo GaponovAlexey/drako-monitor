@@ -229,9 +229,44 @@ def device_labels():
     except (OSError,UnicodeError):
         return {}
 
+def cloudflare_exits(rows):
+    path=Path("/etc/drako-monitor/cloudflare.db")
+    if not rows or not path.is_file():
+        return
+    try:
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+            found={}
+            for row in rows:
+                addr=row["address"]
+                if addr not in found:
+                    ip=ipaddress.ip_address(addr)
+                    prefixes=[str(ipaddress.ip_network((ip,n),strict=False)) for n in range(ip.max_prefixlen,0,-1)]
+                    params=",".join("?" for _ in prefixes)
+                    found[addr]=db.execute("SELECT region FROM exits WHERE prefix IN ("+params+") ORDER BY CAST(substr(prefix,instr(prefix,'/')+1) AS INTEGER) DESC LIMIT 1",prefixes).fetchone()
+                if found[addr]:
+                    row["network"]="Cloudflare WARP" if row.get("warp") else "Cloudflare"
+                    row["region"]=found[addr][0]
+    except (ImportError,OSError,ValueError):
+        return
+    except sqlite3.Error:
+        return
+
+def warp_pairs():
+    path=Path("/etc/drako-monitor/warp.tsv")
+    try:
+        if path.is_file() and path.stat().st_size<=65536:
+            return set(path.read_text(encoding="utf-8").splitlines())
+    except (OSError,UnicodeError):
+        pass
+    return set()
+
 def annotate_logins(rows):
+    cloudflare_exits(rows)
     matched=False
     for row in rows:
+        row.pop("warp",None)
         source=(row["address"],row.pop("port"),row["user"])
         if not matched and transport==source and 0<=started-row["at"]<60:
             row["current"]=1
@@ -248,6 +283,8 @@ def annotate_logins(rows):
         import geoip2.database
         with geoip2.database.Reader(str(city if city.is_file() else countries)) as db:
             for row in rows:
+                if "network" in row:
+                    continue
                 try:
                     if city.is_file():
                         place=db.city(row["address"])
@@ -279,6 +316,7 @@ def logins():
         return {}
     accepted=[]
     labels=device_labels()
+    warp=warp_pairs()
     failed=0
     for line in lines[-5000:]:
         entry=json.loads(line)
@@ -294,6 +332,7 @@ def logins():
                 micros=int(entry["__REALTIME_TIMESTAMP"])
                 fp=re.match(r" ssh2: \S+ (SHA256:[A-Za-z0-9+/]{43})(?:\s|$)",text[m.end():]) if m.group(1)=="publickey" else None
                 accepted.append(dict(at=micros//1000000,event=str(micros),user=m.group(2),
+                                     warp=bool(fp and fp.group(1)+"\t"+addr in warp),
                                      device=labels.get(fp.group(1),"") if fp else "",
                                      method=m.group(1),address=addr,port=int(m.group(4))))
             except (ValueError,KeyError):
