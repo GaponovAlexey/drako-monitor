@@ -142,6 +142,11 @@ verify-client-cert require
 data-ciphers AES-256-GCM
 allow-compression no
 disable-dco
+sndbuf 4194304
+rcvbuf 4194304
+txqueuelen 4096
+fast-io
+mssfix 1450 mtu
 keepalive 10 60
 user nobody
 group nobody
@@ -149,7 +154,7 @@ persist-key
 persist-tun
 verb 3
 END
- docker run -d --restart unless-stopped --name drako-vpn --cpus 1 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 -e VPN_HTTPS_ORIGIN="${VPN_HTTPS_ORIGIN:-}" drako-vpn:4 sh /launch.sh "$ip4"
+ docker run -d --restart unless-stopped --name drako-vpn --cpus 2 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 -e VPN_HTTPS_ORIGIN="${VPN_HTTPS_ORIGIN:-}" drako-vpn:4 sh /launch.sh "$ip4"
 elif test "$(docker inspect --format '{{.Config.Image}}' drako-vpn)" != drako-vpn:4; then
  echo "Existing gateway requires an upgrade before encrypted DNS and proxy modes work" >&2
 fi

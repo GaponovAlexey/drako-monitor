@@ -60,7 +60,7 @@ partial class MonitorWindow {
             actions.IsEnabled=vpn!=null&&!vpn.Busy&&vpn.Pending==""&&!vpn.Recovery;
             result.Children.Add(actions);
         }
-        result.Children.Add(WrapText("Cloudflare  ·  12 MB / 48 MB   "+speedStatus,12));
+        result.Children.Add(WrapText("Cloudflare  ·  4×  ·  48 MB / 144 MB   "+speedStatus,12));
         var chart=rates.Count==0?Card(T(Tr("No data to display"))):Plot(Tr("Network")+"  ·  IPv4  ·  5 min","rx",Tr("Download"),Teal,LinkRate,"tx",Tr("Upload"),Violet,samples:rates);
         speedPanel.Children.Add(Columns(2,chart,Card(result)));
     }
@@ -69,29 +69,37 @@ partial class MonitorWindow {
         MeasureTraffic();
         var startAdapter=adapter;
         using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(65)))
-        using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
+        using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,MaxConnectionsPerServer=4})){
             measuring=cts;down=up=double.NaN;
             var token=cts.Token;
             try{
                 async Task<double> Measure(bool upload){
                     speedStatus=Tr(upload?"Upload":"Download")+"…";RenderSpeed();
-                    int bytes=upload?4000000:8000000,count=stress?4:1;
+                    const int streams=4;
+                    int bytes=upload?4000000:8000000,rounds=stress?3:1;
                     var payload=upload?new byte[bytes]:null;
-                    var clock=Stopwatch.StartNew();
-                    for(int i=0;i<count;i++){
+                    async Task Transfer(){
                         token.ThrowIfCancellationRequested();
-                        if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
                         using(var request=new HttpRequestMessage(upload?HttpMethod.Post:HttpMethod.Get,
                             "https://speed.cloudflare.com/"+(upload?"__up":"__down?bytes="+bytes+"&id="+Guid.NewGuid().ToString("N")))){
+                            request.Headers.ExpectContinue=false;
                             if(upload)request.Content=new ByteArrayContent(payload);
                             using(var response=await client.SendAsync(request,token)){
                                 response.EnsureSuccessStatusCode();
                                 if(!upload&&(await response.Content.ReadAsByteArrayAsync()).Length!=bytes)throw new HttpRequestException();
                             }
                         }
+                    }
+                    var clock=Stopwatch.StartNew();
+                    for(int i=0;i<rounds;i++){
+                        if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
+                        var batch=new Task[streams];
+                        for(int j=0;j<streams;j++)batch[j]=Transfer();
+                        await Task.WhenAll(batch);
+                        if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
                         MeasureTraffic();token.ThrowIfCancellationRequested();
                     }
-                    return bytes*count*0.000008/clock.Elapsed.TotalSeconds;
+                    return (double)bytes*streams*rounds*0.000008/clock.Elapsed.TotalSeconds;
                 }
                 down=await Measure(false);up=await Measure(true);
                 speedStatus="✓  "+DateTime.Now.ToString("HH:mm:ss");
