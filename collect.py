@@ -334,7 +334,10 @@ def annotate_logins(rows):
         if not matched and transport==source and 0<=started-row["at"]<60:
             row["current"]=1
             matched=True
-    # Optional existing local database only. Never send login addresses to a web API.
+    annotate_geo(rows)
+
+def annotate_geo(rows,country_only=False):
+    # Optional local database only. No web lookups.
     city=Path("/usr/share/GeoIP/GeoLite2-City.mmdb")
     countries=city.with_name("GeoLite2-Country.mmdb")
     dbip=city.with_name("dbip-city-lite.mmdb")
@@ -345,19 +348,29 @@ def annotate_logins(rows):
     try:
         import geoip2.database
         with geoip2.database.Reader(str(city if city.is_file() else countries)) as db:
+            known={}
             for row in rows:
                 if "network" in row:
                     continue
                 try:
-                    if city.is_file():
-                        place=db.city(row["address"])
+                    address=row["address"]
+                    if address not in known:
+                        known[address]=None
+                        known[address]=db.city(address) if city.is_file() else db.country(address)
+                    place=known[address]
+                    if place is None:
+                        continue
+                    code=place.country.iso_code or ""
+                    if city==dbip:
+                        row["dbip"]=1
+                    if country_only:
+                        row["country"]=code
+                    elif city.is_file():
                         area=place.subdivisions.most_specific
-                        parts=(place.city.name,area.iso_code or area.name,place.country.iso_code)
-                        if city==dbip:
-                            row["dbip"]=1
+                        parts=(place.city.name,area.iso_code or area.name,code)
+                        row["region"]=", ".join(dict.fromkeys(x for x in parts if x))
                     else:
-                        parts=(db.country(row["address"]).country.iso_code,)
-                    row["region"]=", ".join(dict.fromkeys(x for x in parts if x))
+                        row["region"]=code
                 except Exception:
                     continue
     except Exception:
@@ -422,22 +435,41 @@ def firewall():
                  "-n","5001","-o","json","--output-fields=MESSAGE",limit=3).splitlines()
         if not logs and result.get("fwLogging")!=1:
             return result
-        attempts=udp=0
         seen={}
+        groups={}
         events=sorted(map(json.loads,logs),key=lambda r:int(r["__REALTIME_TIMESTAMP"]))
         for row in events[-5000:]:
             words=row["MESSAGE"].split()
-            fields=dict(w.split("=",1) for w in words if "=" in w)
-            if fields.get("PROTO")=="UDP":
-                udp+=1
-            if fields.get("PROTO")!="TCP" or "SYN" not in words or "ACK" in words:
-                continue
-            key=tuple(fields[k] for k in ("SRC","SPT","DST","DPT"))
+            fields={}
+            for word in words:
+                if "=" in word:
+                    k,v=word.split("=",1)
+                    fields.setdefault(k,v)
             stamp=int(row["__REALTIME_TIMESTAMP"])
+            try:
+                address=str(ipaddress.ip_address(fields.get("SRC","")))
+            except ValueError:
+                address=""
+            proto=fields.get("PROTO","")
+            if not re.fullmatch(r"[A-Z0-9_-]{1,12}",proto):
+                proto="—"
+            port=fields.get("DPT","")
+            if not re.fullmatch(r"[0-9]{1,5}",port) or int(port)>65535:
+                port=""
+            group=groups.setdefault((address,proto,port),dict(address=address,proto=proto,port=port,packets=0,attempts=0))
+            group["at"]=stamp//1000000
+            group["packets"]+=1
+            if proto!="TCP" or "SYN" not in words or "ACK" in words or not address or not port:
+                continue
+            key=(address,fields.get("SPT"),fields.get("DST"),port)
             if key not in seen or stamp-seen[key]>=60000000:
-                attempts+=1
+                group["attempts"]+=1
                 seen[key]=stamp
-        result.update(fwAttempts=attempts,fwUdp=udp,fwPackets=min(len(logs),5000),fwLimit=int(len(logs)>5000))
+        rows=sorted(groups.values(),key=lambda r:(r["packets"],r["at"]),reverse=True)
+        annotate_geo(rows,country_only=True)
+        result.update(fwAttempts=sum(r["attempts"] for r in rows),
+                      fwUdp=sum(r["packets"] for r in rows if r["proto"]=="UDP"),
+                      fwPackets=sum(r["packets"] for r in rows),fwLimit=int(len(logs)>5000),fwSources=rows)
     except (OSError,RuntimeError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
         pass
     return result

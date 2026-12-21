@@ -49,6 +49,11 @@ partial class MonitorWindow {
         latestRow["ufw"]="on";latestRow["fwRules"]="22/TCP   ·   80/TCP   ·   443/TCP";
         latestRow["fwPorts"]="22/TCP (sshd)   ·   80/TCP (nginx)   ·   443/TCP (nginx)";
         latestRow["fwAttempts"]=87;latestRow["fwUdp"]=14;latestRow["fwPackets"]=129;
+        latestRow["fwSources"]=Enumerable.Range(1,16).Select(i=>new Row{
+            {"address","192.0.2."+i},{"country",new[]{"CA","PL","DE","US"}[i%4]},
+            {"proto",i==2?"UDP":"TCP"},{"port",i==2?"53":i%2==1?"8080":"445"},
+            {"at",new DateTimeOffset(end.AddMinutes(-i)).ToUnixTimeSeconds()},
+            {"attempts",i==2?0:i==1?17:5},{"packets",i==1?17:i==2?14:7}}).ToArray();
         latestRow["logins"]=new[]{"192.0.2.19","198.51.100.40","203.0.113.75"}.Select((ip,i)=>new Row{
             {"at",new DateTimeOffset(end.AddMinutes(-16-i*53)).ToUnixTimeSeconds()},{"address",ip},
             {"user",i==1?"deploy":"ops"},{"method","publickey"},{"current",i==0?1:0},

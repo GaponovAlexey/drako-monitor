@@ -112,6 +112,41 @@ partial class MonitorWindow {
                 r.S("method")=="publickey"?Tr("SSH key"):r.S("method")};
         }
     }
+    bool showBlocks;
+    int blockPage;
+    static string Country(string code){
+        if(code.Length!=2)return "—";
+        try{return new System.Globalization.RegionInfo(code).DisplayName+" · "+code;}
+        catch(ArgumentException){return code;}
+    }
+    UIElement BlockList(){
+        const int perPage=12;
+        var sources=d.Rows("fwSources").ToArray();
+        int pages=Math.Max(1,(sources.Length+perPage-1)/perPage);
+        blockPage=Math.Max(0,Math.Min(blockPage,pages-1));
+        var prev=Btn("‹",()=>{blockPage--;ShowPage(false);});
+        var next=Btn("›",()=>{blockPage++;ShowPage(false);});
+        prev.IsEnabled=blockPage>0;next.IsEnabled=blockPage+1<pages;
+        prev.Height=next.Height=32;prev.Width=next.Width=36;
+        prev.FontSize=next.FontSize=20;
+        System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Previous page"));
+        System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
+        prev.ToolTip=Tr("Previous page");next.ToolTip=Tr("Next page");
+        var controls=Line(prev,T("   "+(blockPage+1)+" / "+pages+"   ",13,Ink,true),next);
+        controls.Visibility=pages>1?Visibility.Visible:Visibility.Collapsed;
+        var rows=sources.Skip(blockPage*perPage).Take(perPage).Select(r=>{
+            double at=r.N("at");
+            string stamp=at>=0&&at<253402214400?DateTimeOffset.FromUnixTimeSeconds((long)at).LocalDateTime.ToString("dd.MM  HH:mm:ss"):"—";
+            return new[]{r.S("address")==""?"—":r.S("address"),Country(r.S("country")),
+                (r.S("port")==""?"":r.S("port")+"/")+r.S("proto"),
+                r.S("proto")=="TCP"?Count(r.N("attempts")):"—",Count(r.N("packets")),stamp};
+        });
+        string help=Tr("Country estimates refer to the source IP. UDP has no connection count.");
+        if(sources.Any(r=>r.N("dbip")==1))help+="  ·  IP Geolocation by DB-IP (db-ip.com)";
+        return Table(Tr("Blocked sources")+"  ·  "+sources.Select(r=>r.S("address")).Where(a=>a!="").Distinct().Count()+" IP",
+            help,new[]{Tr("Source IP"),Tr("Country"),Tr("Destination port"),Tr("TCP attempts"),Tr("Packets"),Tr("Last seen")},
+            new double[]{2.45,2.1,1.5,1.25,1.0,1.65},rows,controls);
+    }
     UIElement FirewallPanel(){
         string state=d.S("ufw");
         string color=state=="on"?Teal:state=="off"?Amber:Muted;
@@ -139,6 +174,8 @@ partial class MonitorWindow {
         Ports("Listening outside localhost","fwPorts");
         var info=WrapText(Tr("A listening port may still be filtered. Docker can bypass UFW."),12);
         info.Margin=new Thickness(0,6,0,0);current.Children.Add(info);
+        bool available=d.ContainsKey("fwSources");
+        bool expanded=available&&showBlocks;
         var counts=Stack(Pair(Heading(Tr("Blocked by UFW"),"blocked"),T(Tr("Last 24 hours"),12,Muted)));
         if(d.ContainsKey("fwPackets")){
             var cells=new Grid{Margin=new Thickness(0,4,0,6)};
@@ -155,7 +192,18 @@ partial class MonitorWindow {
             if(N("fwLimit")==1)help=Tr("Last 5,000 entries")+" · "+help;
             counts.Children.Add(WrapText(help,12));
         }else counts.Children.Add(WrapText(Tr("No records available. Check system journal permissions."),13));
-        return Columns(2,Card(current),Card(counts));
+        if(!available)return Columns(2,Card(current),Card(counts));
+        string action=Tr(expanded?"Hide details":"Show details");
+        var link=T(action+(expanded?"  ▴":"  ▾"),13,Teal,true);
+        link.Margin=new Thickness(0,6,0,0);counts.Children.Add(link);
+        var button=Btn("",()=>{showBlocks=!showBlocks;blockPage=0;ShowPage(false);},stretch:true,radius:13);
+        button.Height=double.NaN;button.VerticalAlignment=VerticalAlignment.Stretch;
+        button.Content=counts;button.Background=Paint(Surface);button.Margin=new Thickness(0);
+        button.Padding=new Thickness(17,13,17,14);
+        System.Windows.Automation.AutomationProperties.SetName(button,Tr("Blocked by UFW")+" · "+action);
+        var card=Card(button);card.Padding=new Thickness(0);
+        var cards=Columns(2,Card(current),card);
+        return expanded?Stack(cards,BlockList()):(UIElement)cards;
     }
     UIElement Security(){
         var rows=(archive??history);

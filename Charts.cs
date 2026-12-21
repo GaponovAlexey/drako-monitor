@@ -85,8 +85,8 @@ partial class MonitorWindow {
         }
         return Card(p);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows){
-        var p=Stack(Heading(title),WrapText(help,12));
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null){
+        var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
         Action<string[],bool,int> add=(values,head,no)=>{
             var grid=new Grid{Margin=new Thickness(9,6,9,6)};
             for(int i=0;i<values.Length;i++){

@@ -527,3 +527,14 @@ TCP attempts	Попытки TCP	Спроби TCP	Próby TCP	Intentos TCP	TCP-Ver
 UDP packets	Пакеты UDP	Пакети UDP	Pakiety UDP	Paquetes UDP	UDP-Pakete	Paquets UDP	Pacotes UDP	Pacchetti UDP	UDP 数据包
 All packets	Всего пакетов	Усього пакетів	Wszystkie pakiety	Total de paquetes	Pakete insgesamt	Total des paquets	Total de pacotes	Pacchetti totali	数据包总数
 Logged packets only. Repeated TCP SYNs within 60 s count once.	Только записи журнала. Повторы одной попытки TCP за 60 с считаются один раз.	Лише записи журналу. Повтори спроби TCP за 60 с рахуються один раз.	Tylko wpisy dziennika. Powtórzenia próby TCP w ciągu 60 s liczymy raz.	Solo registros. Los SYN repetidos en 60 s cuentan una vez.	Nur protokollierte Pakete. Wiederholte TCP-SYNs in 60 s zählen einmal.	Paquets journalisés uniquement. Les SYN répétés en 60 s comptent une fois.	Apenas registros. Repetições de SYN em 60 s contam uma vez.	Solo dati registrati. I SYN ripetuti entro 60 s contano una volta.	仅统计日志记录。60 秒内重复的 TCP SYN 计为一次。
+Previous page	Предыдущая страница	Попередня сторінка	Poprzednia strona	Página anterior	Vorherige Seite	Page précédente	Página anterior	Pagina precedente	上一页
+Next page	Следующая страница	Наступна сторінка	Następna strona	Página siguiente	Nächste Seite	Page suivante	Próxima página	Pagina successiva	下一页
+Country estimates refer to the source IP. UDP has no connection count.	Страна определена примерно по IP. Для UDP считаем только пакеты.	Країна приблизно за IP. Для UDP рахуємо лише пакети.	Kraj szacowany według IP. Dla UDP liczymy tylko pakiety.	País estimado por IP. Para UDP solo se cuentan paquetes.	Land nach IP geschätzt. Für UDP zählen nur Pakete.	Pays estimé selon l’IP. Seuls les paquets sont comptés pour UDP.	País estimado pelo IP. Para UDP, apenas pacotes.	Paese stimato dall’IP. Per UDP si contano solo i pacchetti.	国家根据 IP 估算。UDP 仅统计数据包。
+Blocked sources	Источники блокировок	Заблоковані джерела	Zablokowane źródła	Orígenes bloqueados	Blockierte Quellen	Sources bloquées	Origens bloqueadas	Origini bloccate	被拦截的来源
+Source IP	IP отправителя	IP відправника	Źródłowy IP	IP de origen	Quell-IP	IP source	IP de origem	IP sorgente	来源 IP
+Country	Страна	Країна	Kraj	País	Land	Pays	País	Paese	国家
+Destination port	Порт сервера	Порт сервера	Port docelowy	Puerto de destino	Zielport	Port cible	Porta de destino	Porta di destinazione	目标端口
+Packets	Пакеты	Пакети	Pakiety	Paquetes	Pakete	Paquets	Pacotes	Pacchetti	数据包
+Last seen	Последний раз	Востаннє	Ostatnio	Última vez	Zuletzt	Dernière fois	Última vez	Ultima volta	最后出现
+Hide details	Скрыть подробности	Сховати подробиці	Ukryj szczegóły	Ocultar detalles	Details ausblenden	Masquer les détails	Ocultar detalhes	Nascondi dettagli	隐藏详情
+Show details	Показать IP и порты	Показати IP та порти	Pokaż IP i porty	Ver IP y puertos	IPs und Ports anzeigen	Voir les IP et ports	Ver IPs e portas	Mostra IP e porte	显示 IP 和端口
