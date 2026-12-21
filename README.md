@@ -12,7 +12,9 @@ All screenshots use built-in demo data. Try the dashboard without connecting to 
 
 **Overview** and **Server** chart used space separately from disk read and write speeds. **Server** also charts database size when PostgreSQL metrics are available. Wide windows show three columns.
 
-Hover over a chart to inspect a sample in local time. The disk chart shows used and available space, the percentage used and the change since the previous sample. The amber diamond marks the largest absolute change between consecutive samples in view. The vertical scale fits the observed range so small changes remain visible. Gaps stay blank. No change is calculated across a disconnect.
+Hover over a chart to inspect a sample in local time. The disk chart shows used and available space, the percentage used and the change since the previous sample. The amber diamond marks the largest absolute change between consecutive samples in view. The disk scale defaults to zero through the largest capacity recorded in view. The small switch between the timestamps toggles full scale and a close-up for each chart. Percentage plots use 0–100% and connections use the configured limit when available. Metrics with no known capacity use zero and the observed peak with headroom. These settings are saved locally. Available space excludes system reserves. Gaps stay blank. No change is calculated across a disconnect.
+
+On Overview, select a disk sample to compare it with its predecessor. **What changed?** starts at the largest change. The figures show concurrent changes, not a complete accounting of disk space. The collector measures PostgreSQL database size and local storage under /var/log, /var/cache, /var/backups and /var/lib/pgbackrest. The last two are combined. Only directory totals on the root filesystem are reported. Missing permissions, timeouts and older history can leave gaps. Remote backup storage is excluded.
 
 ## VPN
 

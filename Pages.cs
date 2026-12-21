@@ -44,9 +44,42 @@ partial class MonitorWindow {
     Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
     Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
     Border Memory()=>Plot((Tr("Memory   ·")+"   ")+B("busyRam")+( " "+Tr("of")+" ")+B("ram"),"ramPct",Tr("Used"),Violet,Percent,cap:100);
+    DateTime? selectedChange;
+    void DescribeChange(StackPanel panel,List<Row> rows,int i,int jump){
+        panel.Children.Clear();
+        var title=Heading(Tr("What changed?"),"Disk space");
+        var back=Btn("◆  "+Tr("Largest change"),()=>{selectedChange=null;DescribeChange(panel,rows,jump,jump);},true);
+        back.Height=30;back.FontSize=14;back.IsEnabled=i!=jump&&jump>0;
+        panel.Children.Add(Pair(title,back));
+        if(i<1||rows[i].ContainsKey("gap")){
+            panel.Children.Add(WrapText(Tr("Select a point on the disk chart."),14));
+            return;
+        }
+        var prev=rows[i-1];var next=rows[i];
+        var time=((DateTime)next["timestamp"]).ToLocalTime();
+        var then=((DateTime)prev["timestamp"]).ToLocalTime();
+        if(((DateTime)next["timestamp"]-(DateTime)prev["timestamp"]).TotalSeconds>25){
+            panel.Children.Add(WrapText(Tr("No sample"),14));return;
+        }
+        var header=Pair(T(then.ToString("dd.MM  HH:mm:ss")+"  →  "+time.ToString("HH:mm:ss"),13,Muted),
+            T(SignedSize(next.N("diskUsed")-prev.N("diskUsed")),16,Teal,true));
+        header.Margin=new Thickness(0,6,0,5);panel.Children.Add(header);
+        void Part(string label,string field){
+            double from=prev.N(field),to=next.N(field),diff=to-from;
+            var caption=T(Tr(label),13,Muted);
+            var number=T(SignedSize(diff),13,double.IsNaN(diff)?Muted:diff<0?Teal:Ink,true);
+            var line=Pair(caption,number);
+            if(!double.IsNaN(diff))line.ToolTip=SpaceValue(from)+"  →  "+SpaceValue(to);
+            line.Margin=new Thickness(0,2,0,2);panel.Children.Add(line);
+        }
+        Part("PostgreSQL","dbSize");Part("System logs","logBytes");Part("System cache","cacheBytes");Part("Local backups","backupBytes");
+        var hint=WrapText(Tr("Same interval. A dash means no data."),12);
+        hint.Margin=new Thickness(0,5,0,0);panel.Children.Add(hint);
+    }
     UIElement Overview(){
-        return Stack(Capacity(),
-            ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),Transactions()),
+        var changes=Stack();
+        var disk=Plot(Tr("Disk space"),"diskUsed",Tr("Used"),Teal,SpaceValue,breakdown:changes);
+        return Stack(Capacity(),Columns(2,disk,Card(changes)),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));

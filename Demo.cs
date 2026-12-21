@@ -25,7 +25,7 @@ partial class MonitorWindow {
                 {"timestamp",end.AddSeconds((i-90)*10)},{"time",i},{"dbState","ok"},{"database","catalog"},
                 {"cpu",11+32*traffic+5*Math.Sin(i*.42)},{"cpuWait",1+3*wave},{"cores",8},{"load1",1.37},{"load5",1.12},{"load15",.94},
                 {"ram",16*gb},{"busyRam",(6.5+traffic)*gb},{"avail",(9.5-traffic)*gb},{"ramPct",(6.5+traffic)*6.25},
-                {"disk",160*gb},{"diskUsed",used},{"diskFree",158*gb-used},{"diskPct",used*100/(160*gb)},{"up",273166},{"opsRate",88},{"tasks",185},
+                {"logBytes",(340+i)*mb},{"cacheBytes",(i<72?840:220)*mb},{"backupBytes",(i<38?0:1.1*gb)},{"disk",160*gb},{"diskUsed",used},{"diskFree",158*gb-used},{"diskPct",used*100/(160*gb)},{"up",273166},{"opsRate",88},{"tasks",185},
                 {"rxRate",mb*(.4+traffic)},{"txRate",mb*(.7+traffic*2+rng.NextDouble())},{"rdRate",mb*(.1+wave*.7+rng.NextDouble()*.28)},
                 {"wrRate",mb*(traffic+Math.Pow(Math.Cos(i*.19),12)+(i==38?112:0))},{"clients",15+Math.Round(12*traffic)},{"active",2+Math.Round(4*wave)},
                 {"clusterClients",31},{"limit",100},{"connPct",31},{"dbSize",(8.62+i*.00065+(i>=58?.0215:0))*gb},{"tablesN",84},{"cache",99.4},{"waiting",0},

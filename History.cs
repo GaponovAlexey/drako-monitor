@@ -8,16 +8,19 @@ using static Stats;
 
 // Compact daily records. Only numerical metrics are persisted, never query or process details.
 sealed class History {
-    static readonly string[] fields=("cpu cpuWait ramPct rxRate txRate rdRate wrRate clients active commitsRate rollsRate writeRows deletedRate walRate tempRate "+
+    static readonly string[] legacy=("cpu cpuWait ramPct rxRate txRate rdRate wrRate clients active commitsRate rollsRate writeRows deletedRate walRate tempRate "+
         "cores load1 load5 load15 ram avail busyRam swap swapUsed disk diskFree diskUsed diskPct up tasks steal ioBusy opsRate "+
         "dbSize tablesN cache clusterClients limit connPct tps waiting idle idleTx live dead pgVersion pgUp took http rps bad error accepted failed limitedCount").Split(' ');
-    static readonly int record=8+1+4*fields.Length;
+    static readonly string[] fields=legacy.Concat(new[]{"logBytes","cacheBytes","backupBytes"}).ToArray();
+    static readonly int record=9+4*fields.Length;
     readonly string folder;
     public History(Profile profile){folder=profile.CachePath();}
-    string PathFor(DateTime day)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v1");
+    string PathFor(DateTime day,bool old=false)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+(old?".v1":".v2"));
+    IEnumerable<string> Files(DateTime day)=>new[]{PathFor(day,true),PathFor(day)}.Where(File.Exists);
+    static string[] Schema(string name)=>name.EndsWith(".v1",StringComparison.OrdinalIgnoreCase)?legacy:fields;
     public DateTime[] Days(){
         if(!Directory.Exists(folder))return new DateTime[0];
-        return Directory.GetFiles(folder,"*.v1").Select(f=>DateTime.TryParseExact(Path.GetFileNameWithoutExtension(f),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var t)?t:DateTime.MinValue).Where(t=>t!=DateTime.MinValue).OrderBy(t=>t).ToArray();
+        return Directory.GetFiles(folder,"*.v1").Concat(Directory.GetFiles(folder,"*.v2")).Select(f=>DateTime.TryParseExact(Path.GetFileNameWithoutExtension(f),"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var t)?t:DateTime.MinValue).Where(t=>t!=DateTime.MinValue).Distinct().OrderBy(t=>t).ToArray();
     }
     public static Row Compact(Row r){
         var result=new Row{{"timestamp",r["timestamp"]}};
@@ -37,7 +40,11 @@ sealed class History {
         }
     }
     void ReadDay(DateTime day,List<Row> rows){
-        string name=PathFor(day);
+        foreach(string name in Files(day))ReadFile(day,name,rows);
+    }
+    void ReadFile(DateTime day,string name,List<Row> rows){
+        var schema=Schema(name);
+        int record=9+4*schema.Length;
         if(!File.Exists(name))return;
         using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
         using(var reader=new BinaryReader(f)){
@@ -46,7 +53,7 @@ sealed class History {
                 if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks){f.Position+=record-8;continue;}
                 Row r=new Row{{"timestamp",new DateTime(ticks,DateTimeKind.Utc)}};
                 if(reader.ReadBoolean())r["gap"]=true;
-                foreach(var key in fields){
+                foreach(var key in schema){
                     var n=reader.ReadSingle();
                     if(!float.IsNaN(n)&&!float.IsInfinity(n))r[key]=(double)n;
                 }
@@ -96,7 +103,7 @@ sealed class History {
         var from=minutes==Profile.AllTime?days[0]:latest.AddMinutes(-minutes);
         long stride=Math.Max(1,(before-from).Ticks/480);
         int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).ToArray();
-        int[] values=plotted.Concat(new[]{21,25,27}).ToArray();
+        int[] values=plotted.Concat(new[]{21,24,25,27,Array.IndexOf(fields,"limit")}).Concat(Enumerable.Range(legacy.Length,fields.Length-legacy.Length)).ToArray();
         long bin=-1;
         Row previous=null;
         var keep=new HashSet<Row>();
@@ -112,9 +119,11 @@ sealed class History {
             keep.Clear();Array.Clear(min,0,min.Length);Array.Clear(max,0,max.Length);
             Array.Clear(delta,0,2);Array.Clear(pair,0,4);
         }
-        foreach(var day in days.Where(t=>t>=from.Date&&t<=before.Date)){
+        foreach(var day in days.Where(t=>t>=from.Date&&t<=before.Date))
+        foreach(var name in Files(day)){
+            int count=Schema(name).Length,record=9+4*count;
             stop.ThrowIfCancellationRequested();
-            using(var f=new FileStream(PathFor(day),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+            using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
                 var buf=new byte[record*256];
                 while(f.Position+record<=f.Length){
                     stop.ThrowIfCancellationRequested();
@@ -137,6 +146,7 @@ sealed class History {
                             if(previous!=null&&rows.LastOrDefault()!=previous)keep.Add(previous);
                         }
                         foreach(int i in values){
+                            if(i>=count)continue;
                             float v=BitConverter.ToSingle(buf,pos+9+4*i);
                             if(!float.IsNaN(v)&&!float.IsInfinity(v))row[fields[i]]=(double)v;
                         }
@@ -166,6 +176,6 @@ sealed class History {
     public void Clear(){
         monitorEvents.Clear();
         if(File.Exists(MonitorFile))File.Delete(MonitorFile);
-        foreach(var day in Days())File.Delete(PathFor(day));
+        foreach(var day in Days())foreach(var file in Files(day))File.Delete(file);
     }
 }

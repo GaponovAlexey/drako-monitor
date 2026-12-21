@@ -118,7 +118,23 @@ partial class MonitorWindow {
         const double gb=1073741824;
         return n>=gb?Num(n/gb," "+Tr("GiB"),"N3"):Num(n/1048576," "+Tr("MiB"),"N2");
     }
-    Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null){
+    static string ScalePath=>System.IO.Path.Combine(Profile.Root,"chart-scales.txt");
+    static HashSet<string> LoadScales(){
+        try{if(!demo&&System.IO.File.Exists(ScalePath))return new HashSet<string>(System.IO.File.ReadAllLines(ScalePath));}
+        catch(System.IO.IOException){}catch(UnauthorizedAccessException){}
+        return new HashSet<string>();
+    }
+    readonly HashSet<string> zoomed=LoadScales();
+    void SaveScale(string key,bool full){
+        if(full)zoomed.Remove(key);else zoomed.Add(key);
+        if(demo||Profile.FirstRun)return;
+        try{
+            System.IO.Directory.CreateDirectory(Profile.Root);
+            System.IO.File.WriteAllLines(ScalePath,zoomed);
+        }catch(System.IO.IOException){Note(Tr("Could not save scale."));}
+        catch(UnauthorizedAccessException){Note(Tr("Could not save scale."));}
+    }
+    Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null,StackPanel breakdown=null){
         bool disk=a=="diskUsed",space=disk||a=="dbSize";
         var latest=(DateTime)(samples==null?d:samples.Last())["timestamp"];
         int period=samples==null?this.period:5;
@@ -130,25 +146,28 @@ partial class MonitorWindow {
         double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
         bool gap(int i)=>i==0||data[i].ContainsKey("gap")||(!data[i].ContainsKey("compact")&&(at(data[i])-at(data[i-1])).TotalSeconds>25);
         double delta(int i)=>gap(i)?double.NaN:data[i].ContainsKey("compact")?data[i].N(a+"Change"):data[i].N(a)-data[i-1].N(a);
-        double low=0,high=cap;
+        double low=0,high=1,min=double.PositiveInfinity,max=0,biggest=0;
         int jump=-1;
-        if(space){
-            double min=double.PositiveInfinity,max=0,biggest=0;
-            for(int i=0;i<data.Count;i++){
-                double n=data[i].N(a);
-                if(double.IsNaN(n))continue;
-                min=Math.Min(n,min);max=Math.Max(n,max);
-                var change=Math.Abs(delta(i));
-                if(change>biggest){biggest=change;jump=i;}
-            }
-            if(double.IsInfinity(min))min=0;
-            double padding=Math.Max(1048576,(max-min)*.16);
-            low=Math.Max(0,min-padding);high=max+padding;
-        }else if(cap==0){
-            var values=data.SelectMany(r=>new[]{r.N(a),b==null?double.NaN:r.N(b)}).Where(x=>!double.IsNaN(x));
-            high=Math.Max(1,values.DefaultIfEmpty(0).Max()*1.12);
+        void Include(double value){
+            if(double.IsNaN(value))return;
+            min=Math.Min(value,min);max=Math.Max(value,max);
         }
-        string legendText=fmt(data.Last().N(a))+(disk?"  ·  "+Percent(N("diskPct")):"");
+        for(int i=0;i<data.Count;i++){
+            Include(data[i].N(a));if(b!=null)Include(data[i].N(b));
+            if(!space)continue;
+            var change=Math.Abs(delta(i));
+            if(change>biggest){biggest=change;jump=i;}
+        }
+        if(double.IsInfinity(min))min=0;
+        double floor=space?1048576:cap==100?.1:.01;
+        double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
+        double zoomLow=Math.Max(0,min-pad),zoomHigh=max+pad;
+        var lastRow=data.Last();
+        string limit=disk?"disk":a=="clients"?"limit":null;
+        double capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
+        double fullHigh=capacity>0?Math.Max(capacity,max):max>0?max*1.04:1;
+        bool full=!zoomed.Contains(a);
+        string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):"");
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
         if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(data.Last().N(b)),12,color2,true));
         if(space&&jump>=0){
@@ -180,7 +199,9 @@ partial class MonitorWindow {
             dot.Visibility=double.IsNaN(n)?Visibility.Hidden:Visibility.Visible;
             if(!double.IsNaN(n)){Canvas.SetLeft(dot,px-5);Canvas.SetTop(dot,y(n)-5);}
         }
+        int hovered=-1;
         void inspect(double mouseX,double mouseY){
+            hovered=-1;
             if(width<1)return;
             int left=0,right=data.Count-1;
             while(left<right){
@@ -199,10 +220,11 @@ partial class MonitorWindow {
             cursor.Visibility=Visibility.Visible;
             point(first,px,missing?double.NaN:r.N(a));
             point(second,px,missing||b==null?double.NaN:r.N(b));
+            if(!missing)hovered=i;
             var when=missing?latest.AddSeconds((Math.Max(0,Math.Min(1,(px-3)/width))-1)*span):at(r);
             clock.Text=when.ToLocalTime().ToString("dd.MM.yyyy   HH:mm:ss");
             value1.Text=missing?Tr("No sample"):name+"   "+fmt(r.N(a))+(disk?"  ·  "+Percent(r.N("diskPct")):"");
-            value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree")):
+            value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree"))+"\n"+Tr("Total")+"   "+SpaceValue(r.N("disk")):
                 b!=null?name2+"   "+fmt(r.N(b)):a=="ramPct"?Tr("Used")+"   "+Size(r.N("busyRam")):"";
             value2.Visibility=value2.Text==""?Visibility.Collapsed:Visibility.Visible;
             double diff=space&&!missing?delta(i):double.NaN;
@@ -214,7 +236,11 @@ partial class MonitorWindow {
             Canvas.SetLeft(tip,Math.Max(0,px+14+tw<=width?px+14:px-tw-14));
             Canvas.SetTop(tip,Math.Max(0,(cv.Height-tip.DesiredSize.Height)/2));
         }
-        cv.SizeChanged+=(s,e)=>{
+        void Redraw(){
+            bool entire=full;
+            low=entire?0:zoomLow;
+            high=entire?fullHigh:zoomHigh;
+            cursor.Visibility=Visibility.Hidden;
             cv.Children.Clear();width=cv.ActualWidth-6;
             if(width<4)return;
             void add(UIElement el,double px,double py){Canvas.SetLeft(el,px);Canvas.SetTop(el,py);cv.Children.Add(el);}
@@ -222,8 +248,13 @@ partial class MonitorWindow {
                 double lineY=top+(bottom-top)*i/2;
                 cv.Children.Add(new Line{X1=3,X2=width+3,Y1=lineY,Y2=lineY,Stroke=Paint("#E8EEF5"),StrokeThickness=1});
             }
-            add(T(fmt(high),11,Muted),0,0);
-            if(space)add(T(fmt(low),11,Muted),0,bottom+2);
+            add(T(entire&&space?Size(high):fmt(high),11,Muted),0,0);
+            if(disk){
+                var free=T(Tr("Available")+"  "+Size(lastRow.N("diskFree"))+" "+Tr("of")+" "+Size(lastRow.N("disk")),11,Muted);
+                free.Width=Math.Max(0,width-115);free.TextAlignment=TextAlignment.Right;free.ToolTip=free.Text;
+                add(free,115,0);
+            }
+            if(space||low>0)add(T(entire?"0":fmt(low),11,Muted),0,bottom+2);
             void path(string key,string col){
                 var points=new PointCollection();
                 void draw(){
@@ -254,11 +285,35 @@ partial class MonitorWindow {
             cv.Children.Add(cursor);
             if(screenshots&&disk&&page==1&&jump>=0)inspect(x(jump),y(data[jump].N(a)));
             else if(cv.IsMouseOver)hover();
-        };
+        }
+        cv.SizeChanged+=(s,e)=>Redraw();
         void hover(){var pt=Mouse.GetPosition(cv);inspect(pt.X,pt.Y);}
         cv.MouseEnter+=(s,e)=>hover();
         cv.MouseMove+=(s,e)=>hover();
         cv.MouseLeave+=(s,e)=>cursor.Visibility=Visibility.Hidden;
-        return Card(Stack(Heading(title),legend,cv,Pair(start,end)));
+        var scale=Switch(Tr("Full scale")+" · "+title,full,compact:true);
+        scale.ToolTip=Tr("Full scale")+" · "+Tr("Turn off to zoom in on changes.");
+        OnSwitch(scale,(s,e)=>{full=scale.IsChecked==true;SaveScale(a,full);Redraw();});
+        var foot=new Grid();
+        foot.ColumnDefinitions.Add(new ColumnDefinition());
+        foot.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        foot.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(scale,1);Grid.SetColumn(end,2);end.TextAlignment=TextAlignment.Right;
+        foot.Children.Add(start);foot.Children.Add(scale);foot.Children.Add(end);
+        if(breakdown!=null){
+            void ShowChange(int i)=>DescribeChange(breakdown,data,i,jump);
+            int pinned=selectedChange.HasValue?data.FindIndex(r=>at(r)==selectedChange.Value):-1;
+            int fallback=jump;
+            if(fallback<1)for(int i=data.Count-1;i>0;i--){
+                if(!gap(i)&&!double.IsNaN(delta(i))){fallback=i;break;}
+            }
+            ShowChange(pinned>0?pinned:fallback);
+            cv.MouseLeftButtonDown+=(s,e)=>{
+                hover();
+                if(hovered<1||gap(hovered))return;
+                selectedChange=hovered==jump?(DateTime?)null:at(data[hovered]);ShowChange(hovered);
+            };
+        }
+        return Card(Stack(Heading(title),legend,cv,foot));
     }
 }

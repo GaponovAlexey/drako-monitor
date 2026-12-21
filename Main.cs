@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.26.0.0")]
-[assembly:AssemblyFileVersion("1.26.0.0")]
+[assembly:AssemblyVersion("1.27.0.0")]
+[assembly:AssemblyFileVersion("1.27.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -34,7 +34,7 @@ partial class MonitorWindow : Window {
     DateTime? archiveDay;
     bool closeReady;
     string[] descriptions=>new[]{
-        Tr("Current load and available resources over the selected period."),
+        Tr("Select a point on the disk chart to compare it with the previous sample."),
         Tr("CPU, memory, disk, network traffic and the busiest processes."),
         Tr("Database connections, activity and locks. Cache hits show reads served from memory."),
         Tr("Largest tables and dead tuples. Updated every two minutes."),
@@ -195,7 +195,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.26";
+        StartAppearance();Title="Drako Monitor   ·   1.27";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -294,7 +294,7 @@ partial class MonitorWindow : Window {
     void LoadHistory(){
         ResetRange();
         StopRetry();
-        period=profile.Period;archiveDay=null;archive=null;
+        selectedChange=null;period=profile.Period;archiveDay=null;archive=null;
         server.Text=profile.Label!=""?profile.Label:profile.Host!=""?profile.Host:Tr("Linux and PostgreSQL monitoring");
         cache=new History(profile);
         history.Clear();latestRow=null;string warning="";
@@ -316,7 +316,7 @@ partial class MonitorWindow : Window {
             var when=target<days.Length?(DateTime?)days[target]:null;
             var list=when.HasValue?cache.Load(when):null;
             if(list!=null && list.Count==0){Note(Tr("No saved samples for this date."));return;}
-            archiveDay=when;archive=list;period=when.HasValue?1440:profile.Period;Menu();ShowPage(true);
+            selectedChange=null;archiveDay=when;archive=list;period=when.HasValue?1440:profile.Period;Menu();ShowPage(true);
         }catch{Note(Tr("Cannot open the selected day."));}
     }
     void ResetHistory(){
@@ -358,7 +358,7 @@ partial class MonitorWindow : Window {
             ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
                 if(n>1440){archiveDay=null;archive=null;}
                 if(n<=1440)ResetRange();
-                period=n;
+                selectedChange=null;period=n;
                 if(!demo&&!archiveDay.HasValue && profile.Host!=""){
                     try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
                 }

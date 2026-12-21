@@ -121,6 +121,31 @@ def host():
         swap=mem["SwapTotal"],swapFree=mem["SwapFree"],disk=fs.f_blocks*fs.f_frsize,
         diskFree=fs.f_bavail*fs.f_frsize,diskUsed=(fs.f_blocks-fs.f_bfree)*fs.f_frsize)
 
+def disk_parts():
+    # Only fixed, local directories. Never follow links or scan the whole volume.
+    groups={"logBytes":["/var/log"],"cacheBytes":["/var/cache"],
+            "backupBytes":["/var/backups","/var/lib/pgbackrest"]}
+    root=os.stat("/").st_dev
+    paths={}
+    for key,items in groups.items():
+        try:
+            local=[p for p in items if os.path.isdir(p) and not os.path.islink(p) and os.stat(p).st_dev==root]
+            if local:
+                paths[key]=local
+        except OSError:
+            continue
+    if not paths or not shutil.which("du"):
+        return {}
+    try:
+        result=subprocess.run([*sudo,"du","-sx","-B1","--",*(p for items in paths.values() for p in items)],
+            stdin=subprocess.DEVNULL,capture_output=True,timeout=.8,text=True,errors="replace",env={**os.environ,"LC_ALL":"C"})
+        if result.returncode:
+            return {}
+        sizes={p:int(size) for size,p in (line.split("\t",1) for line in result.stdout.splitlines())}
+        return {k:sum(sizes[p] for p in items) for k,items in paths.items() if all(p in sizes for p in items)}
+    except (ValueError,OSError,subprocess.TimeoutExpired):
+        return {}
+
 def io():
     dev=os.stat("/").st_dev
     s=list(map(int,read("/sys/dev/block/%s:%s/stat"%(os.major(dev),os.minor(dev))).split()))
@@ -374,7 +399,7 @@ for request in control:
     now=time.monotonic()
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
-    for key,fn,ttl in [("host",host,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
+    for key,fn,ttl in [("host",host,0),("diskParts",disk_parts,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("system",system,30),("logins",logins,30),
                        ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":

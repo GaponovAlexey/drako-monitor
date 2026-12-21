@@ -46,17 +46,21 @@ partial class MonitorWindow {
         }
         profile=next;saveAfterLogin=true;LoadHistory();Connect();
     }
-    static CheckBox Switch(string title,bool value,string detail=""){
+    static CheckBox Switch(string title,bool value,string detail="",bool compact=false){
         var b=new CheckBox{IsChecked=value,Cursor=Cursors.Hand,Margin=new Thickness(0,7,0,7),HorizontalContentAlignment=HorizontalAlignment.Stretch};
         System.Windows.Automation.AutomationProperties.SetName(b,title);
-        var labels=Stack(WrapText(title,14,Ink,true));
+        var labels=Stack(WrapText(title,compact?12:14,compact?Muted:Ink,true));
         if(detail!=""){var d=WrapText(detail,13,Muted);d.Margin=new Thickness(0,4,0,0);labels.Children.Add(d);}
         var knob=new Border{Width=18,Height=18,Background=Brushes.White,CornerRadius=new CornerRadius(9)};
         var track=new Border{Child=knob,Width=43,Height=24,CornerRadius=new CornerRadius(12),Padding=new Thickness(3),Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        if(compact){
+            b.Margin=new Thickness(0);b.MinHeight=18;b.HorizontalAlignment=HorizontalAlignment.Center;
+            track.Width=28;track.Height=16;track.Padding=new Thickness(2);track.Margin=new Thickness(5,0,5,0);knob.Width=knob.Height=12;
+        }
         void Draw(){bool on=b.IsChecked==true;track.Background=Paint(on?Teal:"#9AAABB");knob.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}
         b.Checked+=(s,e)=>Draw();b.Unchecked+=(s,e)=>Draw();Draw();
         b.Template=new ControlTemplate(typeof(CheckBox)){VisualTree=new FrameworkElementFactory(typeof(ContentPresenter))};
-        b.Content=Pair(labels,track);return b;
+        b.Content=compact?(UIElement)track:Pair(labels,track);return b;
     }
     static void OnSwitch(CheckBox box,RoutedEventHandler handler){
         bool changing=false;
