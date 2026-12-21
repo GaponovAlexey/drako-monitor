@@ -42,12 +42,12 @@ partial class MonitorWindow {
         return new Border{Background=Paint(Surface),CornerRadius=new CornerRadius(13),Margin=new Thickness(6),Padding=new Thickness(17,13,17,14),Child=content,
             Effect=new DropShadowEffect{BlurRadius=10,ShadowDepth=2,Direction=270,Opacity=.07,Color=Color.FromRgb(29,56,86)}};
     }
-    static Button Btn(string label,Action action,bool selected=false,bool dark=false,bool stretch=false){
+    static Button Btn(string label,Action action,bool selected=false,bool dark=false,bool stretch=false,double radius=8){
         var b=new Button{Content=label,Foreground=Paint(dark?"#FFFFFF":selected?Teal:Muted),Background=Paint(dark?"#133B43":selected?"#D9F4ED":Bg),
             Padding=new Thickness(dark?15:10,0,dark?15:10,0),Height=dark?42:38,
             VerticalAlignment=VerticalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,HorizontalContentAlignment=HorizontalAlignment.Center,Margin=new Thickness(2,0,2,0),FontWeight=FontWeights.SemiBold,FontSize=15,Cursor=Cursors.Hand,BorderThickness=new Thickness(0)};
         var root=new FrameworkElementFactory(typeof(Border));
-        root.SetValue(Border.CornerRadiusProperty,new CornerRadius(8));
+        root.SetValue(Border.CornerRadiusProperty,new CornerRadius(radius));
         root.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));
         root.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
         var cp=new FrameworkElementFactory(typeof(ContentPresenter));
@@ -291,15 +291,33 @@ partial class MonitorWindow {
         cv.MouseEnter+=(s,e)=>hover();
         cv.MouseMove+=(s,e)=>hover();
         cv.MouseLeave+=(s,e)=>cursor.Visibility=Visibility.Hidden;
-        var scale=Switch(Tr("Full scale")+" · "+title,full,compact:true);
-        scale.ToolTip=Tr("Full scale")+" · "+Tr("Turn off to zoom in on changes.");
-        OnSwitch(scale,(s,e)=>{full=scale.IsChecked==true;SaveScale(a,full);Redraw();});
-        var foot=new Grid();
-        foot.ColumnDefinitions.Add(new ColumnDefinition());
-        foot.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-        foot.ColumnDefinitions.Add(new ColumnDefinition());
-        Grid.SetColumn(scale,1);Grid.SetColumn(end,2);end.TextAlignment=TextAlignment.Right;
-        foot.Children.Add(start);foot.Children.Add(scale);foot.Children.Add(end);
+        var foot=Pair(start,end);
+        var heading=Heading(title);
+        var caption=(TextBlock)heading.Children[1];
+        caption.TextWrapping=TextWrapping.NoWrap;
+        caption.TextTrimming=TextTrimming.CharacterEllipsis;
+        caption.ToolTip=title;
+        var zero=T(Tr("From zero"),12,Teal,true);
+        var auto=T(Tr("Auto scale"),12,Teal,true);
+        zero.HorizontalAlignment=auto.HorizontalAlignment=HorizontalAlignment.Center;
+        Button scale=null;
+        scale=Btn("",()=>{
+            full=!full;
+            SaveScale(a,full);
+            ShowScale();
+            Redraw();
+        },selected:true,radius:4);
+        scale.Content=new Grid{Children={zero,auto}};
+        scale.Height=24;
+        scale.Padding=new Thickness(8,0,8,0);
+        scale.Margin=new Thickness(6,0,0,2);
+        void ShowScale(){
+            zero.Visibility=full?Visibility.Visible:Visibility.Hidden;
+            auto.Visibility=full?Visibility.Hidden:Visibility.Visible;
+            scale.ToolTip=full?Tr("Zoom in on changes"):Tr("Start scale at zero");
+            System.Windows.Automation.AutomationProperties.SetName(scale,(full?zero:auto).Text+" · "+title);
+        }
+        ShowScale();
         if(breakdown!=null){
             void ShowChange(int i)=>DescribeChange(breakdown,data,i,jump);
             int pinned=selectedChange.HasValue?data.FindIndex(r=>at(r)==selectedChange.Value):-1;
@@ -314,6 +332,6 @@ partial class MonitorWindow {
                 selectedChange=hovered==jump?(DateTime?)null:at(data[hovered]);ShowChange(hovered);
             };
         }
-        return Card(Stack(Heading(title),legend,cv,foot));
+        return Card(Stack(Pair(heading,scale),legend,cv,foot));
     }
 }

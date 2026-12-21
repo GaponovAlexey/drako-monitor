@@ -163,7 +163,6 @@ Write	Запись	Запис	Zapis	Escritura	Schreiben	Écriture	Gravação	Scr
 Active	Активные	Активні	Aktywne	Activas	Aktiv	Actives	Ativas	Attive	活跃
 Commits	Принято	Підтверджено	Zatwierdzone	Confirmadas	Commits	Validées	Confirmadas	Confermate	提交
 Rollbacks	Откаты	Відкати	Wycofane	Reversiones	Rollbacks	Annulées	Revertidas	Annullate	回滚
-Memory   ·	Память   ·	Пам’ять   ·	Pamięć   ·	Memoria   ·	Speicher   ·	Mémoire   ·	Memória   ·	Memoria   ·	内存   ·
 of	из	від	z	de	von	de	de	di	由
 Uptime	Без перезагрузки	Час роботи	Czas pracy	Tiempo activo	Laufzeit	Durée de fonctionnement	Tempo ativo	Tempo di attività	运行时间
 Disk operations	Дисковых операций	Дискові операції	Operacje dysku	Operaciones de disco	Diskoperationen	Les opérations de disque	Operações de disco	Operazioni di disco	磁盘操作
@@ -486,8 +485,10 @@ Choose themes for Windows light and dark modes.	Выбери темы для с�
 Set the local start time for each theme.	Выбери темы для дня и ночи и укажи время начала каждой по местному времени.	Вибери теми дня й ночі та задай місцевий час початку кожної.	Ustaw lokalną godzinę rozpoczęcia każdego motywu.	Elige la hora local de inicio de cada tema.	Lege für jedes Design die lokale Startzeit fest.	Réglez l’heure locale de début de chaque thème.	Defina a hora local de início de cada tema.	Imposta l’ora locale di inizio di ogni tema.	按当地时间设置每个主题的开始时间。
 Enter two different times (HH:mm).	Укажи разное время в формате ЧЧ:ММ.	Вкажи різний час у форматі ГГ:ХХ.	Podaj dwie różne godziny (GG:MM).	Indica dos horas distintas (HH:mm).	Zwei verschiedene Uhrzeiten eingeben (HH:mm).	Indiquez deux heures différentes (HH:mm).	Informe horários diferentes (HH:mm).	Inserisci due orari diversi (HH:mm).	请输入两个不同的时间（HH:mm）。
 Could not save theme.	Не удалось сохранить тему.	Не вдалося зберегти тему.	Nie udało się zapisać motywu.	No se pudo guardar el tema.	Design konnte nicht gespeichert werden.	Impossible d’enregistrer le thème.	Não foi possível salvar o tema.	Impossibile salvare il tema.	无法保存主题。
-Full scale	Полная шкала	Повна шкала	Pełna skala	Escala completa	Volle Skala	Pleine échelle	Escala completa	Scala completa	完整刻度
-Turn off to zoom in on changes.	Выключи, чтобы рассмотреть изменения крупнее.	Вимкни, щоб збільшити масштаб змін.	Wyłącz, aby powiększyć zmiany.	Desactiva para ampliar los cambios.	Ausschalten, um Änderungen zu vergrößern.	Désactivez pour agrandir les variations.	Desative para ampliar as alterações.	Disattiva per ingrandire le variazioni.	关闭后放大显示变化。
+From zero	Шкала от нуля	Шкала від нуля	Od zera	Desde cero	Ab null	Depuis zéro	Desde zero	Da zero	从零开始
+Auto scale	Автомасштаб	Автомасштаб	Skala auto	Escala auto	Automatisch	Échelle auto	Escala auto	Scala auto	自动缩放
+Zoom in on changes	Увеличить масштаб, чтобы рассмотреть изменения	Збільшити масштаб змін	Powiększ zmiany	Ampliar los cambios	Änderungen vergrößern	Agrandir les variations	Ampliar variações	Ingrandisci le variazioni	放大查看变化
+Start scale at zero	Показать всю шкалу от нуля	Показати всю шкалу від нуля	Pokaż skalę od zera	Mostrar desde cero	Skala ab null anzeigen	Afficher depuis zéro	Mostrar desde zero	Mostra da zero	从零开始显示刻度
 Could not save scale.	Не удалось сохранить масштаб.	Не вдалося зберегти масштаб.	Nie udało się zapisać skali.	No se pudo guardar la escala.	Skala konnte nicht gespeichert werden.	Impossible d’enregistrer l’échelle.	Não foi possível salvar a escala.	Impossibile salvare la scala.	无法保存比例。
 What changed?	Что изменилось?	Що змінилося?	Co się zmieniło?	¿Qué cambió?	Was hat sich geändert?	Quels changements ?	O que mudou?	Cosa è cambiato?	变化详情
 Largest change	Макс. скачок	Найбільша зміна	Największa zmiana	Mayor cambio	Größte Änderung	Écart maximal	Maior variação	Scarto massimo	最大变化

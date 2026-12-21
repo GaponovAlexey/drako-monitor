@@ -43,7 +43,7 @@ partial class MonitorWindow {
     Border Traffic()=>Plot(Tr("Disk I/O"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber);
     Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
     Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
-    Border Memory()=>Plot((Tr("Memory   ·")+"   ")+B("busyRam")+( " "+Tr("of")+" ")+B("ram"),"ramPct",Tr("Used"),Violet,Percent,cap:100);
+    Border Memory()=>Plot(Tr("Memory"),"ramPct",Tr("Used")+"  "+B("busyRam")+" "+Tr("of")+" "+B("ram")+"  ·",Violet,Percent,cap:100);
     DateTime? selectedChange;
     void DescribeChange(StackPanel panel,List<Row> rows,int i,int jump){
         panel.Children.Clear();
