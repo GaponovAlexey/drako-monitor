@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Media.Animation;
-using System.Windows.Input;
+
 using Microsoft.Win32;
 using static Loc;
 
@@ -67,47 +67,39 @@ partial class MonitorWindow {
     }
     readonly Grid windowStage=new Grid();
     Grid settingsStage;
-    static void Reveal(Grid stage,Point origin){
+    static void Reveal(Grid stage){
         if(stage==null||!stage.IsVisible||stage.ActualWidth<1||stage.ActualHeight<1)return;
 
         var visual=stage.Children[0] as FrameworkElement;
         if(visual==null||!visual.IsArrangeValid)return;
         double w=stage.ActualWidth,h=stage.ActualHeight;
-        var at=stage.PointFromScreen(origin);
-        double dx=Math.Max(Math.Abs(at.X),Math.Abs(w-at.X)),dy=Math.Max(Math.Abs(at.Y),Math.Abs(h-at.Y));
-        double extent=Math.Sqrt(dx*dx+dy*dy);
         var dpi=VisualTreeHelper.GetDpi(visual);
         double scale=Math.Min(Math.Max(dpi.DpiScaleX,dpi.DpiScaleY),Math.Sqrt(4000000/(w*h)));
         var old=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w*scale),(int)Math.Ceiling(h*scale),96*scale,96*scale,PixelFormats.Pbgra32);
         // Capture the visible blend as well when another palette is chosen mid-transition.
         old.Render(stage);old.Freeze();
         if(stage.Children.Count>1)stage.Children.RemoveAt(1);
-        var mask=new RadialGradientBrush{MappingMode=BrushMappingMode.Absolute,Center=at,GradientOrigin=at,RadiusX=extent,RadiusY=extent};
-        var near=new GradientStop(Colors.Black,0);
-        var far=new GradientStop(Colors.Black,1);
-        mask.GradientStops.Add(near);
-        mask.GradientStops.Add(far);
+        var mask=new LinearGradientBrush{StartPoint=new Point(0,1),EndPoint=new Point(1,0)};
+        // Move a broad, feathered edge along the diagonal. Both corners fully settle.
+        var slide=new TranslateTransform();
+        mask.RelativeTransform=slide;
+        foreach(var stop in new[]{(0.0,0),(.08,18),(.20,128),(.32,237),(.40,255)})
+            mask.GradientStops.Add(new GradientStop(Color.FromArgb((byte)stop.Item2,0,0,0),stop.Item1));
         var wave=new Image{Source=old,Stretch=Stretch.Fill,OpacityMask=mask,IsHitTestVisible=false};
         stage.Children.Add(wave);
-        // A small timing difference gives the fade direction without a visible ring.
-        ColorAnimation Fade(int ms)=>new ColorAnimation(Colors.Black,Color.FromArgb(0,0,0,0),TimeSpan.FromMilliseconds(ms)){
+        DoubleAnimation Move(double sign)=>new DoubleAnimation(-.4*sign,sign,TimeSpan.FromMilliseconds(920)){
             EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}};
-        var finish=Fade(760);
-        finish.Completed+=(s,e)=>stage.Children.Remove(wave);
-        near.BeginAnimation(GradientStop.ColorProperty,Fade(690));
-        far.BeginAnimation(GradientStop.ColorProperty,finish);
+        var forward=Move(1);
+        forward.Completed+=(s,e)=>stage.Children.Remove(wave);
+        slide.BeginAnimation(TranslateTransform.XProperty,forward);
+        slide.BeginAnimation(TranslateTransform.YProperty,Move(-1));
     }
+
     void ApplySkin(int id){
         if(active==skins[id])return;
         if(IsVisible&&WindowState!=WindowState.Minimized&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast){
             try{
-                var anchor=previewing?Keyboard.FocusedElement as FrameworkElement:null;
-                if(anchor==null||!anchor.IsVisible||!anchor.IsDescendantOf(settingsStage??windowStage))anchor=settings;
-                Point center=anchor.PointToScreen(new Point(anchor.ActualWidth/2,anchor.ActualHeight/2));
-                if(previewing&&settingsStage!=null&&settingsStage.IsMouseOver)
-                    center=settingsStage.PointToScreen(Mouse.GetPosition(settingsStage));
-
-                Reveal(windowStage,center);Reveal(settingsStage,center);
+                Reveal(windowStage);Reveal(settingsStage);
             }catch(InvalidOperationException){}catch(ArgumentException){}catch(OutOfMemoryException){}
         }
         active=skins[id];
@@ -132,14 +124,15 @@ partial class MonitorWindow {
             File.WriteAllText(temp,string.Join(",",new[]{Mode,Single,Day,Night,From,Until}));
             if(File.Exists(FileName))File.Replace(temp,FileName,null);else File.Move(temp,FileName);
         }
-        public int Current(DateTime now){
-            if(Mode==0)return Single;
+        public int Current(DateTime now)=>Mode==0?Single:ActiveSlot(now)==1?Day:Night;
+        public int ActiveSlot(DateTime now){
+            if(Mode==0)return 0;
             if(Mode==1){
-                try{return (int)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)==0?Night:Day;}
-                catch{return Day;}
+                try{return (int)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)==0?2:1;}
+                catch{return 1;}
             }
             int t=now.Hour*60+now.Minute;
-            return (From<Until?t>=From&&t<Until:t>=From||t<Until)?Day:Night;
+            return (From<Until?t>=From&&t<Until:t>=From||t<Until)?1:2;
         }
     }
     Appearance appearance;
@@ -194,42 +187,70 @@ partial class MonitorWindow {
         }
         return grid;
     }
-    UIElement ThemeChooser(Action done,Action cancel){
-        var draft=appearance.Copy();
+    UIElement ThemeChooser(Action changed){
         previewing=true;
-        int slot=draft.Mode==0?0:draft.Current(DateTime.Now)==draft.Day?1:2;
+        var draft=appearance.Copy();
+        int slot=draft.ActiveSlot(DateTime.Now);
         var modeBar=Columns(3);
         var slots=Columns(2);
         var choices=Columns(4);
         choices.SizeChanged+=(s,e)=>{int cols=e.NewSize.Width>=490?4:2;if(choices.Columns!=cols)choices.Columns=cols;};
         TextBox TimeField(int minutes,string label){
             var t=Entry(new TextBox{Text=TimeSpan.FromMinutes(minutes).ToString(@"hh\:mm"),MaxLength=5,
-                HorizontalContentAlignment=HorizontalAlignment.Center,Margin=new Thickness(4,5,4,4)});
+                HorizontalContentAlignment=HorizontalAlignment.Center,Width=88,Margin=new Thickness(4,3,3,3)});
             System.Windows.Automation.AutomationProperties.SetName(t,label);
             t.GotKeyboardFocus+=(s,e)=>t.SelectAll();
             return t;
         }
         var start=TimeField(draft.From,Tr("Day"));
         var end=TimeField(draft.Until,Tr("Night"));
-        var times=Columns(2,start,end);
         var note=WrapText("",13,Muted);
-        note.Margin=new Thickness(5,8,5,12);
-        var warning=WrapText("",13,Red);
-        var save=Btn(Tr("Save"),Save,false,true);
-        var actions=Pair(warning,Line(Btn(Tr("Cancel"),cancel),save));
-        actions.Margin=new Thickness(4,15,4,2);
-        void Save(){
-            if(draft.Mode==2){
-                bool Parse(string t,out TimeSpan value)=>TimeSpan.TryParseExact(t.Trim(),new[]{@"h\:mm",@"hh\:mm"},CultureInfo.InvariantCulture,out value)&&value.TotalHours<24;
-                if(!Parse(start.Text,out var day)||!Parse(end.Text,out var night)||day==night){
-                    warning.Text=Tr("Enter two different times (HH:mm).");return;
-                }
-                draft.From=(int)day.TotalMinutes;draft.Until=(int)night.TotalMinutes;
-            }
-            try{if(!demo)draft.Save();}
-            catch(Exception){warning.Text=Tr("Could not save theme.");return;}
-            appearance=draft;
-            done();
+        note.Margin=new Thickness(6,0,6,0);
+        var selectedName=T("",14,Teal,true);
+        var summary=Pair(Heading(Tr("Theme"),"theme",15),selectedName);
+        summary.Margin=new Thickness(6,0,6,0);summary.VerticalAlignment=VerticalAlignment.Center;
+        var detail=new Grid{Height=52};
+        detail.Children.Add(slots);detail.Children.Add(summary);
+        var hint=new Border{Child=note,Height=50};
+        var buttons=new Button[3];
+        var targets=new Button[2];
+        var tiles=new Button[skins.Length];
+        var names=new TextBlock[skins.Length];
+        var checks=new TextBlock[skins.Length];
+        string Help()=>Tr(new[]{"Theme changes are saved automatically.","Choose themes for Windows light and dark modes.","Set the local start time for each theme."}[draft.Mode]);
+        void Hint(string error=""){
+            note.Text=error==""?Help():Tr(error);
+            note.Foreground=Paint(error==""?Muted:Red);
+        }
+        bool Times(){
+            bool Parse(string t,out TimeSpan value)=>TimeSpan.TryParseExact(t.Trim(),new[]{@"h\:mm",@"hh\:mm"},CultureInfo.InvariantCulture,out value)&&value.TotalHours<24;
+            if(!Parse(start.Text,out var day)||!Parse(end.Text,out var night)||day==night)return false;
+            draft.From=(int)day.TotalMinutes;draft.Until=(int)night.TotalMinutes;
+            return true;
+        }
+        void Commit(){
+            bool invalid=draft.Mode==2&&!Times();
+            try{
+                if(!demo)draft.Save();
+                appearance=draft.Copy();
+                changed();
+            }catch(IOException){Hint("Could not save theme.");return;}
+             catch(UnauthorizedAccessException){Hint("Could not save theme.");return;}
+            Hint(invalid?"Enter two different times (HH:mm).":"");
+        }
+        bool resetting=false;
+        void EditTime(object sender,TextChangedEventArgs args){
+            if(resetting)return;
+            if(!Times()){Hint("Enter two different times (HH:mm).");return;}
+            Commit();
+            slot=draft.ActiveSlot(DateTime.Now);
+            Draw();
+        }
+        void Mark(Button b,string title,bool selected){
+            b.Background=Paint(selected?"#D9F4ED":Bg);
+            var label=(TextBlock)b.Content;
+            label.Text=title;label.Foreground=Paint(selected?Teal:Muted);
+            System.Windows.Automation.AutomationProperties.SetName(b,title);
         }
         string SlotLabel(string time,string system,int id){
             var name=draft.Mode==1?system:time;
@@ -237,42 +258,67 @@ partial class MonitorWindow {
         }
         void Draw(){
             int pick=slot==0?draft.Single:slot==1?draft.Day:draft.Night;
-            ApplySkin(pick);
-            modeBar.Children.Clear();slots.Children.Clear();choices.Children.Clear();
-            for(int k=0;k<3;k++){
-                int id=k;
-                modeBar.Children.Add(Segment(Tr(modes[k]),()=>{
-                    draft.Mode=id;slot=id==0?0:draft.Current(DateTime.Now)==draft.Day?1:2;
-                    warning.Text="";Draw();
-                },draft.Mode==id));
-            }
-            note.Text=Tr(new[]{"Choose a theme to preview it.","Choose themes for Windows light and dark modes.","Set the local start time for each theme."}[draft.Mode]);
+
+            for(int i=0;i<buttons.Length;i++)Mark(buttons[i],Tr(modes[i]),draft.Mode==i);
             slots.Visibility=draft.Mode==0?Visibility.Collapsed:Visibility.Visible;
-            times.Visibility=draft.Mode==2?Visibility.Visible:Visibility.Collapsed;
-            if(draft.Mode!=0){
-                slots.Children.Add(Segment(SlotLabel("Day","Light",draft.Day),()=>{slot=1;Draw();},slot==1));
-                slots.Children.Add(Segment(SlotLabel("Night","Dark",draft.Night),()=>{slot=2;Draw();},slot==2));
+            summary.Visibility=draft.Mode==0?Visibility.Visible:Visibility.Collapsed;
+            selectedName.Text=Tr(skins[draft.Single].Name);
+            start.Visibility=end.Visibility=draft.Mode==2?Visibility.Visible:Visibility.Collapsed;
+            Mark(targets[0],SlotLabel("Day","Light",draft.Day),slot==1);
+            Mark(targets[1],SlotLabel("Night","Dark",draft.Night),slot==2);
+            for(int i=0;i<tiles.Length;i++){
+                tiles[i].Background=Paint(i==pick?"#D9F4ED":Bg);
+                names[i].Foreground=Paint(i==pick?Teal:Ink);
+                checks[i].Visibility=i==pick?Visibility.Visible:Visibility.Hidden;
             }
-            for(int k=0;k<skins.Length;k++){
-                int id=k;var skin=skins[id];bool selected=id==pick;
-                Brush Fixed(string hex)=>new SolidColorBrush(Tone(hex));
-                var tile=Btn(Tr(skin.Name),()=>{
-                    if(slot==0)draft.Single=id;else if(slot==1)draft.Day=id;else draft.Night=id;
-                    Draw();
-                },selected,false,true);
-                tile.Height=96;tile.Padding=new Thickness(6);tile.Margin=new Thickness(3);
-                System.Windows.Automation.AutomationProperties.SetName(tile,Tr(skin.Name));
-                Border Bar(double width,string color)=>new Border{Height=5,Width=width,HorizontalAlignment=HorizontalAlignment.Left,Background=Fixed(color),CornerRadius=new CornerRadius(3),Margin=new Thickness(0,3,0,2)};
-                var sample=new Border{Background=Fixed(skin.Card),CornerRadius=new CornerRadius(6),Padding=new Thickness(8,4,8,4),
-                    Child=Stack(Bar(32,skin.Accent),Bar(54,skin.Secondary))};
-                var preview=new Border{Background=Fixed(skin.Base),CornerRadius=new CornerRadius(8),Padding=new Thickness(9),Child=sample};
-                var label=Pair(T(Tr(skin.Name),13,selected?Teal:Ink,true),T(selected?"✓":"",14,Teal,true));
-                label.Margin=new Thickness(4,6,4,0);
-                tile.Content=Stack(preview,label);choices.Children.Add(tile);
-            }
+            // Snapshot the new selection with the old colors so the wave never duplicates labels.
+            if(active!=skins[pick])settingsStage?.UpdateLayout();
+            ApplySkin(pick);
         }
-        Draw();
-        choices.Margin=new Thickness(0,10,0,0);
-        return Stack(modeBar,note,slots,times,choices,actions);
+        for(int k=0;k<3;k++){
+            int id=k;
+            buttons[id]=Segment(Tr(modes[id]),()=>{
+                if(draft.Mode==id)return;
+                draft.Mode=id;
+                if(id==2){
+                    resetting=true;
+                    start.SetCurrentValue(TextBox.TextProperty,TimeSpan.FromMinutes(draft.From).ToString(@"hh\:mm"));
+                    end.SetCurrentValue(TextBox.TextProperty,TimeSpan.FromMinutes(draft.Until).ToString(@"hh\:mm"));
+                    resetting=false;
+                }
+                slot=draft.ActiveSlot(DateTime.Now);
+                Draw();Commit();
+            },false);
+            modeBar.Children.Add(buttons[id]);
+        }
+        for(int k=0;k<2;k++){
+            int id=k;
+            targets[id]=Segment("",()=>{slot=id+1;Draw();},false);
+            slots.Children.Add(Pair(targets[id],id==0?start:end));
+        }
+        start.TextChanged+=EditTime;end.TextChanged+=EditTime;
+        for(int k=0;k<skins.Length;k++){
+            int id=k;var skin=skins[id];
+            Brush Fixed(string hex)=>new SolidColorBrush(Tone(hex));
+            var tile=tiles[id]=Btn(Tr(skin.Name),()=>{
+                if(slot==0)draft.Single=id;else if(slot==1)draft.Day=id;else draft.Night=id;
+                Draw();Commit();
+            },false,false,true);
+
+            tile.Height=96;tile.Padding=new Thickness(6);tile.Margin=new Thickness(3);
+            System.Windows.Automation.AutomationProperties.SetName(tile,Tr(skin.Name));
+            Border Bar(double width,string color)=>new Border{Height=5,Width=width,HorizontalAlignment=HorizontalAlignment.Left,Background=Fixed(color),CornerRadius=new CornerRadius(3),Margin=new Thickness(0,3,0,2)};
+            var sample=new Border{Background=Fixed(skin.Card),CornerRadius=new CornerRadius(6),Padding=new Thickness(8,4,8,4),
+                Child=Stack(Bar(32,skin.Accent),Bar(54,skin.Secondary))};
+            var preview=new Border{Background=Fixed(skin.Base),CornerRadius=new CornerRadius(8),Padding=new Thickness(9),Child=sample};
+            names[id]=T(Tr(skin.Name),13,Ink,true);
+            checks[id]=T("✓",14,Teal,true);
+            var label=Pair(names[id],checks[id]);
+            label.Margin=new Thickness(4,6,4,0);
+            tile.Content=Stack(preview,label);choices.Children.Add(tile);
+        }
+        Draw();Hint();
+        choices.Margin=new Thickness(0,6,0,0);
+        return Stack(modeBar,hint,detail,choices);
     }
 }

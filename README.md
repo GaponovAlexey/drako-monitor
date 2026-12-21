@@ -108,7 +108,7 @@ Open the gear at the top right. Choose **Add connection** to save a second Linux
 
 ## Appearance
 
-Open Settings and select Theme to preview eight palettes. Save a fixed theme, follow the Windows app color mode with a separate palette for each mode, or schedule two palettes by local start time (24-hour format). The schedule works across midnight. Cancel, Escape or a click outside the picker discards the preview. The circular transition respects the Windows animation setting. Preferences stay on this PC.
+Open Settings and select Theme to preview eight palettes. Select a fixed theme, follow the Windows app color mode with a separate palette for each mode, or schedule two palettes by local start time (24-hour format). The schedule works across midnight. Themes, modes and valid times are saved immediately. Escape or a click outside closes the picker. The soft diagonal transition respects the Windows animation setting. Preferences stay on this PC.
 
 ## Language
 

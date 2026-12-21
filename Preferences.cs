@@ -111,6 +111,8 @@ partial class MonitorWindow {
         System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
         backplate.Click+=(s,e)=>Dismiss();
         shade.Children.Insert(0,backplate);
+        Button theme=null;
+        string ThemeCaption()=>(appearance.Mode==0?Tr(skins[appearance.Single].Name):Tr(modes[appearance.Mode]))+"   ›";
         Grid layer=null;
         bool fading=false;
         void HideLayer(Action after=null){
@@ -142,7 +144,7 @@ partial class MonitorWindow {
             var title=Pair(Heading(Tr(language?"Language":"Theme"),language?"language":"theme",18),exit);
             title.Margin=new Thickness(4,0,3,14);DockPanel.SetDock(title,Dock.Top);inner.Children.Add(title);
             var view=Scroller();
-            view.Content=language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>HideLayer(Build),Cancel);
+            view.Content=language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>theme.Content=ThemeCaption());
             inner.Children.Add(view);box.Child=inner;layer.Children.Add(box);
             KeyboardNavigation.SetTabNavigation(layer,KeyboardNavigationMode.Cycle);
             shade.Children.Add(layer);exit.Focus();
@@ -172,7 +174,7 @@ partial class MonitorWindow {
         pin.Checked+=(s,e)=>Topmost=true;pin.Unchecked+=(s,e)=>Topmost=false;
         var locale=Btn(Names[Index]+"   ›",()=>ShowLayer(true),true);
         var choice=Pair(T(Tr("Language"),14,Ink,true),locale);
-        var theme=Btn((appearance.Mode==0?Tr(active.Name):Tr(modes[appearance.Mode]))+"   ›",()=>ShowLayer(false),true);
+        theme=Btn(ThemeCaption(),()=>ShowLayer(false),true);
         var appearanceRow=Pair(T(Tr("Theme"),14,Ink,true),theme);
         appearanceRow.Margin=new Thickness(0,8,0,4);
         var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
