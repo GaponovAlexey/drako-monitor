@@ -71,6 +71,19 @@ partial class MonitorWindow {
                 catch{boot.IsChecked=StartupEnabled();MessageBox.Show(dialog,Tr("Could not change startup settings."));}
             };
             content.Children.Add(Card(boot));
+            if(!demo&&(Vpn.Configured||ModeService.Installed)){
+                var modes=Option(Tr("Switch VPN modes without repeated prompts"),ModeService.Installed);
+                modes.IsEnabled=vpn==null||!vpn.Busy;
+                modes.Click+=async(s,e)=>{
+                    modes.IsEnabled=false;dialog.IsEnabled=false;
+                    string action=modes.IsChecked==true?"install-modes":"remove-modes";
+                    try{
+                        if(await System.Threading.Tasks.Task.Run(()=>Vpn.Admin(action))!=0)throw new InvalidOperationException();
+                    }catch{if(dialog.IsVisible)MessageBox.Show(dialog,Tr("VPN setup failed"));}
+                    finally{modes.IsChecked=ModeService.Installed;dialog.IsEnabled=modes.IsEnabled=true;}
+                };
+                content.Children.Add(Card(Stack(modes,WrapText(Tr("Windows asks once to install or remove the mode service for automatic VPN."),13))));
+            }
         }
         var connections=Stack();
         void Rebuild(){

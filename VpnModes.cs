@@ -125,7 +125,7 @@ partial class MonitorWindow {
         var name=ModeName(mode);
         var row=Btn(name,()=>{
             if(expanded){
-                expandModes=false;
+                expandModes=!demo&&(vpn.Active!=null||vpn.Managed||vpn.Destination.HasValue);
                 if(!demo){vpnInfo=vpn.Notice=vpn.SwitchError="";_=vpn.Choose(mode);}
             }else expandModes=true;
             UpdateVpn();
@@ -149,7 +149,7 @@ partial class MonitorWindow {
         var mark=new Border{Width=20,Height=20,CornerRadius=new CornerRadius(10),
             Background=Paint(chosen?Teal:"#DFE6F0"),VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,3,11,0)};
         if(chosen){
-            var tick=T("✓",13,"#FFFFFF",true);tick.HorizontalAlignment=HorizontalAlignment.Center;mark.Child=tick;
+            var tick=T(!demo&&vpn.Destination.HasValue?"…":"✓",13,"#FFFFFF",true);tick.HorizontalAlignment=HorizontalAlignment.Center;mark.Child=tick;
         }else mark.Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Paint("#FFFFFF")};
         var content=new DockPanel();DockPanel.SetDock(mark,Dock.Left);content.Children.Add(mark);
         content.Children.Add(Stack(Pair(title,badge),hint));row.Content=content;
@@ -169,6 +169,11 @@ partial class MonitorWindow {
             p.Children.Add(Pair(heading,toggleModes));
         }
         if(expanded){
+            if(!demo&&vpn.Destination.HasValue){
+                var progress=new ProgressBar{IsIndeterminate=true,Height=3,Foreground=Paint(Teal),Background=Paint("#D9F4ED"),
+                    BorderThickness=new Thickness(0),Margin=new Thickness(0,2,0,6)};
+                p.Children.Add(progress);
+            }
             foreach(var option in new[]{VpnMode.Web,VpnMode.Tls,VpnMode.Udp,VpnMode.Traffic,VpnMode.WebOnly,VpnMode.TlsOnly,VpnMode.Proxy})
                 p.Children.Add(ModeRow(option,option==m,true,false));
         }else{

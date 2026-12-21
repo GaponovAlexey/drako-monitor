@@ -11,7 +11,7 @@ partial class Vpn {
     const string RetryPolicy="persist-key\npersist-tun\nconnect-retry 3 30\nresolv-retry infinite\nping 10\nping-restart 35\n";
     static string BootProfile(string template,VpnMode mode,string raw)=>
         Header(template,mode)+RetryPolicy+raw.Substring(raw.IndexOf("<ca>",StringComparison.Ordinal));
-    static void StartChecked(ServiceController svc,VpnMode m){
+    static void StartChecked(ServiceController svc,VpnMode m,CancellationToken change=default){
         using(var ready=new ManualResetEventSlim(false)){
             RouteEvent route=(ctx,row,kind)=>{
                 try{if(DataReady(Tap(),m))ready.Set();}catch{}
@@ -19,11 +19,11 @@ partial class Vpn {
             if(NotifyRouteChange2(2,route,IntPtr.Zero,false,out var handle)!=0)throw new IOException();
             try{
                 Restart(svc,false);
-                if(!ready.Wait(TimeSpan.FromSeconds(40)))throw new IOException();
+                if(!ready.Wait(TimeSpan.FromSeconds(40),change))throw new IOException();
             }finally{CancelMibChangeNotify2(handle);GC.KeepAlive(route);}
         }
         // A single settling deadline lets the service flush its completion line.
-        Task.Delay(1200).Wait();
+        Task.Delay(1200,change).GetAwaiter().GetResult();
         if(!BootReady(Tap(),m))throw new IOException();
     }
     static void VerifyExit(string address){
@@ -44,15 +44,18 @@ partial class Vpn {
     public VpnMode? Destination;
     static void Protect(string address){
         // Leave a recovery action available even after a crash or power loss.
+        var tap=Tap();
         File.WriteAllText(Transition,"1");
-        TunnelLock.Apply(Tap(),address,true);
+        try{TunnelLock.Apply(tap,address,true);}
+        catch{File.Delete(Transition);throw;}
     }
     static void Finish(string address,bool keep){
         TunnelLock.Apply(keep?Tap():null,address);
         File.Delete(Transition);
     }
-    static void InstallMode(ServiceController svc,string body,string[] state,VpnMode m){
+    static void InstallMode(ServiceController svc,string body,string[] state,VpnMode m,CancellationToken change=default){
         Restart(svc,true);
+        change.ThrowIfCancellationRequested();
         string next=AutoPath+".new",info=State+".new";
         try{
             PrivateConfig(next,body);
@@ -62,33 +65,46 @@ partial class Vpn {
         }finally{
             File.Delete(next);File.Delete(info);
         }
-        StartChecked(svc,m);
+        StartChecked(svc,m,change);
+        change.ThrowIfCancellationRequested();
         if(Full(m))VerifyExit(state[2]);
     }
-    static int SwitchService(ServiceController svc,VpnMode target){
+    static int SwitchService(ServiceController svc,VpnMode target,ModeService.Intent intent){
         var before=File.ReadAllLines(State);
         if(before.Length!=4||!ValidId(before[0])||!Enum.TryParse(before[1],out VpnMode old)||
             !Enum.IsDefined(typeof(VpnMode),old)||File.Exists(Transition)||
             Directory.EnumerateFiles(AutoDir,"*.ovpn",SearchOption.AllDirectories).Count()!=1)return 8;
-        if(old==target)return 0;
+        if(old==target){
+            var initial=intent.Begin(out target);
+            if(target==old&&intent.Commit(initial,()=>{}))return 0;
+        }
         // Keep the service's original credentials. Never import a new key during a mode change.
         var original=ReadProfile(AutoPath).Replace("\r\n","\n");
         var address=Parse(original.Replace(RetryPolicy,""),out var current,out var template);
         if(address!=before[2]||current!=old||BootProfile(template,old,original)!=original)return 7;
         bool wantLock=before[3]=="lock"||before[3]=="resume"||(!Full(old)&&before[3]=="auto");
-        string policy=Full(target)?(wantLock?"lock":"auto"):(wantLock?"resume":"plain");
-        var after=new[]{before[0],target.ToString(),address,policy};
         Protect(address);
-        try{
-            InstallMode(svc,BootProfile(template,target,original),after,target);
-            Finish(address,policy=="lock");
-            return 0;
-        }catch{
+        // Each pass consumes a new selection. Keep the same network lock until
+        // the last requested mode is verified or rollback has completed.
+        while(true){
+            var change=intent.Begin(out target);
+            string policy=Full(target)?(wantLock?"lock":"auto"):(wantLock?"resume":"plain");
+            var after=new[]{before[0],target.ToString(),address,policy};
             try{
-                InstallMode(svc,original,before,old);
-                Finish(address,before[3]=="lock");
-                return 31;
-            }catch{return 32;}
+                InstallMode(svc,BootProfile(template,target,original),after,target,change);
+                if(!intent.Commit(change,()=>Finish(address,policy=="lock")))continue;
+                return 0;
+            }catch{
+                if(change.IsCancellationRequested)continue;
+                try{
+                    InstallMode(svc,original,before,old,change);
+                    if(!intent.Commit(change,()=>Finish(address,before[3]=="lock")))continue;
+                    return 31;
+                }catch{
+                    if(change.IsCancellationRequested)continue;
+                    return 32;
+                }
+            }
         }
     }
 
@@ -99,11 +115,14 @@ partial class Vpn {
         if(Configured||File.Exists(Transition)||!ValidId(id))return 8;
         var address=Parse(ReadProfile(FileFor(id)),out _,out _);
         using(var ready=EventWaitHandle.OpenExisting(Signal(nonce,"ready")))
+        using(var selected=EventWaitHandle.OpenExisting(Signal(nonce,"selected")))
         using(var release=EventWaitHandle.OpenExisting(Signal(nonce,"release")))
         using(var failed=EventWaitHandle.OpenExisting(Signal(nonce,"failed"))){
             Protect(address);
             ready.Set();
-            if(WaitHandle.WaitAny(new[]{release,failed},TimeSpan.FromMinutes(4))!=0)return 32;
+            int signal;
+            do{signal=WaitHandle.WaitAny(new[]{release,failed,selected},TimeSpan.FromMinutes(4));}while(signal==2);
+            if(signal!=0)return 32;
             Finish(address,false);
             return 0;
         }
@@ -122,7 +141,7 @@ partial class Vpn {
         var done=guiEvent=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         try{
             Inspect();CheckGui();
-            if(await Task.WhenAny(done.Task,Task.Delay(up?50000:14000))!=done.Task)throw new IOException();
+            if(await Task.WhenAny(done.Task,Task.Delay(up?50000:14000))!=done.Task||!await done.Task)throw new IOException();
         }finally{guiEvent=null;}
     }
     async Task MoveGui(Endpoint server,VpnMode next){
@@ -145,6 +164,7 @@ partial class Vpn {
         var old=Mode;var server=Active;
         var id=Guid.NewGuid();
         using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,Signal(id,"ready")))
+        using(var selected=new EventWaitHandle(false,EventResetMode.AutoReset,Signal(id,"selected")))
         using(var release=new EventWaitHandle(false,EventResetMode.ManualReset,Signal(id,"release")))
         using(var failed=new EventWaitHandle(false,EventResetMode.ManualReset,Signal(id,"failed")))
         using(var exited=new ManualResetEvent(false)){
@@ -152,20 +172,50 @@ partial class Vpn {
             if(await Task.Run(()=>WaitHandle.WaitAny(new WaitHandle[]{ready,exited}))!=0)return await helper;
             int result=0;
             try{
-                try{await MoveGui(server,next);}
-                catch{result=31;await MoveGui(server,old);}
+                do{
+                    next=Destination??next;
+                    selected.Set();result=0;
+                    try{await MoveGui(server,next);}
+                    catch{
+                        if(Destination!=next)continue;
+                        result=31;
+                        try{await MoveGui(server,old);}
+                        catch{if(Destination==next)throw;}
+                    }
+                }while(Destination!=next);
                 release.Set();
             }catch{failed.Set();Pending="";result=32;}
             int status=await helper;
             return status==0?result:status;
         }
     }
+    ModeService.Request request;
     public async Task Choose(VpnMode next){
+        if(Busy&&Destination.HasValue){
+            if(Destination!=next){
+                Destination=next;
+                request?.Select(next);
+                if(expectUp)guiEvent?.TrySetResult(false);
+                update();
+            }
+            return;
+        }
         if(Busy||Recovery||Pending!=""||next==Mode)return;
         if(!Managed&&Active==null){Mode=next;update();return;}
         Destination=next;Busy=true;Notice="";update();
         try{
-            int code=Managed?await Task.Run(()=>Admin("switch "+next)):await SwitchGui(next);
+            int code;
+            if(Managed){
+                do{
+                    next=Destination.Value;
+                    if(ModeService.Installed){
+                        request=new ModeService.Request(next);
+                        try{code=await Task.Run(request.Run);}
+                        finally{request.Close();request=null;}
+                        if(code>=128&&code<=134){next=(VpnMode)(code-128);code=0;}
+                    }else code=await Task.Run(()=>Admin("switch "+next));
+                }while(code==0&&Destination!=next);
+            }else code=await SwitchGui(next);
             SwitchError=code==0?"":code==31?"Previous mode restored":"VPN setup failed";
         }catch{SwitchError="VPN setup failed";}
         finally{Busy=false;Destination=null;update();}

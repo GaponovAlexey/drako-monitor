@@ -258,6 +258,7 @@ partial class MonitorWindow {
             Center(ring,8);
             Center(T(Tr(recovery?"Network locked":busy?"Applying…":online&&!demo&&vpn.Notice!=""?"Check OpenVPN GUI":online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
             Center(T(selected==null?Tr("Add server"):selected.Name+"   ·   "+selected.Address,15),8);
+            bool switching=!demo&&vpn.Destination.HasValue;
             var main=Btn(Tr(busy?"Applying…":recovery?"Restore direct internet":managed?"Disable automatic VPN":!installed?"Install OpenVPN":online?"Disconnect":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),()=>{
                 if(demo)return;
                 if(managed||recovery){vpnInfo="";_=vpn.ChangeBoot(false);return;}
@@ -271,7 +272,11 @@ partial class MonitorWindow {
                 catch{vpnInfo="Check OpenVPN GUI";}
                 UpdateVpn();
             },false,true);
-            main.IsHitTestVisible=main.Focusable=!demo&&!busy;main.MinWidth=196;main.Height=48;Center(main,22);
+            main.IsHitTestVisible=main.Focusable=!demo&&!busy;main.MinWidth=196;main.Height=48;
+            if(switching){
+                Center(T(ModeName(vpn.Destination.Value),17,Teal,true),18);
+                Center(WrapText(Tr("Choose another mode at any time."),14),8);
+            }else Center(main,22);
             if(!demo&&!online&&!waiting&&!recovery){
                 var auto=Option(Tr("Start with Windows and reconnect"),vpn.Boot);
                 auto.Click+=(s,e)=>{vpn.Boot=auto.IsChecked==true;UpdateVpn();};
@@ -309,7 +314,7 @@ partial class MonitorWindow {
             }
             var guide=Btn(Tr("Setup guide"),()=>OpenLink("https://github.com/GaponovAlexey/drako-monitor#vpn"),true);
             guide.IsEnabled=!demo;
-            var right=Stack(ModeMenu(demo||busy||recovery||waiting&&!managed),Card(list),Card(Pair(T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",14,Muted),guide)));
+            var right=Stack(ModeMenu(demo||recovery||!switching&&(busy||waiting&&!managed)),Card(list),Card(Pair(T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",14,Muted),guide)));
             var grid=new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(right,1);grid.Children.Add(Card(box));grid.Children.Add(right);

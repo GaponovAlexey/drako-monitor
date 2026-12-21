@@ -59,24 +59,31 @@ partial class Vpn {
         }catch{return false;}
     }
     static void RemoveManaged(ServiceController svc){
+        if(File.Exists(State)){
+            File.WriteAllText(Transition,"1");
+            Restart(svc,true);
+            try{File.Delete(AutoPath);File.Delete(State);}
+            finally{Restart(svc,false);}
+        }
         TunnelLock.Apply(null,null);
         File.Delete(Transition);
-        if(!File.Exists(State))return;
-        Restart(svc,true);
-        try{File.Delete(AutoPath);File.Delete(State);}
-        finally{Restart(svc,false);}
     }
     // Privileged path: fixed service, fixed location, validated policy, no user-supplied commands.
-    public static int Configure(string[] args){
+    public static int Configure(string[] args,ModeService.Intent intent=null){
         int stage=10;
         try{
             if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 5;
             using(var guard=new Mutex(true,@"Global\DrakoMonitorVpnChange",out bool first))
             using(var svc=new ServiceController("OpenVPNService")){
                 if(!first)return 6;
+#if !MODE_SERVICE
+                if(args.Length==2&&args[1]=="install-modes")return ModeService.Setup(true);
+                if(args.Length==2&&args[1]=="update-modes")return ModeService.Upgrade();
+                if(args.Length==2&&args[1]=="remove-modes")return ModeService.Setup(false);
+#endif
                 if(args.Length==2&&args[1]=="off"){RemoveManaged(svc);return 0;}
                 if(args.Length==3&&args[1]=="switch"&&Enum.TryParse(args[2],out VpnMode target)&&Enum.IsDefined(typeof(VpnMode),target))
-                    return SwitchService(svc,target);
+                    return SwitchService(svc,target,intent??new ModeService.Intent(target));
                 if(args.Length==4&&args[1]=="guard"&&Guid.TryParseExact(args[3],"N",out var nonce))return GuardGui(args[2],nonce);
                 if(File.Exists(Transition))return 32;
                 if(args.Length!=4||!ValidId(args[1])||!Enum.TryParse(args[2],out VpnMode m)||!Enum.IsDefined(typeof(VpnMode),m)||
@@ -109,7 +116,7 @@ partial class Vpn {
         }catch(System.ComponentModel.Win32Exception e){return e.NativeErrorCode;}
         catch{return stage;}
     }
-    static int Admin(string action){
+    public static int Admin(string action){
         using(var p=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--vpn-service "+action){
             Verb="runas",UseShellExecute=true,WorkingDirectory=Environment.SystemDirectory})){
             p.WaitForExit();return p.ExitCode;
@@ -136,7 +143,9 @@ partial class Vpn {
         if(lines.Length!=4||!ValidId(lines[0])||!Enum.TryParse(lines[1],out VpnMode m))throw new InvalidDataException();
         Mode=m;Armed=lines[3]=="lock";Protection=Armed||lines[3]=="resume";
         Selected=Servers.FirstOrDefault(e=>e.Id==lines[0]&&e.Address==lines[2])??new Endpoint{Id=lines[0],Address=lines[2]};
-        var tap=Tap();
+        NetworkInterface tap;
+        try{tap=Tap();}
+        catch(InvalidOperationException){StopBridge();return;}
         if(!BootReady(tap,m)){StopBridge();return;}
         Active=Selected;
         var local=tap.GetIPProperties().UnicastAddresses.First(x=>x.Address.ToString().StartsWith("10.86.42.",StringComparison.Ordinal));
