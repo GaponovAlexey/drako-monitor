@@ -37,7 +37,9 @@ sealed partial class Vpn : IDisposable {
                     while((line=reader.ReadLine())!=null){
                         if(line.IndexOf("DCO device ",StringComparison.OrdinalIgnoreCase)>=0&&line.Contains(" opened"))Offload=true;
                         if(line.Contains("Control Channel: TLS")){
-                            Handshake=line;LastState=Cipher="";
+                            // A TLS rekey does not repeat tunnel initialization or the data cipher line.
+                            if(LastState!="boot"&&!LastState.Contains(",CONNECTED,SUCCESS,"))LastState=Cipher="";
+                            Handshake=line;
                         }else if(line.Contains("Data Channel: cipher"))Cipher=line;
                         else if(line.Contains(">STATE:"))LastState=line;
                         else if(line.Contains("Initialization Sequence Completed")&&file==AutoLog)LastState="boot";
@@ -101,9 +103,12 @@ sealed partial class Vpn : IDisposable {
         return File.ReadAllText(path);
     }
     public void Import(string file){
-        var raw=ReadProfile(file);
+        ImportProfile(ReadProfile(file),Path.GetFileNameWithoutExtension(file),null);
+    }
+    public void ImportProfile(string raw,string name,string expected){
         var address=Parse(raw,out var current,out _);
-        var id=Prefix+Regex.Replace(Path.GetFileNameWithoutExtension(file),@"[^A-Za-z0-9_-]","-");
+        if(expected!=null&&address!=expected)throw new InvalidDataException();
+        var id=Prefix+Regex.Replace(name,@"[^A-Za-z0-9_-]","-");
         if(id.Length>53)id=id.Substring(0,53);
         if(Servers.Any(e=>e.Address==address))throw new InvalidOperationException();
         if(File.Exists(FileFor(id)))id=Prefix+address.Replace('.','-');
