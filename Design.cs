@@ -26,6 +26,8 @@ partial class MonitorWindow {
                 main="M10 2H14L14.6 4.6L16.6 5.5L19 4.2L21.8 7L20.5 9.4L21.4 11.4L23 12V14L20.6 14.7L19.8 16.4L21 18.6L18.4 21.2L16.1 20L14.4 20.7L14 23H10L9.4 20.5L7.6 19.7L5.4 21L2.8 18.4L4 16L3.3 14.4L1 14V10L3.4 9.4L4.2 7.6L3 5.4L5.6 2.8L8 4.1L9.5 3.5Z";
                 detail="M15.6 12A3.6 3.6 0 1 1 8.4 12A3.6 3.6 0 1 1 15.6 12Z";break;
             case "Overview":main="M3 3H10V12H3Z M14 3H21V8H14Z M14 12H21V21H14Z";detail="M3 16H10V21H3Z";break;
+            case "language":main="M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12M2 12H22";detail="M12 2C6 8 6 16 12 22C18 16 18 8 12 2Z";break;
+            case "theme":main="M12 2A10 10 0 1 0 12 22Q16 22 15 19L14 17Q13 15 16 15H19Q22 15 22 12A10 10 0 0 0 12 2Z";detail="M7 10H7.5M11 6.5H11.5M16 8H16.5M7 15H7.5";break;
             case "saved":main="M4 5H8L11 8H20Q22 8 22 10V18Q22 20 20 20H4Q2 20 2 18V7Q2 5 4 5Z";detail="M9 14L11 16 16 11";break;
             case "hosts":main="M3 5H21V13H3Z M12 13V18 M4 18H20 M4 18V21 M20 18V21";detail="M7 9H9";break;
             case "new":main="M3 5H21V12H3Z M7 8.5H9 M3 16H11V20H3Z";detail="M17.5 15V22 M14 18.5H21";break;

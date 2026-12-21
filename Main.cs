@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.23.0.0")]
-[assembly:AssemblyFileVersion("1.23.0.0")]
+[assembly:AssemblyVersion("1.24.0.0")]
+[assembly:AssemblyFileVersion("1.24.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -195,7 +195,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.23";
+        StartAppearance();Title="Drako Monitor   ·   1.24";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -217,9 +217,9 @@ partial class MonitorWindow : Window {
         toggle.MinWidth=154;
         info.Margin=new Thickness(0,0,12,0);
         var top=Pair(brand,Line(info,settings,toggle));top.Margin=new Thickness(22,12,22,12);
-        var header=new Border{Background=Brushes.White,Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+        var header=new Border{Background=Paint(Surface),Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         nav.Margin=new Thickness(14,0,14,0);
-        var menu=new Border{Background=Brushes.White,Child=nav};
+        var menu=new Border{Background=Paint(Surface),Child=nav};
         DockPanel.SetDock(menu,Dock.Top);root.Children.Add(menu);
         description.Margin=new Thickness(3,0,14,0);
         var context=Pair(description,ranges);context.Margin=new Thickness(20,10,20,8);
@@ -233,7 +233,7 @@ partial class MonitorWindow : Window {
         var foot=Pair(Line(backDay,nextDay,now,storeState),Line(cadence,clear));
         foot.Margin=new Thickness(16,5,16,8);DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
         body.Padding=new Thickness(15,0,15,2);root.Children.Add(body);
-        root.Background=Paint(Bg);Content=root;
+        root.Background=Paint(Bg);windowStage.Children.Add(root);Content=windowStage;
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
         Loaded+=OnOpened;
         if(!demo)SetupTray();

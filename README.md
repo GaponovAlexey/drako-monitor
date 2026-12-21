@@ -106,6 +106,10 @@ Open the gear at the top right. Choose **Add connection** to save a second Linux
 | Esc | Close the current dialog |
 
 
+## Appearance
+
+Open Settings and select Theme to preview eight palettes. Save a fixed theme, follow the Windows app color mode with a separate palette for each mode, or schedule two palettes by local start time (24-hour format). The schedule works across midnight. Cancel, Escape or a click outside the picker discards the preview. The circular transition respects the Windows animation setting. Preferences stay on this PC.
+
 ## Language
 
 Open **Settings → Language** to switch without ending SSH. The initial language follows Windows, with English as the fallback. Available languages are English, Russian, Ukrainian, Polish, Spanish, German, French, Portuguese, Italian and Simplified Chinese. Some translations are machine-assisted. Corrections are welcome in `languages.tsv`.

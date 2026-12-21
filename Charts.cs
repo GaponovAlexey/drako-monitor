@@ -17,7 +17,7 @@ partial class MonitorWindow {
     static readonly Dictionary<string,Brush> palette=new Dictionary<string,Brush>();
     static Brush Paint(string c){
         if(!palette.ContainsKey(c)){
-            var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(c)); b.Freeze();palette.Add(c,b);
+            palette.Add(c,LiveBrush(c));
         }
         return palette[c];
     }
@@ -39,7 +39,7 @@ partial class MonitorWindow {
         var g=new UniformGrid{Columns=n}; foreach(var c in cells)g.Children.Add(c);return g;
     }
     static Border Card(UIElement content){
-        return new Border{Background=Brushes.White,CornerRadius=new CornerRadius(13),Margin=new Thickness(6),Padding=new Thickness(17,13,17,14),Child=content,
+        return new Border{Background=Paint(Surface),CornerRadius=new CornerRadius(13),Margin=new Thickness(6),Padding=new Thickness(17,13,17,14),Child=content,
             Effect=new DropShadowEffect{BlurRadius=10,ShadowDepth=2,Direction=270,Opacity=.07,Color=Color.FromRgb(29,56,86)}};
     }
     static Button Btn(string label,Action action,bool selected=false,bool dark=false,bool stretch=false){
@@ -167,7 +167,7 @@ partial class MonitorWindow {
         var cursor=new Canvas{IsHitTestVisible=false,Visibility=Visibility.Hidden};
         cursor.Children.Add(guide);
         Ellipse focus(string ink){
-            var p=new Ellipse{Width=10,Height=10,Stroke=Brushes.White,StrokeThickness=2,Fill=Paint(ink)};
+            var p=new Ellipse{Width=10,Height=10,Stroke=Paint(Surface),StrokeThickness=2,Fill=Paint(ink)};
             cursor.Children.Add(p);return p;
         }
         var first=focus(color);var second=focus(color2);
@@ -248,7 +248,7 @@ partial class MonitorWindow {
             if(jump>=0){
                 double px=x(jump),py=y(data[jump].N(a));
                 add(new Polygon{Points=new PointCollection{new Point(5,0),new Point(10,5),new Point(5,10),new Point(0,5)},
-                    Fill=Paint(Amber),Stroke=Brushes.White,StrokeThickness=1},px-5,py-5);
+                    Fill=Paint(Amber),Stroke=Paint(Surface),StrokeThickness=1},px-5,py-5);
             }
             if(data.Count<2&&feed.Live&&!space)add(T(Tr("Rates appear after the second sample"),12,Muted),0,45);
             cv.Children.Add(cursor);

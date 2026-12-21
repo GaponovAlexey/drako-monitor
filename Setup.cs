@@ -23,7 +23,7 @@ partial class MonitorWindow {
     Window ConnectionWindow(Profile profile,bool saveOnly,string connectError){
         var dialog=new Window{Title=Tr("Drako Monitor  ·  SSH connection"),Icon=Icon,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(696,SystemParameters.WorkArea.Width),Height=Math.Min(SystemParameters.WorkArea.Height,740),MinWidth=558,MinHeight=440,
-            Background=Brushes.White};
+            Background=Paint(Surface)};
         Typography(dialog);
         TextBox field(string value)=>Entry(new TextBox{Text=value});
         StackPanel input(string label,UIElement box){
@@ -262,7 +262,7 @@ partial class MonitorWindow {
         reset.Visibility=saveOnly||profile.Host==""?Visibility.Hidden:Visibility.Visible;reset.HorizontalAlignment=HorizontalAlignment.Left;
         review.IsVisibleChanged+=(s,e)=>reset.Visibility=!saveOnly&&(chosen||profile.Host!="")?Visibility.Visible:Visibility.Hidden;
         var actions=Stack(note,Pair(reset,Line(cancel,save)));actions.Margin=new Thickness(28,10,26,20);
-        var panel=new DockPanel{Background=Brushes.White};DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
+        var panel=new DockPanel{Background=Paint(Surface)};DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
         scroller.Content=content;panel.Children.Add(scroller);
         dialog.Content=panel;dialog.Loaded+=(s,e)=>Edit();return dialog;
     }

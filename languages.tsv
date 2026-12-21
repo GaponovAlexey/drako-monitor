@@ -467,3 +467,22 @@ Upload	Отдача	Віддача	Wysyłanie	Upload	Envoi	Subida	Upload	Upload	
 Speed test	Замер скорости	Тест швидкості	Test prędkości	Speedtest	Test de débit	Prueba de velocidad	Teste de velocidade	Test di velocità	测速
 Stress test	Стресс-тест	Стрес-тест	Test obciążenia	Lasttest	Test de charge	Prueba de carga	Teste de carga	Test di carico	压力测试
 Mbps	Мбит/с	Мбіт/с	Mb/s	Mbit/s	Mbit/s	Mbps	Mbps	Mbit/s	Mbps
+Theme	Тема	Тема	Motyw	Tema	Design	Thème	Tema	Tema	主题
+Fixed theme	Одна тема	Одна тема	Stały motyw	Tema fijo	Festes Design	Thème fixe	Tema fixo	Tema fisso	固定主题
+Follow Windows	Авто · Windows	Авто · Windows	Jak w Windows	Según Windows	Wie Windows	Selon Windows	Como no Windows	Come Windows	跟随 Windows
+Schedule	По времени	За розкладом	Harmonogram	Horario	Zeitplan	Horaires	Horário	Orario	定时
+Light	Светлая	Світла	Jasny	Claro	Hell	Clair	Claro	Chiaro	浅色
+Sky	Небо	Небо	Niebo	Cielo	Himmel	Ciel	Céu	Cielo	天空
+Sepia	Сепия	Сепія	Sepia	Sepia	Sepia	Sépia	Sépia	Seppia	暖纸
+Sakura	Сакура	Сакура	Sakura	Sakura	Sakura	Sakura	Sakura	Sakura	樱花
+Dark	Тёмная	Темна	Ciemny	Oscuro	Dunkel	Sombre	Escuro	Scuro	深色
+Ocean	Океан	Океан	Ocean	Océano	Ozean	Océan	Oceano	Oceano	海洋
+Forest	Лес	Ліс	Las	Bosque	Wald	Forêt	Floresta	Foresta	森林
+Sunset	Закат	Захід сонця	Zachód	Ocaso	Abendrot	Crépuscule	Pôr do sol	Tramonto	日落
+Day	День	День	Dzień	Día	Tag	Jour	Dia	Giorno	白天
+Night	Ночь	Ніч	Noc	Noche	Nacht	Nuit	Noite	Notte	夜晚
+Choose a theme to preview it.	Выбери тему, чтобы увидеть её в мониторе.	Вибери тему для попереднього перегляду.	Wybierz motyw, aby zobaczyć podgląd.	Elige un tema para verlo.	Wähle ein Design für die Vorschau.	Choisissez un thème pour le prévisualiser.	Escolha um tema para visualizar.	Scegli un tema per l’anteprima.	选择主题进行预览。
+Choose themes for Windows light and dark modes.	Выбери темы для светлого и тёмного режимов Windows.	Вибери теми для світлого й темного режимів Windows.	Wybierz motywy dla jasnego i ciemnego trybu Windows.	Elige temas para los modos claro y oscuro de Windows.	Wähle Designs für den hellen und dunklen Windows-Modus.	Choisissez les thèmes des modes clair et sombre de Windows.	Escolha temas para os modos claro e escuro do Windows.	Scegli i temi per le modalità chiara e scura di Windows.	为 Windows 浅色和深色模式选择主题。
+Set the local start time for each theme.	Выбери темы для дня и ночи и укажи время начала каждой по местному времени.	Вибери теми дня й ночі та задай місцевий час початку кожної.	Ustaw lokalną godzinę rozpoczęcia każdego motywu.	Elige la hora local de inicio de cada tema.	Lege für jedes Design die lokale Startzeit fest.	Réglez l’heure locale de début de chaque thème.	Defina a hora local de início de cada tema.	Imposta l’ora locale di inizio di ogni tema.	按当地时间设置每个主题的开始时间。
+Enter two different times (HH:mm).	Укажи разное время в формате ЧЧ:ММ.	Вкажи різний час у форматі ГГ:ХХ.	Podaj dwie różne godziny (GG:MM).	Indica dos horas distintas (HH:mm).	Zwei verschiedene Uhrzeiten eingeben (HH:mm).	Indiquez deux heures différentes (HH:mm).	Informe horários diferentes (HH:mm).	Inserisci due orari diversi (HH:mm).	请输入两个不同的时间（HH:mm）。
+Could not save theme.	Не удалось сохранить тему.	Не вдалося зберегти тему.	Nie udało się zapisać motywu.	No se pudo guardar el tema.	Design konnte nicht gespeichert werden.	Impossible d’enregistrer le thème.	Não foi possível salvar o tema.	Impossibile salvare il tema.	无法保存主题。

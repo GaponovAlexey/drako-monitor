@@ -50,19 +50,8 @@ static class Loc {
 partial class MonitorWindow {
     readonly Button now;
     readonly TextBlock cadence=T("",12,Muted);
-    void ChooseLanguage(){
-        var win=new Window{Owner=this,Title=Loc.Tr("Language"),Icon=Icon,Background=Paint(Bg),ResizeMode=ResizeMode.NoResize,
-            Width=408,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        Typography(win);
-        int choice=Loc.Index;
-        var options=Columns(2,Loc.Names.Select((name,i)=>{
-            var b=Btn(name,()=>{choice=i;win.DialogResult=true;},i==Loc.Index);
-            b.Margin=new Thickness(4);
-            return b;
-        }).ToArray());
-        options.Margin=new Thickness(16);
-        win.Content=options;
-        if(win.ShowDialog()!=true||choice==Loc.Index)return;
+    void ChangeLanguage(int choice){
+        if(choice==Loc.Index)return;
         var error=Loc.English(connectError);
         var alert=Loc.English(message.Text);
         var oldInfo=info.Text;

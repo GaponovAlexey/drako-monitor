@@ -18,7 +18,7 @@ partial class MonitorWindow {
         else switch(e.Key){
             case Key.OemComma:Preferences();break;
             case Key.N:AddConnection();break;
-            case Key.L:ChooseLanguage();break;
+            case Key.L:OpenPreferences(true);break;
             case Key.D0:ReturnToLive();break;
             case Key.Q:QuitMonitor();break;
             case Key.T:Topmost=!Topmost;break;
@@ -81,7 +81,8 @@ partial class MonitorWindow {
         });
         return row;
     }
-    void Preferences(){
+    void Preferences()=>OpenPreferences(false);
+    void OpenPreferences(bool openLanguage){
         if(feed.Stopping||!IsEnabled)return;
         var dialog=new Window{Owner=this,Icon=Icon,Title="Drako Monitor  ·  "+Tr("Settings"),
             Width=ActualWidth,Height=ActualHeight,ShowInTaskbar=false,WindowStyle=WindowStyle.None,
@@ -110,19 +111,71 @@ partial class MonitorWindow {
         System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
         backplate.Click+=(s,e)=>Dismiss();
         shade.Children.Insert(0,backplate);
-        dialog.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;Dismiss();}};
-        dialog.Loaded+=(s,e)=>shade.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
+        Grid layer=null;
+        bool fading=false;
+        void HideLayer(Action after=null){
+            if(layer==null||fading)return;
+            fading=true;layer.IsHitTestVisible=false;
+            var fade=new System.Windows.Media.Animation.DoubleAnimation(0,duration);
+            fade.Completed+=(s,e)=>{
+                if(layer==null)return;
+                shade.Children.Remove(layer);layer=null;fading=false;panel.IsEnabled=true;backplate.IsEnabled=true;
+                previewing=false;SyncAppearance();
+                if(dialog.IsVisible)after?.Invoke();
+            };
+            layer.BeginAnimation(OpacityProperty,fade);
+        }
+        void ShowLayer(bool language){
+            if(layer!=null||closing)return;
+            var prior=Keyboard.FocusedElement;
+            panel.IsEnabled=false;backplate.IsEnabled=false;
+            layer=new Grid{Background=Paint("#66112338")};
+            void Cancel()=>HideLayer(()=>Keyboard.Focus(prior));
+            var dismiss=new Button{Template=backplate.Template,Focusable=false,IsTabStop=false};
+            System.Windows.Automation.AutomationProperties.SetName(dismiss,Tr("Close"));
+            dismiss.Click+=(s,e)=>Cancel();
+            layer.Children.Add(dismiss);
+            var box=new Border{CornerRadius=new CornerRadius(20),Background=Paint(Surface),Margin=new Thickness(26),
+                MaxWidth=language?484:632,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(20)};
+            var inner=new DockPanel();
+            var exit=Btn(Tr("Close"),Cancel);
+            var title=Pair(Heading(Tr(language?"Language":"Theme"),language?"language":"theme",18),exit);
+            title.Margin=new Thickness(4,0,3,14);DockPanel.SetDock(title,Dock.Top);inner.Children.Add(title);
+            var view=Scroller();
+            view.Content=language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>HideLayer(Build),Cancel);
+            inner.Children.Add(view);box.Child=inner;layer.Children.Add(box);
+            KeyboardNavigation.SetTabNavigation(layer,KeyboardNavigationMode.Cycle);
+            shade.Children.Add(layer);exit.Focus();
+            layer.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
+        }
+        dialog.Closed+=(s,e)=>{if(previewing){previewing=false;SyncAppearance();}};
+        dialog.PreviewKeyDown+=(s,e)=>{
+            if(e.Key==Key.Escape){e.Handled=true;if(layer!=null)HideLayer();else Dismiss();}
+            if(e.Key==Key.L&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;ShowLayer(true);}
+        };
+        dialog.Loaded+=(s,e)=>{
+            shade.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
+            if(openLanguage)ShowLayer(true);
+        };
+        void Build(){
+        dialog.Title="Drako Monitor  ·  "+Tr("Settings");
+        dock.Children.Clear();
+        System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
+
         var close=Btn(Tr("Close"),Dismiss);
         var head=Pair(Heading(Tr("Settings"),"gear",19),close);
-        var bar=new Border{Child=head,CornerRadius=new CornerRadius(radius,radius,0,0),Padding=new Thickness(24,15,18,15),Background=Brushes.White};
+        var bar=new Border{Child=head,CornerRadius=new CornerRadius(radius,radius,0,0),Padding=new Thickness(24,15,18,15),Background=Paint(Surface)};
         DockPanel.SetDock(bar,Dock.Top);dock.Children.Add(bar);
         var content=Stack();
         var scroll=Scroller(new Thickness(12,12,12,16));scroll.Content=content;dock.Children.Add(scroll);
         var pin=Switch(Tr("Always on top"),Topmost);
         pin.Checked+=(s,e)=>Topmost=true;pin.Unchecked+=(s,e)=>Topmost=false;
-        var locale=Btn(Names[Index]+"   ›",()=>{dialog.Close();ChooseLanguage();},true);
+        var locale=Btn(Names[Index]+"   ›",()=>ShowLayer(true),true);
         var choice=Pair(T(Tr("Language"),14,Ink,true),locale);
-        var general=Stack(choice,pin);content.Children.Add(Card(general));
+        var theme=Btn((appearance.Mode==0?Tr(active.Name):Tr(modes[appearance.Mode]))+"   ›",()=>ShowLayer(false),true);
+        var appearanceRow=Pair(T(Tr("Theme"),14,Ink,true),theme);
+        appearanceRow.Margin=new Thickness(0,8,0,4);
+        var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
         var protection=Stack(Heading("VPN","VPN",16));
         if(!demo){try{if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}
         if(!Profile.FirstRun){
@@ -185,6 +238,7 @@ partial class MonitorWindow {
         Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");
-        dialog.Content=shade;dialog.ShowDialog();
+        }
+        Build();settingsStage=new Grid();settingsStage.Children.Add(shade);dialog.Content=settingsStage;try{dialog.ShowDialog();}finally{settingsStage=null;}
     }
 }
