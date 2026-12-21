@@ -214,6 +214,21 @@ def connection():
 transport=connection()
 started=time.time()
 
+def device_labels():
+    # Only an explicit server-side alias leaves the server, never the fingerprint.
+    try:
+        path=Path("/etc/drako-monitor/ssh-devices.tsv")
+        if not path.is_file() or path.stat().st_size>65536:
+            return {}
+        labels={}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key,_,label=line.partition("\t")
+            if re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}",key) and 0<len(label)<=48 and label.isprintable():
+                labels[key]=label if key not in labels else ""
+        return labels
+    except (OSError,UnicodeError):
+        return {}
+
 def annotate_logins(rows):
     matched=False
     for row in rows:
@@ -224,6 +239,9 @@ def annotate_logins(rows):
     # Optional existing local database only. Never send login addresses to a web API.
     city=Path("/usr/share/GeoIP/GeoLite2-City.mmdb")
     countries=city.with_name("GeoLite2-Country.mmdb")
+    dbip=city.with_name("dbip-city-lite.mmdb")
+    if not city.is_file() and dbip.is_file():
+        city=dbip
     if not rows or not (city.is_file() or countries.is_file()):
         return
     try:
@@ -233,7 +251,10 @@ def annotate_logins(rows):
                 try:
                     if city.is_file():
                         place=db.city(row["address"])
-                        parts=(place.city.name,place.subdivisions.most_specific.iso_code,place.country.iso_code)
+                        area=place.subdivisions.most_specific
+                        parts=(place.city.name,area.iso_code or area.name,place.country.iso_code)
+                        if city==dbip:
+                            row["dbip"]=1
                     else:
                         parts=(db.country(row["address"]).country.iso_code,)
                     row["region"]=", ".join(dict.fromkeys(x for x in parts if x))
@@ -257,6 +278,7 @@ def logins():
     if not lines:
         return {}
     accepted=[]
+    labels=device_labels()
     failed=0
     for line in lines[-5000:]:
         entry=json.loads(line)
@@ -270,7 +292,9 @@ def logins():
             try:
                 addr=str(ipaddress.ip_address(m.group(3)))
                 micros=int(entry["__REALTIME_TIMESTAMP"])
+                fp=re.match(r" ssh2: \S+ (SHA256:[A-Za-z0-9+/]{43})(?:\s|$)",text[m.end():]) if m.group(1)=="publickey" else None
                 accepted.append(dict(at=micros//1000000,event=str(micros),user=m.group(2),
+                                     device=labels.get(fp.group(1),"") if fp else "",
                                      method=m.group(1),address=addr,port=int(m.group(4))))
             except (ValueError,KeyError):
                 continue

@@ -104,6 +104,7 @@ partial class MonitorWindow {
             if(r.N("current")==1)device=Tr("This PC · Monitor");
             else if(demo)device=r.S("device");
             else if(cache.FromHere(r))device=Tr("PC · Monitor");
+            else if(r.S("device")!="")device=r.S("device");
             else if(notes.TryGetValue(r.S("at")+" "+user+" "+ip,out var label)&&
                 logins.Count(l=>l.N("at")==time&&l.S("user")==user&&l.S("address")==ip)==1)device=label;
             if(region==""&&notes.TryGetValue(ip,out var place))region=place;
@@ -136,7 +137,7 @@ partial class MonitorWindow {
             Card(Pair(details,Btn(Tr("Get report"),Provider,true))),
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
-            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown."),
+            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
             new[]{Tr("Time"),Tr("User"),Tr("Device"),Tr("Source address"),Tr("Network region"),Tr("Method")},
             new double[]{2.22,1.17,1.99,1.8,2.15,1.15},LoginRows()));
     }
