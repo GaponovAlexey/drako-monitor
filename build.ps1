@@ -49,7 +49,7 @@ try{
     }
 }finally{$writer.Dispose()}
 try{
-dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:collect.py,collect.py /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' @refs Main.cs Charts.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Security.cs Design.cs Language.cs Demo.cs Preferences.cs Vpn.cs
+dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:collect.py,collect.py /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' @refs Main.cs Charts.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Security.cs Design.cs Language.cs Demo.cs Preferences.cs Vpn.cs VpnModes.cs
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 }finally{Remove-Item -LiteralPath $fonts}
 Get-Item -LiteralPath 'Drako Monitor.exe' | Select-Object FullName,Length

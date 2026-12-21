@@ -14,9 +14,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-sealed class Vpn : IDisposable {
+sealed partial class Vpn : IDisposable {
     public sealed class Endpoint {
         public string Id,Address;
+        public VpnMode Current;
         public long Offset;
         public DateTime Created;
         public string LastState="",Handshake="",Cipher="";
@@ -58,7 +59,7 @@ sealed class Vpn : IDisposable {
     bool disposed,queued;
     static string FileFor(string id)=>Path.Combine(Config,id+".ovpn");
     // Accept exactly the bundled client policy and inline credentials. Never execute arbitrary profiles.
-    static string Parse(string input){
+    static string Parse(string input,out VpnMode mode,out string template){
         if(input.Length>65536||input.Any(c=>c>126||(c<32&&c!='\r'&&c!='\n')))throw new InvalidDataException();
         string text=input.Replace("\r\n","\n").TrimEnd('\n');
         var m=Regex.Match(text,@"\nremote ([0-9.]{7,15}) 1194\n");
@@ -70,7 +71,17 @@ sealed class Vpn : IDisposable {
             if(policy.Length!=3)throw new InvalidDataException();
             header=policy[1].Replace("$1",address)+"\n";
         }
-        if(!text.StartsWith(header,StringComparison.Ordinal))throw new InvalidDataException();
+        template=header;mode=VpnMode.Udp;
+        if(!text.StartsWith(header,StringComparison.Ordinal)){
+            int pos=text.IndexOf("<ca>",StringComparison.Ordinal);
+            if(pos<0)throw new InvalidDataException();
+            header=text.Substring(0,pos);
+            bool found=false;
+            foreach(VpnMode value in Enum.GetValues(typeof(VpnMode))){
+                if(header==Header(template,value)){mode=value;found=true;break;}
+            }
+            if(!found)throw new InvalidDataException();
+        }
         const string cert=@"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----";
         const string key=@"-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----";
         const string control=@"(?:#[^\n]*\n)*-----BEGIN OpenVPN Static key V1-----\n(?:[a-f0-9]{32}\n){16}-----END OpenVPN Static key V1-----";
@@ -85,14 +96,14 @@ sealed class Vpn : IDisposable {
     }
     public void Import(string file){
         var raw=ReadProfile(file);
-        var address=Parse(raw);
+        var address=Parse(raw,out var current,out _);
         var id=Prefix+Regex.Replace(Path.GetFileNameWithoutExtension(file),@"[^A-Za-z0-9_-]","-");
         if(id.Length>53)id=id.Substring(0,53);
         if(Servers.Any(e=>e.Address==address))throw new InvalidOperationException();
         if(File.Exists(FileFor(id)))id=Prefix+address.Replace('.','-');
         using(var f=new FileStream(FileFor(id),FileMode.CreateNew,FileAccess.Write,FileShare.None))
         using(var w=new StreamWriter(f,new UTF8Encoding(false)))w.Write(raw);
-        Selected=new Endpoint{Id=id,Address=address};Servers.Add(Selected);Notice="";
+        Selected=new Endpoint{Id=id,Address=address,Current=current};Servers.Add(Selected);Notice="";
         if(Installed&&Process.GetProcessesByName("openvpn-gui").Length!=0)Command("rescan");
     }
     public Vpn(Dispatcher dispatcher,Action redraw){
@@ -101,7 +112,7 @@ sealed class Vpn : IDisposable {
         foreach(string path in Directory.EnumerateFiles(Config,Prefix+"*.ovpn")){
             string id=Path.GetFileNameWithoutExtension(path);
             if(!Regex.IsMatch(id,@"\ADrakoPQ-[a-zA-Z0-9_-]{1,55}\z"))continue;
-            try{Servers.Add(new Endpoint{Address=Parse(ReadProfile(path)),Id=id});}
+            try{Servers.Add(new Endpoint{Address=Parse(ReadProfile(path),out var current,out _),Id=id,Current=current});}
             catch{Notice="Invalid VPN profile";}
         }
         Selected=Servers.FirstOrDefault();
@@ -118,13 +129,27 @@ sealed class Vpn : IDisposable {
         watch.Changed+=Changed;watch.Created+=Changed;watch.Deleted+=Changed;
         watch.EnableRaisingEvents=true;
         NetworkChange.NetworkAddressChanged+=Changed;
+        routeEvent=(context,row,change)=>Changed(null,EventArgs.Empty);
+        if(NotifyRouteChange2(2,routeEvent,IntPtr.Zero,false,out routeHandle)!=0)routeHandle=IntPtr.Zero;
     }
+    delegate void RouteEvent(IntPtr context,IntPtr row,int change);
+    readonly RouteEvent routeEvent;
+    readonly IntPtr routeHandle;
+    [DllImport("iphlpapi.dll")] static extern uint NotifyRouteChange2(ushort family,RouteEvent callback,IntPtr context,[MarshalAs(UnmanagedType.U1)]bool initial,out IntPtr handle);
+    [DllImport("iphlpapi.dll")] static extern uint CancelMibChangeNotify2(IntPtr handle);
     void Changed(object sender,EventArgs args){
         lock(this){if(disposed||queued)return;queued=true;}
-        ui.BeginInvoke(new Action(()=>{lock(this){queued=false;if(disposed)return;}update();}));
+        // OpenVPN publishes CONNECTED just after the route notification. Coalesce that burst.
+        ui.BeginInvoke(new Action(async ()=>{
+            await System.Threading.Tasks.Task.Delay(450);
+            lock(this){queued=false;if(disposed)return;}
+            update();
+        }));
     }
     public void Dispose(){
         lock(this){disposed=true;}
+        if(routeHandle!=IntPtr.Zero)CancelMibChangeNotify2(routeHandle);
+        StopBridge();
         NetworkChange.NetworkAddressChanged-=Changed;watch.Dispose();deadline.Stop();
     }
     static void Command(string command){
@@ -132,21 +157,18 @@ sealed class Vpn : IDisposable {
     }
     public void Toggle(){
         if(Active!=null||Pending!=""){
-            Command("disconnect "+(Active?.Id??Pending));
+            StopBridge();Command("disconnect "+(Active?.Id??Pending));
             deadline.Stop();Pending="";Notice="";return;
         }
-        if(Selected==null||!Installed||Parse(ReadProfile(FileFor(Selected.Id)))!=Selected.Address)throw new InvalidDataException();
+        if(Selected==null||!Installed)throw new InvalidDataException();
         if(NetworkInterface.GetAllNetworkInterfaces().Any(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.IndexOf("Cloudflare",StringComparison.OrdinalIgnoreCase)>=0)){
             Notice="Disconnect WARP first";return;
         }
+        Prepare();
         Selected.Offset=0;Selected.LastState=Selected.Handshake=Selected.Cipher="";
         Command("connect "+Selected.Id);Pending=Selected.Id;Notice="";deadline.Start();
     }
     [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint ip,out uint index);
-    static bool Routed(int index){
-        // Check both IPv4 halves without sending a probe (1.1.1.1 and 149.9.1.1).
-        return GetBestInterface(0x01010101,out var a)==0&&a==index&&GetBestInterface(0x01010995,out var b)==0&&b==index;
-    }
     public void Inspect(){
         Active=null;
         var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.StartsWith("TAP-Windows",StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -158,10 +180,25 @@ sealed class Vpn : IDisposable {
             string channel=server.Handshake;
             if(parts.Length<6||parts[1]!="CONNECTED"||parts[2]!="SUCCESS"||parts[4]!=server.Address||
                 !channel.Contains("TLSv1.3")||!channel.Contains("X25519MLKEM768")||!channel.Contains("ML-DSA-65"))continue;
-            if(!adapters.Any(a=>a.GetIPProperties().UnicastAddresses.Any(ip=>ip.Address.ToString()==parts[3])&&Routed(a.GetIPProperties().GetIPv4Properties().Index)))continue;
+            var tap=adapters.FirstOrDefault(a=>a.GetIPProperties().UnicastAddresses.Any(ip=>ip.Address.ToString()==parts[3]));
+            if(tap==null)continue;
             if(!server.Cipher.Contains("Data Channel: cipher 'AES-256-GCM'"))continue;
-            Active=Selected=server;Pending=Notice="";deadline.Stop();return;
+            Active=Selected=server;Mode=server.Current;
+            if(!Matches(tap,Mode)){
+                StopBridge();
+                if(Pending!=""){Active=null;continue;}
+                Notice="Check VPN routes and DNS";return;
+            }
+            Pending=Notice="";deadline.Stop();
+            if(Mode==VpnMode.Proxy){
+                int index=tap.GetIPProperties().GetIPv4Properties().Index;
+                if(bridge!=null&&bridge.Index!=index)StopBridge();
+                try{if(bridge==null)bridge=new LoopbackBridge(index,parts[3]);}
+                catch{Notice="Local proxy unavailable";}
+            }else StopBridge();
+            return;
         }
+        StopBridge();
     }
 }
 
@@ -170,7 +207,7 @@ partial class MonitorWindow {
     string vpnInfo="";
     void UpdateVpn(){
         if(IsVisible&&page==7)ShowPage(false);
-        else if(vpn!=null&&vpn.Pending!=""){
+        else if(vpn!=null){
             try{vpn.Inspect();}catch{vpn.Notice="Check OpenVPN GUI";}
         }
     }
@@ -207,13 +244,13 @@ partial class MonitorWindow {
             var ring=new Border{CornerRadius=new CornerRadius(72),Width=144,Height=144,
                 Background=Paint(online?"#E2F7F1":"#F1F5FA"),Child=Symbol("VPN",78,online?Teal:Muted)};
             Center(ring,8);
-            Center(T(Tr(online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
+            Center(T(Tr(online&&!demo&&vpn.Notice!=""?"Check OpenVPN GUI":online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
             Center(T(selected==null?Tr("Add server"):selected.Name+"   ·   "+selected.Address,15),8);
             var main=Btn(Tr(!installed?"Install OpenVPN":online?"Disconnect":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),()=>{
                 if(demo)return;
                 if(!installed){OpenLink("https://openvpn.net/community-downloads/");return;}
                 if(selected==null){ImportVpn();return;}
-                try{vpnInfo="";vpn.Toggle();}
+                try{vpnInfo="";expandModes=false;vpn.Toggle();}
                 catch{vpnInfo="Check OpenVPN GUI";}
                 UpdateVpn();
             },false,true);
@@ -243,9 +280,7 @@ partial class MonitorWindow {
             }
             var guide=Btn(Tr("Setup guide"),()=>OpenLink("https://github.com/GaponovAlexey/drako-monitor#vpn"),true);
             guide.IsEnabled=!demo;
-            var right=Stack(Card(list),Card(Stack(Pair(Heading(Tr("Traffic and DNS"),"network"),guide),
-                WrapText(Tr("IPv4 and DNS use the tunnel. IPv6 is blocked. No kill switch."),14),
-                T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",13,Muted))));
+            var right=Stack(ModeMenu(online||waiting),Card(list),Card(Pair(T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",14,Muted),guide)));
             var grid=new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(right,1);grid.Children.Add(Card(box));grid.Children.Add(right);

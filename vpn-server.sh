@@ -2,6 +2,8 @@
 # Usage: sudo sh vpn-server.sh 203.0.113.77 laptop
 set -eu
 umask 077
+gateway="$(dirname "$(readlink -f "$0")")/vpn-gateway.go"
+test -f "$gateway" || { echo "Place vpn-gateway.go beside this script" >&2; exit 1; }
 ip4=${1:?Public IPv4 of this Linux host}
 case "$ip4" in *[!0-9.]*) exit 2;; esac
 ip -o -4 addr show | grep -F " $ip4/" >/dev/null || { echo 'Specify an IPv4 assigned to this host' >&2; exit 1; }
@@ -16,6 +18,48 @@ test "$(stat -c %a .)" = 700
 if ! docker image inspect drako-vpn:1 >/dev/null 2>&1; then
  printf '%s\n' 'FROM alpine:3.23' 'RUN apk add --no-cache openvpn openssl iptables' > Dockerfile
  docker build -t drako-vpn:1 - < Dockerfile
+fi
+if ! docker image inspect drako-vpn:2 >/dev/null 2>&1; then
+mkdir -p modes
+cp "$gateway" modes/vpn-gateway.go
+cat > modes/launch.sh <<'LAUNCH'
+#!/bin/sh
+set -eu
+ip4=${1:?public IPv4 address}
+case "$ip4" in *[!0-9.]*) exit 2;; esac
+iptables -P FORWARD DROP
+for i in 1 2 3; do ip addr add "10.86.43.$i/32" dev lo; done
+iptables -I INPUT -d 10.86.43.0/24 ! -i tun0 -j DROP
+for proto in tcp udp; do
+ for i in 1 2; do
+  iptables -A INPUT -i tun0 -s 10.86.42.0/24 -d "10.86.43.$i" -p "$proto" --dport 53 -j ACCEPT
+ done
+done
+iptables -A INPUT -i tun0 -s 10.86.42.0/24 -d 10.86.43.3 -p tcp --dport 1080 -j ACCEPT
+iptables -A INPUT -i tun0 -j DROP
+iptables -A FORWARD -i eth0 -o tun0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+for net in "$ip4" 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
+ iptables -A FORWARD -i tun0 -d "$net" -j DROP
+ iptables -A OUTPUT -o eth0 -m owner --uid-owner 10001 -d "$net" -j DROP
+done
+iptables -A FORWARD -i tun0 -o eth0 -s 10.86.42.0/24 -j ACCEPT
+iptables -t nat -A POSTROUTING -s 10.86.42.0/24 -o eth0 -j MASQUERADE
+su-exec 10001:10001 /usr/local/bin/gateway "$ip4" &
+openvpn --config /vpn/server.conf &
+wait -n
+exit 1
+LAUNCH
+cat > modes/Dockerfile <<'BUILD'
+FROM alpine:3.23 AS builder
+RUN apk add --no-cache go
+COPY vpn-gateway.go /src/
+RUN CGO_ENABLED=0 GOMAXPROCS=2 go build -trimpath -ldflags="-s -w" -o /gateway /src/vpn-gateway.go
+FROM drako-vpn:1
+RUN apk add --no-cache ca-certificates su-exec iproute2
+COPY --from=builder /gateway /usr/local/bin/gateway
+COPY launch.sh /launch.sh
+BUILD
+docker build -t drako-vpn:2 modes
 fi
 host=${1:?public IPv4 address}
 name=${2:?unique device name}
@@ -101,21 +145,8 @@ persist-key
 persist-tun
 verb 3
 END
- cat > pki/launch.sh <<'END'
-#!/bin/sh
-set -eu
-ip4=${1:?public IPv4 address}
-case "$ip4" in *[!0-9.]*) exit 2;; esac
-iptables -P FORWARD DROP
-iptables -A INPUT -i tun0 -j DROP
-iptables -A FORWARD -i eth0 -o tun0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-for net in "$ip4" 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
- iptables -A FORWARD -i tun0 -d "$net" -j DROP
-done
-iptables -A FORWARD -i tun0 -o eth0 -s 10.86.42.0/24 -j ACCEPT
-iptables -t nat -A POSTROUTING -s 10.86.42.0/24 -o eth0 -j MASQUERADE
-exec openvpn --config /vpn/server.conf
-END
- docker run -d --restart unless-stopped --name drako-vpn --cpus 1 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 drako-vpn:1 sh /vpn/launch.sh "$ip4"
+ docker run -d --restart unless-stopped --name drako-vpn --cpus 1 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 drako-vpn:2 sh /launch.sh "$ip4"
+elif test "$(docker inspect --format '{{.Config.Image}}' drako-vpn)" != drako-vpn:2; then
+ echo "Existing gateway requires an upgrade before encrypted DNS and proxy modes work" >&2
 fi
 echo "Private client file /opt/drako-vpn/$2.ovpn"
