@@ -497,3 +497,7 @@ System logs	Системные журналы	Системні журнали	Dz
 System cache	Системный кэш	Системний кеш	Pamięć podręczna	Caché del sistema	Systemcache	Cache système	Cache do sistema	Cache di sistema	系统缓存
 Local backups	Локальные копии	Локальні копії	Kopie lokalne	Copias locales	Lokale Sicherungen	Sauvegardes locales	Cópias locais	Backup locali	本地备份
 Same interval. A dash means no data.	За тот же интервал. Прочерк означает, что нет замера.	За той самий час. Риска означає відсутність даних.	Ten sam okres. Kreska oznacza brak danych.	Mismo intervalo. Un guion indica que faltan datos.	Gleicher Zeitraum. Ein Strich bedeutet fehlende Daten.	Même période. Un tiret indique une mesure absente.	Mesmo intervalo. Um traço indica falta de dados.	Stesso intervallo. Il trattino indica dati mancanti.	同一时段，横线表示没有数据。
+Minimize window	Свернуть	Згорнути	Minimalizuj	Minimizar	Minimieren	Réduire	Minimizar	Riduci a icona	最小化
+Maximize window	Развернуть	Розгорнути	Maksymalizuj	Maximizar	Maximieren	Agrandir	Maximizar	Ingrandisci	最大化
+Restore window	Вернуть прежний размер	Відновити розмір	Przywróć rozmiar	Restaurar	Wiederherstellen	Restaurer	Restaurar	Ripristina	还原
+Hide in tray	Свернуть в трей	Згорнути в трей	Ukryj w zasobniku	Ocultar en la bandeja	Im Infobereich ausblenden	Masquer dans la zone de notification	Ocultar na bandeja	Nascondi nell’area di notifica	隐藏到系统托盘

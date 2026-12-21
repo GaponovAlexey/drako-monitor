@@ -75,7 +75,7 @@ partial class MonitorWindow {
         },false,true);
         dialog.Closing+=(s,e)=>{if(!load.IsEnabled )e.Cancel=true;};
         var close=Btn(Tr("Cancel"),()=>dialog.Close());
-        dialog.Content=Card(Stack(Heading(Tr("DDoS protection"),Tr("Security")),T(Tr("Public server IPv4"),13,Muted),ip,T(Tr("OVHcloud read token"),13,Muted),token,status,Pair(close,load)));
+        dialog.Content=Card(Stack(Pair(Heading(Tr("DDoS protection"),Tr("Security")),WindowControls(dialog,51)),T(Tr("Public server IPv4"),13,Muted),ip,T(Tr("OVHcloud read token"),13,Muted),token,status,Pair(close,load)));
         dialog.ShowDialog();
     }
     // Optional, manually supplied notes stay on this PC. They never grant trust.

@@ -70,6 +70,7 @@ partial class MonitorWindow {
         if(!demo)try{Loc.Save();}catch{Note(Loc.Tr("Your language preference could not be saved."));}
     }
     void RefreshLabels(){
+        refreshCaption?.Invoke();
         settings.ToolTip=Loc.Tr("Settings")+"   Ctrl+,";
         System.Windows.Automation.AutomationProperties.SetName(settings,Loc.Tr("Settings"));
         toggle.Content=(feed.Live||retry.IsEnabled)?Loc.Tr("Disconnect"):LoginLabel;

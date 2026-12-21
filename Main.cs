@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.28.0.0")]
-[assembly:AssemblyFileVersion("1.28.0.0")]
+[assembly:AssemblyVersion("1.29.0.0")]
+[assembly:AssemblyFileVersion("1.29.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -195,7 +195,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.28";
+        StartAppearance();Title="Drako Monitor   ·   1.29";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -216,7 +216,11 @@ partial class MonitorWindow : Window {
         toggle=Btn(Tr("Connect via SSH"),()=>{if(feed.Live||retry.IsEnabled)Disconnect();else Login();},false,true);
         toggle.MinWidth=154;
         info.Margin=new Thickness(0,0,12,0);
-        var top=Pair(brand,Line(info,settings,toggle));top.Margin=new Thickness(22,12,22,12);
+        var controls=WindowControls(this,64);
+        controls.Margin=new Thickness(12,0,0,0);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(settings,true);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(toggle,true);
+        var top=Pair(brand,Line(info,settings,toggle,controls));top.Margin=new Thickness(22,12,16,12);
         var header=new Border{Background=Paint(Surface),Child=top};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         nav.Margin=new Thickness(14,0,14,0);
         var menu=new Border{Background=Paint(Surface),Child=nav};

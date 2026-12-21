@@ -107,7 +107,7 @@ partial class MonitorWindow {
     }
     static readonly string[] modes={"Fixed theme","Follow Windows","Schedule"};
     sealed class Appearance {
-        public int Mode,Single,Day,Night=4,From=480,Until=1200;
+        public int Mode=1,Single,Day,Night=4,From=480,Until=1200;
         public Appearance Copy()=>(Appearance)MemberwiseClone();
         static string FileName=>Path.Combine(Profile.Root,"appearance.txt");
         public static Appearance Load(){

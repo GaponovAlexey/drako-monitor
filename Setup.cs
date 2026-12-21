@@ -135,9 +135,9 @@ partial class MonitorWindow {
                 Process.Start(p.Command(true)).Dispose();
             }catch(Exception ex){Notice(ex.Message);}
         },true);
-        var top=Line(Brand(44,new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/images/ssh.png"))),Stack(T(Tr("SSH connection"),22,Ink,true),
-            T(Profile.FirstRun?Tr("Try a connection without changing saved settings"):Tr("Linux and PostgreSQL monitoring"),12,Muted)));
-        top.Margin=new Thickness(8,2,8,16);
+        var top=new DockPanel{Children={Brand(44,new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/images/ssh.png"))),Stack(T(Tr("SSH connection"),22,Ink,true),
+            T(Profile.FirstRun?Tr("Try a connection without changing saved settings"):Tr("Linux and PostgreSQL monitoring"),12,Muted))}};
+        top.Margin=new Thickness(0,0,8,0);
         System.Windows.Automation.AutomationProperties.SetName(key,Tr("OpenSSH private key"));
         System.Windows.Automation.AutomationProperties.SetName(linuxKey,Tr("Linux key path"));
         var manual=Stack(Columns(2,input(Tr("Server address"),host),input(Tr("SSH username"),user)),
@@ -231,7 +231,7 @@ partial class MonitorWindow {
             Stack(help(Tr("Verify the fingerprint with the server owner before accepting it.")),trust));
         trust.HorizontalAlignment=HorizontalAlignment.Left;trust.Margin=new Thickness(8,7,8,4);
         verify.IsExpanded=connectError==Tr("The host key changed. Stop and verify the fingerprint with the server owner.") || connectError==Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.");
-        var content=Stack(top,form,review,verify,transfer);
+        var content=Stack(form,review,verify,transfer);
         var save=Btn(saveOnly?Tr("Save"):profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),async ()=>{
             try{
                 bool connect=!saveOnly&&(profile.Host==""||connectError!=""||chosen||localId!=profile.LocalId);
@@ -263,6 +263,9 @@ partial class MonitorWindow {
         review.IsVisibleChanged+=(s,e)=>reset.Visibility=!saveOnly&&(chosen||profile.Host!="")?Visibility.Visible:Visibility.Hidden;
         var actions=Stack(note,Pair(reset,Line(cancel,save)));actions.Margin=new Thickness(28,10,26,20);
         var panel=new DockPanel{Background=Paint(Surface)};DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
+        var caption=Pair(top,WindowControls(dialog,62));
+        caption.Margin=new Thickness(28,16,20,0);
+        DockPanel.SetDock(caption,Dock.Top);panel.Children.Add(caption);
         scroller.Content=content;panel.Children.Add(scroller);
         dialog.Content=panel;dialog.Loaded+=(s,e)=>Edit();return dialog;
     }

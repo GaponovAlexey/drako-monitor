@@ -19,9 +19,54 @@ partial class MonitorWindow {
         w.Resources[typeof(ToolTip)]=new Style(typeof(ToolTip)){Setters={
             new Setter(Control.FontFamilyProperty,Inter),new Setter(Control.FontSizeProperty,14.0)}};
     }
+    Action refreshCaption;
+    StackPanel WindowControls(Window window,double height){
+        bool resize=window.ResizeMode==ResizeMode.CanResize;
+        System.Windows.Shell.WindowChrome.SetWindowChrome(window,new System.Windows.Shell.WindowChrome{
+            GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(0),
+            CaptionHeight=height,ResizeBorderThickness=new Thickness(resize?6:0),UseAeroCaptionButtons=false
+        });
+        var controls=Line();
+        controls.VerticalAlignment=VerticalAlignment.Center;
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(controls,true);
+        Button Add(Action click){
+            var button=Btn("",click,radius:7);
+            button.Width=36;button.Height=34;button.Padding=new Thickness(0);
+            controls.Children.Add(button);
+            return button;
+        }
+        void Label(Button button,string name,string icon,string color){
+            button.Content=Symbol(icon,20,color);
+            button.ToolTip=Loc.Tr(name);
+            AutomationProperties.SetName(button,Loc.Tr(name));
+        }
+        var min=resize?Add(()=>window.WindowState=WindowState.Minimized):null;
+        var max=resize?Add(()=>window.WindowState=window.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized):null;
+        var close=Add(window.Close);
+        void Refresh(){
+            if(resize){
+                bool large=window.WindowState==WindowState.Maximized;
+                Label(min,"Minimize window","win-min",Muted);
+                Label(max,large?"Restore window":"Maximize window",large?"win-restore":"win-max",Teal);
+            }
+            Label(close,window==this&&!demo?"Hide in tray":"Close","win-close",Red);
+        }
+        if(window==this)refreshCaption=Refresh;
+        window.StateChanged+=(s,e)=>{
+            // Windows extends the resize frame outside the work area when maximized.
+            window.Padding=new Thickness(window.WindowState==WindowState.Maximized?8:0);
+            Refresh();
+        };
+        Refresh();
+        return controls;
+    }
     static FrameworkElement Symbol(string id,double size,string color=Teal){
         string main,detail=null;
         switch(Loc.English(id)){
+            case "win-min":main="M5 12H19";break;
+            case "win-max":main="M7 5H17Q19 5 19 7V17Q19 19 17 19H7Q5 19 5 17V7Q5 5 7 5Z";break;
+            case "win-restore":main="M8 8V6Q8 4 10 4H18Q20 4 20 6V14Q20 16 18 16H16 M6 8H14Q16 8 16 10V18Q16 20 14 20H6Q4 20 4 18V10Q4 8 6 8Z";break;
+            case "win-close":main="M5 5L19 19 M19 5L5 19";break;
             case "gear":
                 main="M10 2H14L14.6 4.6L16.6 5.5L19 4.2L21.8 7L20.5 9.4L21.4 11.4L23 12V14L20.6 14.7L19.8 16.4L21 18.6L18.4 21.2L16.1 20L14.4 20.7L14 23H10L9.4 20.5L7.6 19.7L5.4 21L2.8 18.4L4 16L3.3 14.4L1 14V10L3.4 9.4L4.2 7.6L3 5.4L5.6 2.8L8 4.1L9.5 3.5Z";
                 detail="M15.6 12A3.6 3.6 0 1 1 8.4 12A3.6 3.6 0 1 1 15.6 12Z";break;
