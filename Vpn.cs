@@ -176,6 +176,9 @@ sealed partial class Vpn : IDisposable {
     }
     [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint ip,out uint index);
     public void Inspect(){
+        try{InspectTunnel();}finally{CheckGui();}
+    }
+    void InspectTunnel(){
         Active=null;
         if(Managed){InspectBoot();return;}
         var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.StartsWith("TAP-Windows",StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -237,6 +240,7 @@ partial class MonitorWindow {
                 if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);
                 vpn.Inspect();
             }
+            bool recovery=!demo&&vpn.Recovery;
             bool managed=!demo&&vpn.Managed,busy=!demo&&vpn.Busy;
             bool online=demo||vpn.Active!=null,waiting=!demo&&(vpn.Pending!=""||managed&&!online||busy);
             bool installed=demo||vpn.Installed;
@@ -252,11 +256,11 @@ partial class MonitorWindow {
             var ring=new Border{CornerRadius=new CornerRadius(72),Width=144,Height=144,
                 Background=Paint(online?"#E2F7F1":"#F1F5FA"),Child=Symbol("VPN",78,online?Teal:Muted)};
             Center(ring,8);
-            Center(T(Tr(online&&!demo&&vpn.Notice!=""?"Check OpenVPN GUI":online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
+            Center(T(Tr(recovery?"Network locked":busy?"Applying…":online&&!demo&&vpn.Notice!=""?"Check OpenVPN GUI":online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
             Center(T(selected==null?Tr("Add server"):selected.Name+"   ·   "+selected.Address,15),8);
-            var main=Btn(Tr(busy?"Applying…":managed?"Disable automatic VPN":!installed?"Install OpenVPN":online?"Disconnect":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),()=>{
+            var main=Btn(Tr(busy?"Applying…":recovery?"Restore direct internet":managed?"Disable automatic VPN":!installed?"Install OpenVPN":online?"Disconnect":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),()=>{
                 if(demo)return;
-                if(managed){vpnInfo="";_=vpn.ChangeBoot(false);return;}
+                if(managed||recovery){vpnInfo="";_=vpn.ChangeBoot(false);return;}
                 if(!installed){OpenLink("https://openvpn.net/community-downloads/");return;}
                 if(selected==null){ImportVpn();return;}
                 try{
@@ -268,7 +272,7 @@ partial class MonitorWindow {
                 UpdateVpn();
             },false,true);
             main.IsHitTestVisible=main.Focusable=!demo&&!busy;main.MinWidth=196;main.Height=48;Center(main,22);
-            if(!demo&&!online&&!waiting){
+            if(!demo&&!online&&!waiting&&!recovery){
                 var auto=Option(Tr("Start with Windows and reconnect"),vpn.Boot);
                 auto.Click+=(s,e)=>{vpn.Boot=auto.IsChecked==true;UpdateVpn();};
                 Center(auto,17);
@@ -282,7 +286,7 @@ partial class MonitorWindow {
             if(!demo&&!Vpn.Full(vpn.Mode))Center(WrapText(Tr("Direct traffic stays online."),14,Amber),10);
             Center(T(Tr("Hybrid post-quantum VPN"),14,Teal,true),20);
             Center(T("X25519 + ML-KEM-768   ·   AES-256-GCM",13,Muted),6);
-            string warning=demo?"":vpnInfo!=""?vpnInfo:vpn.Notice;
+            string warning=demo?"":recovery?"Network locked":vpnInfo!=""?vpnInfo:vpn.SwitchError!=""?vpn.SwitchError:vpn.Notice;
             if(warning!="")Center(WrapText(Tr(warning),14,Amber,true),10);
             var add=Btn("+  "+Tr("Add server"),ImportVpn,true);
             add.IsHitTestVisible=add.Focusable=!demo&&!waiting&&!online;
@@ -305,7 +309,7 @@ partial class MonitorWindow {
             }
             var guide=Btn(Tr("Setup guide"),()=>OpenLink("https://github.com/GaponovAlexey/drako-monitor#vpn"),true);
             guide.IsEnabled=!demo;
-            var right=Stack(ModeMenu(online||waiting),Card(list),Card(Pair(T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",14,Muted),guide)));
+            var right=Stack(ModeMenu(demo||busy||recovery||waiting&&!managed),Card(list),Card(Pair(T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",14,Muted),guide)));
             var grid=new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(right,1);grid.Children.Add(Card(box));grid.Children.Add(right);

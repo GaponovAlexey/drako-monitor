@@ -60,6 +60,7 @@ partial class Vpn {
     }
     static void RemoveManaged(ServiceController svc){
         TunnelLock.Apply(null,null);
+        File.Delete(Transition);
         if(!File.Exists(State))return;
         Restart(svc,true);
         try{File.Delete(AutoPath);File.Delete(State);}
@@ -74,6 +75,10 @@ partial class Vpn {
             using(var svc=new ServiceController("OpenVPNService")){
                 if(!first)return 6;
                 if(args.Length==2&&args[1]=="off"){RemoveManaged(svc);return 0;}
+                if(args.Length==3&&args[1]=="switch"&&Enum.TryParse(args[2],out VpnMode target)&&Enum.IsDefined(typeof(VpnMode),target))
+                    return SwitchService(svc,target);
+                if(args.Length==4&&args[1]=="guard"&&Guid.TryParseExact(args[3],"N",out var nonce))return GuardGui(args[2],nonce);
+                if(File.Exists(Transition))return 32;
                 if(args.Length!=4||!ValidId(args[1])||!Enum.TryParse(args[2],out VpnMode m)||!Enum.IsDefined(typeof(VpnMode),m)||
                     (args[3]!="lock"&&args[3]!="auto")||args[3]=="lock"&&!Full(m))return 7;
                 if(File.Exists(State)||Directory.EnumerateFiles(AutoDir,"*.ovpn",SearchOption.AllDirectories).Any()||
@@ -83,43 +88,17 @@ partial class Vpn {
                 var raw=ReadProfile(FileFor(args[1])).Replace("\r\n","\n");
                 if(raw.Contains("\r"))return 7;
                 var address=Parse(raw,out _,out var template);
-                string body=Header(template,m)+"persist-key\npersist-tun\nconnect-retry 3 30\nresolv-retry infinite\nping 10\nping-restart 35\n"+
-                    raw.Substring(raw.IndexOf("<ca>",StringComparison.Ordinal));
                 bool protect=args[3]=="lock";
                 Restart(svc,true);
                 try{
                     File.WriteAllLines(State,new[]{args[1],m.ToString(),address,args[3]});
-                    PrivateConfig(AutoPath,body);
-                    using(var ready=new ManualResetEventSlim(false)){
-                        RouteEvent route=(ctx,row,kind)=>{
-                            try{if(DataReady(Tap(),m))ready.Set();}catch{}
-                        };
-                        if(NotifyRouteChange2(2,route,IntPtr.Zero,false,out var handle)!=0)throw new IOException();
-                        try{
-                            Restart(svc,false);
-                            if(!ready.Wait(TimeSpan.FromSeconds(40)))throw new IOException();
-                        }finally{CancelMibChangeNotify2(handle);GC.KeepAlive(route);}
-                    }
-                    // A single settling deadline lets the service flush its completion line.
-                    Task.Delay(1200).Wait();
-                    stage=11;
-                    if(!BootReady(Tap(),m))throw new IOException();
+                    PrivateConfig(AutoPath,BootProfile(template,m,raw));
+                    StartChecked(svc,m);
                     if(protect){
                         stage=12;
                         TunnelLock.Apply(tap,address);
-                        try{
-                            stage=13;
-                            // This VPN routes IPv4 only. Never load a per-user curl configuration.
-                            var probe=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"curl.exe"),
-                                "-q -4fs --noproxy * --max-time 12 https://www.cloudflare.com/cdn-cgi/trace"){
-                                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,WorkingDirectory=Environment.SystemDirectory};
-                            using(var p=Process.Start(probe)){
-                                var trace=p.StandardOutput.ReadToEnd();
-                                p.WaitForExit();
-                                if(p.ExitCode!=0){stage=200+p.ExitCode;throw new IOException();}
-                                if(!trace.Split('\n').Any(x=>x.Trim()=="ip="+address)){stage=14;throw new IOException();}
-                            }
-                        }catch{TunnelLock.Apply(null,null);throw;}
+                        try{stage=13;VerifyExit(address);}
+                        catch{TunnelLock.Apply(null,null);throw;}
                     }
                     return 0;
                 }catch{
@@ -130,17 +109,18 @@ partial class Vpn {
         }catch(System.ComponentModel.Win32Exception e){return e.NativeErrorCode;}
         catch{return stage;}
     }
+    static int Admin(string action){
+        using(var p=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--vpn-service "+action){
+            Verb="runas",UseShellExecute=true,WorkingDirectory=Environment.SystemDirectory})){
+            p.WaitForExit();return p.ExitCode;
+        }
+    }
     public async Task ChangeBoot(bool enable){
         if(Busy)return;
-        Busy=true;Notice="";update();
+        Busy=true;Notice=SwitchError="";update();
         try{
             string action=enable?Selected.Id+" "+Mode+" "+(Protection&&Full(Mode)?"lock":"auto"):"off";
-            int result=await Task.Run(()=>{
-                using(var p=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--vpn-service "+action){
-                    Verb="runas",UseShellExecute=true,WorkingDirectory=Environment.SystemDirectory})){
-                    p.WaitForExit();return p.ExitCode;
-                }
-            });
+            int result=await Task.Run(()=>Admin(action));
             if(result!=0)Notice=Loc.Tr("VPN setup failed")+" ("+result.ToString("X")+")";
         }catch{Notice="VPN setup failed";}
         finally{Busy=false;update();}
@@ -154,7 +134,7 @@ partial class Vpn {
     void InspectBoot(){
         var lines=File.ReadAllLines(State);
         if(lines.Length!=4||!ValidId(lines[0])||!Enum.TryParse(lines[1],out VpnMode m))throw new InvalidDataException();
-        Mode=m;Armed=lines[3]=="lock";
+        Mode=m;Armed=lines[3]=="lock";Protection=Armed||lines[3]=="resume";
         Selected=Servers.FirstOrDefault(e=>e.Id==lines[0]&&e.Address==lines[2])??new Endpoint{Id=lines[0],Address=lines[2]};
         var tap=Tap();
         if(!BootReady(tap,m)){StopBridge();return;}

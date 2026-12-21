@@ -50,21 +50,24 @@ static class TunnelLock {
     [DllImport(Api)] static extern uint FwpmFilterDeleteByKey0(IntPtr h,ref Guid key);
     [DllImport("iphlpapi.dll")] static extern uint ConvertInterfaceGuidToLuid(ref Guid guid,out long luid);
     static void Check(uint code){if(code!=0)throw new Win32Exception((int)code);}
-    public static void Apply(NetworkInterface tap,string endpoint){
+    public static void Apply(NetworkInterface tap,string endpoint,bool switching=false){
         Check(FwpmEngineOpen0(IntPtr.Zero,10,IntPtr.Zero,IntPtr.Zero,out var h));
         var name=Marshal.StringToHGlobalUni("Drako Monitor VPN");
         var iface=Marshal.AllocHGlobal(8);
         try{
             Check(FwpmTransactionBegin0(h,0));
-            if(tap==null){
-                for(int i=1;i<=8;i++){
+            // Replace the previous rules within the same transaction. No visible
+            // interval between the old lock and the one used for the handoff.
+            {
+                for(int i=1;i<=10;i++){
                     var k=Key(i);
                     uint r=FwpmFilterDeleteByKey0(h,ref k);
                     if(r!=0x80320003)Check(r);
                 }
                 var result=FwpmSubLayerDeleteByKey0(h,ref group);
                 if(result!=0x80320007)Check(result);
-            }else{
+            }
+            if(tap!=null){
                 var guid=Guid.Parse(tap.Id);
                 Check(ConvertInterfaceGuidToLuid(ref guid,out long luid));
                 Marshal.WriteInt64(iface,luid);
@@ -90,6 +93,10 @@ static class TunnelLock {
                 Add(4,v4,udp,new Match("0c1ba1af-5765-453f-af22-a8f791ac775b",2,68),new Match(port,2,67));
                 Add(5,v4);
                 Add(6,v6,loop);Add(7,v6,tunnel);Add(8,v6);
+                if(switching){
+                    Add(9,new Guid("a82acc24-4ee1-4ee1-b465-fd1d25cb10a4"));
+                    Add(10,new Guid("7b964818-19c7-493a-b71f-832c3684d28c"));
+                }
             }
             Check(FwpmTransactionCommit0(h));
         }catch{FwpmTransactionAbort0(h);throw;}

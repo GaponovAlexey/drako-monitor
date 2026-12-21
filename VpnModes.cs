@@ -125,8 +125,8 @@ partial class MonitorWindow {
         var name=ModeName(mode);
         var row=Btn(name,()=>{
             if(expanded){
-                if(!demo){vpn.Mode=mode;vpnInfo=vpn.Notice="";}
                 expandModes=false;
+                if(!demo){vpnInfo=vpn.Notice=vpn.SwitchError="";_=vpn.Choose(mode);}
             }else expandModes=true;
             UpdateVpn();
         },stretch:true);
@@ -156,7 +156,7 @@ partial class MonitorWindow {
         return row;
     }
     FrameworkElement ModeMenu(bool locked){
-        var m=demo?VpnMode.Web:vpn.Mode;
+        var m=demo?VpnMode.Web:vpn.Destination??vpn.Mode;
         var p=Stack();
         bool expanded=expandModes&&!locked;
         var heading=Heading(Tr("Mode"),"network",17);
@@ -174,7 +174,7 @@ partial class MonitorWindow {
         }else{
             p.Children.Add(ModeRow(m,true,false,locked));
             if(m==VpnMode.Proxy)p.Children.Add(T("SOCKS5h   ·   127.0.0.1:1080",14,Teal));
-            if(locked&&!demo)p.Children.Add(WrapText(Tr("Disconnect to change mode."),13));
+            if(!demo&&vpn.Destination.HasValue)p.Children.Add(WrapText(Tr("Switching securely…"),13,Teal));
         }
         return Card(p);
     }
