@@ -246,15 +246,15 @@ def cloudflare_exits(rows):
                     params=",".join("?" for _ in prefixes)
                     found[addr]=db.execute("SELECT region FROM exits WHERE prefix IN ("+params+") ORDER BY CAST(substr(prefix,instr(prefix,'/')+1) AS INTEGER) DESC LIMIT 1",prefixes).fetchone()
                 if found[addr]:
-                    row["network"]="Cloudflare WARP" if row.get("warp") else "Cloudflare"
+                    row["network"]=row.get("warp") or "Cloudflare"
                     row["region"]=found[addr][0]
     except (ImportError,OSError,ValueError):
         return
     except sqlite3.Error:
         return
 
-def warp_pairs():
-    path=Path("/etc/drako-monitor/warp.tsv")
+def warp_entries(name):
+    path=Path("/etc/drako-monitor")/name
     try:
         if path.is_file() and path.stat().st_size<=65536:
             return set(path.read_text(encoding="utf-8").splitlines())
@@ -316,7 +316,8 @@ def logins():
         return {}
     accepted=[]
     labels=device_labels()
-    warp=warp_pairs()
+    warp=warp_entries("warp.tsv")
+    roaming=warp_entries("warp-roaming.tsv")
     failed=0
     for line in lines[-5000:]:
         entry=json.loads(line)
@@ -331,8 +332,13 @@ def logins():
                 addr=str(ipaddress.ip_address(m.group(3)))
                 micros=int(entry["__REALTIME_TIMESTAMP"])
                 fp=re.match(r" ssh2: \S+ (SHA256:[A-Za-z0-9+/]{43})(?:\s|$)",text[m.end():]) if m.group(1)=="publickey" else None
+                network=""
+                if fp and fp.group(1)+"\t"+addr in warp:
+                    network="Cloudflare WARP"
+                elif fp and fp.group(1) in roaming:
+                    network="≈ Cloudflare WARP"
                 accepted.append(dict(at=micros//1000000,event=str(micros),user=m.group(2),
-                                     warp=bool(fp and fp.group(1)+"\t"+addr in warp),
+                                     warp=network,
                                      device=labels.get(fp.group(1),"") if fp else "",
                                      method=m.group(1),address=addr,port=int(m.group(4))))
             except (ValueError,KeyError):
