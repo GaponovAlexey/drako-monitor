@@ -232,15 +232,33 @@ partial class MonitorWindow {
         trust.HorizontalAlignment=HorizontalAlignment.Left;trust.Margin=new Thickness(8,7,8,4);
         verify.IsExpanded=connectError==Tr("The host key changed. Stop and verify the fingerprint with the server owner.") || connectError==Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.");
         var content=Stack(form,review,verify,transfer);
-        var save=Btn(saveOnly?Tr("Save"):profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),async ()=>{
+        StackPanel actions=null;
+        async void Submit(bool automatic){
             try{
-                bool connect=!saveOnly&&(profile.Host==""||connectError!=""||chosen||localId!=profile.LocalId);
+                bool connect=!saveOnly&&(automatic||profile.Host==""||connectError!=""||chosen||localId!=profile.LocalId);
                 var p=Read();
                 if(fromFile&&p.Wsl){
                     dialog.IsEnabled=false;
                     try{await Portable.CheckLocalFiles(p);}
                     finally{dialog.IsEnabled=true;}
                     if(!dialog.IsVisible)return;
+                }
+                if(automatic){
+                    Notice("");
+                    try{
+                        if(!await PrepareServer(dialog,saveOnly,p,scroller,actions))return;
+                    }catch(Exception ex)when(dialog.IsVisible&&ex.Message==Tr("Unknown host key. Verify the fingerprint with the server owner in Settings.")){
+                        Notice(Tr("Verify the fingerprint with the server owner before accepting it."));
+                        dialog.IsEnabled=false;
+                        try{
+                            using(var verifyHost=Process.Start(p.Command(true))){
+                                await System.Threading.Tasks.Task.Run(()=>verifyHost.WaitForExit());
+                                if(!dialog.IsVisible||verifyHost.ExitCode!=0)return;
+                            }
+                        }finally{dialog.IsEnabled=true;}
+                        Notice("");
+                        if(!await PrepareServer(dialog,saveOnly,p,scroller,actions))return;
+                    }
                 }
                 if(saveOnly){
                     p.Save(false);
@@ -253,7 +271,9 @@ partial class MonitorWindow {
                 saveAfterLogin=connect;this.profile=p;LoadHistory();dialog.DialogResult=true;
                 if(connect)_ = Dispatcher.BeginInvoke(new Action(Connect));
             }catch(Exception ex){if(!dialog.IsVisible)return;if(chosen)Edit();Notice(ex.Message);}
-        },false,true);
+        }
+        var save=Btn(saveOnly?Tr("Save"):profile.Host==""||connectError!=""?Tr("Connect via SSH"):Tr("Save"),()=>Submit(false));
+        var automaticSetup=Btn(Tr("Automatic setup"),()=>Submit(true),false,true);
         if(!saveOnly&&profile.Host!=""){
             review.IsVisibleChanged+=(s,e)=>save.Content=chosen||connectError!=""?Tr("Connect via SSH"):Tr("Save");
         }
@@ -261,7 +281,7 @@ partial class MonitorWindow {
         var reset=Btn(Tr("New server"),()=>Fill(new Profile()));
         reset.Visibility=saveOnly||profile.Host==""?Visibility.Hidden:Visibility.Visible;reset.HorizontalAlignment=HorizontalAlignment.Left;
         review.IsVisibleChanged+=(s,e)=>reset.Visibility=!saveOnly&&(chosen||profile.Host!="")?Visibility.Visible:Visibility.Hidden;
-        var actions=Stack(note,Pair(reset,Line(cancel,save)));actions.Margin=new Thickness(28,10,26,20);
+        actions=Stack(note,Pair(reset,Line(cancel,save,automaticSetup)));actions.Margin=new Thickness(28,10,26,20);
         var panel=new DockPanel{Background=Paint(Surface)};DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
         var caption=Pair(top,WindowControls(dialog,62));
         caption.Margin=new Thickness(28,16,20,0);

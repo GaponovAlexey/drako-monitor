@@ -71,6 +71,14 @@ The VPN endpoint normally has a direct route that the lock blocks for web traffi
 
 The supplied profiles require TLS 1.3 and X25519MLKEM768 hybrid key exchange with ML-DSA-65 certificates and AES-256-GCM data encryption. No classical-only group is offered. Full traffic modes block IPv6 internet traffic. Split modes leave normal IPv6 routing intact. Without network lock, a dropout or a more specific route may expose the ordinary connection. The server operator can observe traffic metadata. This is a personal VPN, not an anonymity service.
 
+## Automatic setup
+
+Choose **Set up SSH**, enter **user@host** and select a private key or ssh-agent. Choose **Automatic setup**. For a new host, first check the OpenSSH fingerprint through a trusted channel. Review the detected features and confirm once. Cancel before confirmation to leave the server packages untouched. The review expires after five minutes. The monitor opens a fresh SSH connection for collection.
+
+On Debian and Ubuntu with Bash and root or existing passwordless sudo, the wizard can refresh APT indexes and install listed dependencies from configured repositories. These include Python 3, geoip2, networking tools and the PostgreSQL client when a local socket is detected. If no supported database exists, it downloads [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) over HTTPS, validates the database and stores it on the server. No private key is uploaded. Review the separate sudo option for ongoing collection. A failed install can leave packages installed. Run setup again to check what remains.
+
+With limited access, other distributions or --first-run, setup only checks capabilities. Use an existing Python 3.8+ environment or ask the server administrator to prepare dependencies. Choose a database manually when several are available. UFW and UDP 1194 are indicators only. A listening socket does not verify VPN functionality. Setup never enables a firewall, opens ports, installs a VPN, creates database roles or changes sudo policy. See **VPN** for separate gateway and driver requirements.
+
 ## Connect your first server
 
 1. Use Windows 10 or 11 x64 with .NET Framework 4.8 and the OpenSSH client. The Linux server needs Bash, Python 3.8 or newer, procfs and sysfs. Use an account with only the permissions you need.

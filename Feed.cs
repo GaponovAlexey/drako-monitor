@@ -69,7 +69,7 @@ sealed class Feed {
     volatile bool blocked;
     public bool MayRetry {get;private set;}
     const string Timeout="Server not responding. Check your network and reconnect.";
-    static string Reason(string line){
+    internal static string Reason(string line){
         var s=line.Replace("\0","").ToLowerInvariant();
         if(s.Contains("could not resolve")||s.Contains("name or service not known"))return Tr("Host not found. Check the address or select the SSH profile for this alias.");
         if(s.Contains("connection refused"))return Tr("Connection refused. Check the SSH port.");
@@ -132,7 +132,7 @@ sealed class Feed {
             busy=true; started=DateTime.UtcNow;timer.Start();
         }catch{ Stop(Tr("Cannot start SSH. Check your SSH client and settings.")); }
     }
-    static void Write(Process p,string text){
+    internal static void Write(Process p,string text){
         var b=Encoding.UTF8.GetBytes(text);
         var input=p.StandardInput.BaseStream;
         input.Write(b,0,b.Length);
