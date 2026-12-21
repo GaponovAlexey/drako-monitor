@@ -44,6 +44,7 @@ sealed class ModeService:ServiceBase {
     static readonly string Owner=Path.Combine(Root,"owner.sid");
     static SecurityIdentifier SystemId=>new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null);
     static SecurityIdentifier Admins=>new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
+    public static bool NeedsUpdate=>Installed&&new Version(System.Diagnostics.FileVersionInfo.GetVersionInfo(Exe).FileVersion)<new Version(1,18);
     public static bool Installed=>File.Exists(Exe)&&File.Exists(Owner);
     static SecurityIdentifier LocalOwner()=>new SecurityIdentifier(File.ReadAllText(Owner).Trim());
 #if MODE_SERVICE

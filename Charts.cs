@@ -118,11 +118,12 @@ partial class MonitorWindow {
         const double gb=1073741824;
         return n>=gb?Num(n/gb," "+Tr("GiB"),"N3"):Num(n/1048576," "+Tr("MiB"),"N2");
     }
-    Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0){
+    Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null){
         bool disk=a=="diskUsed",space=disk||a=="dbSize";
-        var latest=(DateTime)d["timestamp"];
+        var latest=(DateTime)(samples==null?d:samples.Last())["timestamp"];
+        int period=samples==null?this.period:5;
         DateTime at(Row r)=>(DateTime)r["timestamp"];
-        var source=archive==null&&period>1440?older.Concat(history):archive??history;
+        var source=samples??(archive==null&&period>1440?older.Concat(history):archive??history);
         var data=source.Where(r=>at(r)<=latest && latest-at(r)<=TimeSpan.FromMinutes(period)).ToList();
         if(data.Count==0)data.Add(d);
         double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
@@ -147,9 +148,9 @@ partial class MonitorWindow {
             var values=data.SelectMany(r=>new[]{r.N(a),b==null?double.NaN:r.N(b)}).Where(x=>!double.IsNaN(x));
             high=Math.Max(1,values.DefaultIfEmpty(0).Max()*1.12);
         }
-        string legendText=fmt(N(a))+(disk?"  ·  "+Percent(N("diskPct")):"");
+        string legendText=fmt(data.Last().N(a))+(disk?"  ·  "+Percent(N("diskPct")):"");
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
-        if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(N(b)),12,color2,true));
+        if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(data.Last().N(b)),12,color2,true));
         if(space&&jump>=0){
             var marker=T("◆  "+at(data[jump]).ToLocalTime().ToString(period>1440?"dd.MM HH:mm":"HH:mm:ss")+"   "+SignedSize(delta(jump)),12,Amber,true);
             marker.ToolTip=Tr("Largest change between samples");legend.Children.Add(marker);

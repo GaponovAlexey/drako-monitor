@@ -209,10 +209,14 @@ partial class Vpn {
                 do{
                     next=Destination.Value;
                     if(ModeService.Installed){
+                        if(ModeService.NeedsUpdate){
+                            code=await Task.Run(()=>Admin("update-modes"));
+                            if(code!=0)break;
+                        }
                         request=new ModeService.Request(next);
                         try{code=await Task.Run(request.Run);}
                         finally{request.Close();request=null;}
-                        if(code>=128&&code<=134){next=(VpnMode)(code-128);code=0;}
+                        if(code>=128&&code<=139){next=(VpnMode)(code-128);code=0;}
                     }else code=await Task.Run(()=>Admin("switch "+next));
                 }while(code==0&&Destination!=next);
             }else code=await SwitchGui(next);

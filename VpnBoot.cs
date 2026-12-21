@@ -95,6 +95,9 @@ partial class Vpn {
                 var raw=ReadProfile(FileFor(args[1])).Replace("\r\n","\n");
                 if(raw.Contains("\r"))return 7;
                 var address=Parse(raw,out _,out var template);
+#if !MODE_SERVICE
+                if(ModeService.NeedsUpdate&&ModeService.Upgrade()!=0)return 8;
+#endif
                 bool protect=args[3]=="lock";
                 Restart(svc,true);
                 try{

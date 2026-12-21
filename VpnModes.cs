@@ -9,15 +9,38 @@ using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 
-enum VpnMode { Web, Tls, Udp, WebOnly, TlsOnly, Proxy, Traffic }
+enum VpnMode { Web, Tls, Udp, WebOnly, TlsOnly, Proxy, Traffic, SafeWeb, SafeTls, SafeUdp, SafeWebOnly, SafeTlsOnly }
 
 partial class Vpn {
-    public VpnMode Mode=VpnMode.Web;
+    public VpnMode Mode=VpnMode.SafeWeb;
+    public static VpnMode BaseMode(VpnMode m)=>m>=VpnMode.SafeWeb?m-7:m;
+    public static bool SupportsFilter(VpnMode m)=>BaseMode(m)<=VpnMode.TlsOnly;
+    public static VpnMode Policy(VpnMode m,bool enabled)=>BaseMode(m)+(enabled&&SupportsFilter(m)?7:0);
+    public bool Filter {
+        get{
+            var m=Destination??Mode;
+            return SupportsFilter(m)?m>=VpnMode.SafeWeb:Preference;
+        }
+    }
+    static string PreferencePath=>Path.Combine(Profile.Root,"dns-filter-disabled");
+    static bool Preference=>!File.Exists(PreferencePath);
+    public async Task FilterChanged(bool enabled){
+        var m=Destination??Mode;
+        if(!SupportsFilter(m)||Busy||Recovery||Pending!="")return;
+        await Choose(Policy(m,enabled));
+        if(Filter!=enabled)return;
+        try{
+            Directory.CreateDirectory(Profile.Root);
+            if(enabled)File.Delete(PreferencePath);else File.WriteAllText(PreferencePath,"1");
+        }catch{SwitchError="VPN setup failed";update();}
+    }
 
     LoopbackBridge bridge;
-    public static bool Full(VpnMode m)=>m<=VpnMode.Udp||m==VpnMode.Traffic;
+    public static bool Full(VpnMode m)=>BaseMode(m)<=VpnMode.Udp||m==VpnMode.Traffic;
     static string Service(VpnMode m){
         switch(m){
+            case VpnMode.SafeWeb:case VpnMode.SafeWebOnly:return "10.86.43.4";
+            case VpnMode.SafeTls:case VpnMode.SafeTlsOnly:return "10.86.43.5";
             case VpnMode.Web:case VpnMode.WebOnly:return "10.86.43.1";
             case VpnMode.Tls:case VpnMode.TlsOnly:return "10.86.43.2";
             case VpnMode.Proxy:return "10.86.43.3";
@@ -32,7 +55,7 @@ partial class Vpn {
         string dest=Service(m);
         if(dest!=null)policy+="route "+dest+" 255.255.255.255 vpn_gateway\n";
         if(m!=VpnMode.Proxy&&m!=VpnMode.Traffic)
-            policy+="block-outside-dns\ndhcp-option DNS "+(dest??"1.1.1.1\ndhcp-option DNS 1.0.0.1")+"\n";
+            policy+="block-outside-dns\ndhcp-option DNS "+(dest??(m==VpnMode.SafeUdp?"1.1.1.2\ndhcp-option DNS 1.0.0.2":"1.1.1.1\ndhcp-option DNS 1.0.0.1"))+"\n";
         return template.Substring(0,start)+policy+template.Substring(end);
     }
     void Prepare(){
@@ -55,7 +78,7 @@ partial class Vpn {
         int index=props.GetIPv4Properties().Index;
         string dest=Service(m);
         if(dest!=null&&(GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse(dest).GetAddressBytes(),0),out var nic)!=0||nic!=index))return false;
-        if(m!=VpnMode.Traffic&&m!=VpnMode.Proxy&&!props.DnsAddresses.Any(ip=>ip.ToString()==(dest??"1.1.1.1")))return false;
+        if(m!=VpnMode.Traffic&&m!=VpnMode.Proxy&&!props.DnsAddresses.Any(ip=>ip.ToString()==(dest??(m==VpnMode.SafeUdp?"1.1.1.2":"1.1.1.1"))))return false;
         return GetBestInterface(0x01010101,out var x)==0&&GetBestInterface(0x01010995,out var y)==0&&
                (Full(m)?x==index&&y==index:x!=index&&y!=index);
     }
@@ -116,6 +139,7 @@ partial class MonitorWindow {
             13,high?Teal:Vpn.Full(m)?Amber:Violet,true);
     }
     static string ModeName(VpnMode m){
+        m=Vpn.BaseMode(m);
         if(m==VpnMode.Proxy)return Tr("Local proxy");
         if(m==VpnMode.Traffic)return Tr("Traffic only");
         return Tr(Vpn.Full(m)?"Traffic and DNS":"DNS only")+" ("+
@@ -126,7 +150,7 @@ partial class MonitorWindow {
         var row=Btn(name,()=>{
             if(expanded){
                 expandModes=!demo&&(vpn.Active!=null||vpn.Managed||vpn.Destination.HasValue);
-                if(!demo){vpnInfo=vpn.Notice=vpn.SwitchError="";_=vpn.Choose(mode);}
+                if(!demo){vpnInfo=vpn.Notice=vpn.SwitchError="";_=vpn.Choose(Vpn.Policy(mode,vpn.Filter));}
             }else expandModes=true;
             UpdateVpn();
         },stretch:true);
@@ -156,7 +180,7 @@ partial class MonitorWindow {
         return row;
     }
     FrameworkElement ModeMenu(bool locked){
-        var m=demo?VpnMode.Web:vpn.Destination??vpn.Mode;
+        var m=demo?VpnMode.Web:Vpn.BaseMode(vpn.Destination??vpn.Mode);
         var p=Stack();
         bool expanded=expandModes&&!locked;
         var heading=Heading(Tr("Mode"),"network",17);
@@ -181,6 +205,7 @@ partial class MonitorWindow {
             if(m==VpnMode.Proxy)p.Children.Add(T("SOCKS5h   ·   127.0.0.1:1080",14,Teal));
             if(!demo&&vpn.Destination.HasValue)p.Children.Add(WrapText(Tr("Switching securely…"),13,Teal));
         }
+        if(!demo)p.Children.Add(FilterRow());
         return Card(p);
     }
 }

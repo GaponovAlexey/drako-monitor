@@ -16,19 +16,24 @@ import (
  "strings"
 )
 
-const resolver = "cloudflare-dns.com"
-var config = &tls.Config{ServerName: resolver, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}
-var dial = net.Dialer{Timeout: 5*time.Second}
-var web = http.Client{
+type upstream struct { name,ip string; config *tls.Config; web http.Client }
+var regular=newUpstream("cloudflare-dns.com","1.1.1.1")
+var security=newUpstream("security.cloudflare-dns.com","1.1.1.2")
+var dial=net.Dialer{Timeout:5*time.Second}
+func newUpstream(resolver,ip string)*upstream{
+ config:= &tls.Config{ServerName: resolver, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}
+ web:= http.Client{
  Timeout: 6*time.Second,
  CheckRedirect: func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse},
  Transport: &http.Transport{TLSClientConfig:config, MaxConnsPerHost:12, IdleConnTimeout:45*time.Second,
- DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){return dial.DialContext(ctx,"tcp4","1.1.1.1:443")}},
+ DialContext:func(ctx context.Context,_,_ string)(net.Conn,error){return dial.DialContext(ctx,"tcp4",ip+":443")}},
 }
 
-func dot(ctx context.Context,_,_ string)(net.Conn,error){
- d:=tls.Dialer{NetDialer:&dial,Config:config}
- return d.DialContext(ctx,"tcp4","1.1.1.1:853")
+ return &upstream{resolver,ip,config,web}
+}
+func (u *upstream) dot(ctx context.Context,_,_ string)(net.Conn,error){
+ d:=tls.Dialer{NetDialer:&dial,Config:u.config}
+ return d.DialContext(ctx,"tcp4",u.ip+":853")
 }
 func read(r io.Reader, n int) []byte{
  b:=make([]byte,n)
@@ -40,17 +45,17 @@ func packet(r io.Reader)[]byte{
  return read(r,int(binary.BigEndian.Uint16(h)))
 }
 func frame(b []byte)[]byte{return append([]byte{byte(len(b)>>8),byte(len(b))},b...)}
-func resolve(q []byte,https bool)[]byte{
+func (u *upstream) resolve(q []byte,https bool)[]byte{
  if len(q)<12||q[2]&128!=0{return nil}
  var answer []byte
  if https{
-  r,err:=web.Post("https://"+resolver+"/dns-query","application/dns-message",bytes.NewReader(q))
+  r,err:=u.web.Post("https://"+u.name+"/dns-query","application/dns-message",bytes.NewReader(q))
   if err!=nil{return nil}
   defer r.Body.Close()
   if r.StatusCode!=200||r.Header.Get("Content-Type")!="application/dns-message"{return nil}
   answer,err=io.ReadAll(io.LimitReader(r.Body,65536));if err!=nil{return nil}
  }else{
-  c,err:=dot(context.Background(),"","");if err!=nil{return nil}
+  c,err:=u.dot(context.Background(),"","");if err!=nil{return nil}
   defer c.Close()
   c.SetDeadline(time.Now().Add(6*time.Second))
   if _,err=c.Write(frame(q));err!=nil{return nil}
@@ -62,7 +67,7 @@ func resolve(q []byte,https bool)[]byte{
 }
 
 var slots=make(chan struct{},128)
-func udp(addr string,https bool){
+func (u *upstream) udp(addr string,https bool){
  c,err:=net.ListenPacket("udp4",addr);if err!=nil{log.Fatal(err)}
  for{
   slots<-struct{}{}
@@ -70,7 +75,7 @@ func udp(addr string,https bool){
   n,peer,err:=c.ReadFrom(buf);if err!=nil{log.Fatal(err)}
   go func(){
    defer func(){<-slots}()
-   if a:=resolve(buf[:n],https);a!=nil{
+   if a:=u.resolve(buf[:n],https);a!=nil{
     if len(a)>1232{a=append([]byte(nil),buf[:n]...);a[2]|=0x82}
     c.WriteTo(a,peer)
    }
@@ -89,18 +94,18 @@ func tcp(addr string,handler func(net.Conn)){
   }()
  }
 }
-func dns(addr string,https bool){
- go udp(addr,https)
+func (u *upstream) dns(addr string,https bool){
+ go u.udp(addr,https)
  tcp(addr,func(c net.Conn){
   for{
-   a:=resolve(packet(c),https);if a==nil{return}
+   a:=u.resolve(packet(c),https);if a==nil{return}
    if _,err:=c.Write(frame(a));err!=nil{return}
   }
  })
 }
 
 // SOCKS5 CONNECT only. Resolve names using strict DoT and dial the checked IPv4.
-var names=&net.Resolver{PreferGo:true,Dial:dot}
+var names=&net.Resolver{PreferGo:true,Dial:regular.dot}
 func socks(c net.Conn){
  h:=read(c,2);if h==nil||h[0]!=5||!bytes.Contains(read(c,int(h[1])),[]byte{0}){return}
  c.Write([]byte{5,0})
@@ -130,8 +135,10 @@ func socks(c net.Conn){
 }
 
 func main(){
- go dns("10.86.43.1:53",true)
- go dns("10.86.43.2:53",false)
+ go regular.dns("10.86.43.1:53",true)
+ go regular.dns("10.86.43.2:53",false)
+ go security.dns("10.86.43.4:53",true)
+ go security.dns("10.86.43.5:53",false)
  tcp("10.86.43.3:1080",socks)
 }
 

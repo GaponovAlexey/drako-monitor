@@ -110,7 +110,7 @@ sealed partial class Vpn : IDisposable {
         if(Installed&&Process.GetProcessesByName("openvpn-gui").Length!=0)Command("rescan");
     }
     public Vpn(Dispatcher dispatcher,Action redraw){
-        ui=dispatcher;update=redraw;
+        ui=dispatcher;update=redraw;Mode=Policy(VpnMode.Web,Preference);
         Directory.CreateDirectory(Config);Directory.CreateDirectory(Log);
         foreach(string path in Directory.EnumerateFiles(Config,Prefix+"*.ovpn")){
             string id=Path.GetFileNameWithoutExtension(path);
@@ -324,7 +324,10 @@ partial class MonitorWindow {
             var grid=new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(right,1);grid.Children.Add(Card(box));grid.Children.Add(right);
-            return grid;
+            if(demo)return grid;
+            speedPanel=Stack();
+            MeasureTraffic();RenderSpeed();
+            return Stack(grid,speedPanel);
         }catch{return Card(WrapText(Tr("Check OpenVPN GUI"),15,Amber));}
     }
 }

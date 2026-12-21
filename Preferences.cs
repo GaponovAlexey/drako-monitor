@@ -46,43 +46,104 @@ partial class MonitorWindow {
         }
         profile=next;saveAfterLogin=true;LoadHistory();Connect();
     }
+    static CheckBox Switch(string title,bool value,string detail=""){
+        var b=new CheckBox{IsChecked=value,Cursor=Cursors.Hand,Margin=new Thickness(0,7,0,7),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        System.Windows.Automation.AutomationProperties.SetName(b,title);
+        var labels=Stack(WrapText(title,14,Ink,true));
+        if(detail!=""){var d=WrapText(detail,13,Muted);d.Margin=new Thickness(0,4,0,0);labels.Children.Add(d);}
+        var knob=new Border{Width=18,Height=18,Background=Brushes.White,CornerRadius=new CornerRadius(9)};
+        var track=new Border{Child=knob,Width=43,Height=24,CornerRadius=new CornerRadius(12),Padding=new Thickness(3),Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        void Draw(){bool on=b.IsChecked==true;track.Background=Paint(on?Teal:"#9AAABB");knob.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}
+        b.Checked+=(s,e)=>Draw();b.Unchecked+=(s,e)=>Draw();Draw();
+        b.Template=new ControlTemplate(typeof(CheckBox)){VisualTree=new FrameworkElementFactory(typeof(ContentPresenter))};
+        b.Content=Pair(labels,track);return b;
+    }
+    static void OnSwitch(CheckBox box,RoutedEventHandler handler){
+        bool changing=false;
+        void Apply(object sender,RoutedEventArgs e){
+            if(changing||!box.IsEnabled)return;
+            changing=true;
+            try{handler(sender,e);}finally{changing=false;}
+        }
+        box.Checked+=Apply;box.Unchecked+=Apply;
+    }
+    CheckBox FilterRow(){
+        bool available=Vpn.SupportsFilter(vpn.Destination??vpn.Mode);
+        var row=Switch(Tr("Block dangerous sites"),available&&vpn.Filter,available?"Cloudflare Security DNS":Tr("Select a DNS mode"));
+        row.IsEnabled=available&&!vpn.Busy&&!vpn.Recovery&&vpn.Pending=="";
+        row.Opacity=row.IsEnabled?1:.58;
+        OnSwitch(row,async(s,e)=>{
+            row.IsEnabled=false;
+            bool enabled=row.IsChecked==true;
+            try{await vpn.FilterChanged(enabled);}
+            finally{row.IsChecked=vpn.Filter;row.IsEnabled=true;}
+            if(vpn.Filter!=enabled)MessageBox.Show(Tr("VPN setup failed"));
+        });
+        return row;
+    }
     void Preferences(){
         if(feed.Stopping||!IsEnabled)return;
         var dialog=new Window{Owner=this,Icon=Icon,Title="Drako Monitor  ·  "+Tr("Settings"),
-            Width=Math.Min(620,SystemParameters.WorkArea.Width),Height=Math.Min(665,SystemParameters.WorkArea.Height),
-            MinWidth=410,MinHeight=350,Background=Paint(Bg),WindowStartupLocation=WindowStartupLocation.CenterOwner};
+            Width=ActualWidth,Height=ActualHeight,ShowInTaskbar=false,WindowStyle=WindowStyle.None,
+            AllowsTransparency=true,ResizeMode=ResizeMode.NoResize,Background=Brushes.Transparent,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         Typography(dialog);
-        var dock=new DockPanel();
-        var close=Btn(Tr("Close"),dialog.Close);close.IsCancel=true;
+        var dock=new DockPanel{Background=Paint(Bg)};
+        var shade=new Grid{Background=Paint("#66112338")};
+        const double radius=22;
+        var panel=new Border{CornerRadius=new CornerRadius(radius),Background=Paint(Bg),Child=dock,
+            MaxHeight=844,MaxWidth=730,Margin=new Thickness(24),VerticalAlignment=VerticalAlignment.Center};
+        dock.SizeChanged+=(s,e)=>dock.Clip=new RectangleGeometry(new Rect(e.NewSize),radius,radius);
+        shade.Children.Add(panel);
+        var duration=new Duration(TimeSpan.FromMilliseconds(160));
+        bool closing=false;
+        void Dismiss(){
+            if(closing||!dialog.IsEnabled)return;
+            closing=true;shade.IsHitTestVisible=false;
+            var fade=new System.Windows.Media.Animation.DoubleAnimation(0,duration);
+            fade.Completed+=(s,e)=>dialog.Close();
+            shade.BeginAnimation(OpacityProperty,fade);
+        }
+        var backplate=new Button{Background=Brushes.Transparent,Focusable=false,IsTabStop=false};
+        var hit=new FrameworkElementFactory(typeof(Border));
+        hit.SetValue(Border.BackgroundProperty,Brushes.Transparent);
+        backplate.Template=new ControlTemplate(typeof(Button)){VisualTree=hit};
+        System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
+        backplate.Click+=(s,e)=>Dismiss();
+        shade.Children.Insert(0,backplate);
+        dialog.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;Dismiss();}};
+        dialog.Loaded+=(s,e)=>shade.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
+        var close=Btn(Tr("Close"),Dismiss);
         var head=Pair(Heading(Tr("Settings"),"gear",19),close);
-        var bar=new Border{Child=head,Padding=new Thickness(22,13,18,13),Background=Brushes.White};
+        var bar=new Border{Child=head,CornerRadius=new CornerRadius(radius,radius,0,0),Padding=new Thickness(24,15,18,15),Background=Brushes.White};
         DockPanel.SetDock(bar,Dock.Top);dock.Children.Add(bar);
         var content=Stack();
         var scroll=Scroller(new Thickness(12,12,12,16));scroll.Content=content;dock.Children.Add(scroll);
-        var pin=Option(Tr("Always on top"),Topmost);
+        var pin=Switch(Tr("Always on top"),Topmost);
         pin.Checked+=(s,e)=>Topmost=true;pin.Unchecked+=(s,e)=>Topmost=false;
         var locale=Btn(Names[Index]+"   ›",()=>{dialog.Close();ChooseLanguage();},true);
         var choice=Pair(T(Tr("Language"),14,Ink,true),locale);
-        choice.Margin=new Thickness(0,0,0,10);content.Children.Add(Card(Stack(choice,pin)));
+        var general=Stack(choice,pin);content.Children.Add(Card(general));
+        var protection=Stack(Heading("VPN","VPN",16));
+        if(!demo){try{if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}
         if(!Profile.FirstRun){
-            var boot=Option(Tr("Connect in the tray at Windows sign-in"),StartupEnabled());
-            boot.Click+=(s,e)=>{
+            var boot=Switch(Tr("Connect in the tray at Windows sign-in"),StartupEnabled());
+            OnSwitch(boot,(s,e)=>{
                 try{SetStartup(boot.IsChecked==true);}
                 catch{boot.IsChecked=StartupEnabled();MessageBox.Show(dialog,Tr("Could not change startup settings."));}
-            };
-            content.Children.Add(Card(boot));
+            });
+            general.Children.Add(boot);
             if(!demo&&(Vpn.Configured||ModeService.Installed)){
-                var modes=Option(Tr("Switch VPN modes without repeated prompts"),ModeService.Installed);
+                var modes=Switch(Tr("Switch VPN modes without repeated prompts"),ModeService.Installed,Tr("Windows asks once to install or remove the mode service for automatic VPN."));
                 modes.IsEnabled=vpn==null||!vpn.Busy;
-                modes.Click+=async(s,e)=>{
+                OnSwitch(modes,async(s,e)=>{
                     modes.IsEnabled=false;dialog.IsEnabled=false;
                     string action=modes.IsChecked==true?"install-modes":"remove-modes";
                     try{
                         if(await System.Threading.Tasks.Task.Run(()=>Vpn.Admin(action))!=0)throw new InvalidOperationException();
                     }catch{if(dialog.IsVisible)MessageBox.Show(dialog,Tr("VPN setup failed"));}
                     finally{modes.IsChecked=ModeService.Installed;dialog.IsEnabled=modes.IsEnabled=true;}
-                };
-                content.Children.Add(Card(Stack(modes,WrapText(Tr("Windows asks once to install or remove the mode service for automatic VPN."),13))));
+                });
+                protection.Children.Add(modes);
             }
         }
         var connections=Stack();
@@ -102,7 +163,7 @@ partial class MonitorWindow {
                 connect.IsEnabled=!active;
                 var edit=Btn(Tr("Edit"),()=>{EditConnection(p,true);Rebuild();});
                 edit.IsEnabled=!active;
-                var item=Pair(Stack(WrapText(caption,14,active?Teal:Ink,true),WrapText(address,12)),Line(edit,connect));
+                var item=Pair(Stack(WrapText(caption,14,active?Teal:Ink,true),WrapText(address,12)),active?(UIElement)T("●  "+Tr("Connected"),14,Teal,true):Line(edit,connect));
                 item.Margin=new Thickness(0,13,0,2);connections.Children.Add(item);
             }
         }
@@ -111,10 +172,12 @@ partial class MonitorWindow {
         }else if(Profile.FirstRun&&!demo&&!feed.Live){
             content.Children.Add(Card(Btn(Tr("Set up SSH"),()=>{dialog.Close();Settings();},true)));
         }
-        var keys=Stack(Heading(Tr("Keyboard shortcuts"),"key"));
+        var hints=Columns(2);
+        hints.SizeChanged+=(s,e)=>{int count=e.NewSize.Width>=590?2:1;if(hints.Columns!=count)hints.Columns=count;};
+        var keys=Stack(Heading(Tr("Keyboard shortcuts"),"key"),hints);
         void Hint(string name,string shortcut){
-            var line=Pair(WrapText(Tr(name),13),T(shortcut,13,Teal,true));
-            line.Margin=new Thickness(0,4,0,4);keys.Children.Add(line);
+            var line=Pair(WrapText(Tr(name),14),new Border{Child=T(shortcut,13,Ink,true),CornerRadius=new CornerRadius(6),Background=Paint("#EAF0F5"),Padding=new Thickness(10,4,10,4)});
+            line.Margin=new Thickness(0,5,14,3);hints.Children.Add(line);
         }
         Hint("Settings","Ctrl + ,");
         if(!demo)Hint("Add connection","Ctrl + N");
@@ -122,6 +185,6 @@ partial class MonitorWindow {
         Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");
-        dialog.Content=dock;dialog.ShowDialog();
+        dialog.Content=shade;dialog.ShowDialog();
     }
 }

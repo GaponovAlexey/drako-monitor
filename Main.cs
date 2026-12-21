@@ -16,12 +16,13 @@ using System.Windows.Interop;
 using System.Collections.Generic;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 using static Stats;
+[assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly:AssemblyTitle("Drako Monitor")]
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.17.0.0")]
-[assembly:AssemblyFileVersion("1.17.0.0")]
+[assembly:AssemblyVersion("1.18.0.0")]
+[assembly:AssemblyFileVersion("1.18.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -194,7 +195,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.17";
+        Title="Drako Monitor   ·   1.18";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -400,6 +401,7 @@ partial class MonitorWindow : Window {
         Note(text);ShowPage(false);
     }
     void Sample(Row next){
+        if(!demo)MeasureTraffic();
         failures=0;
         bool first=fresh;
         Calculate(next,first?null:latestRow);
