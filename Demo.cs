@@ -45,6 +45,10 @@ partial class MonitorWindow {
             {"calls",16102/i},{"ms",100241/i},{"avg",6.23},{"peak",120-i*8},{"rows",87212/i}}).ToArray();
         latestRow["containers"]=new[]{"api","worker","proxy","scheduler"}.Select((name,i)=>new Row{
             {"name",name},{"status","running"},{"cpu",13.7/(i+1)},{"mem",720*mb/(i+1)},{"restarts",0}}).ToArray();
+        latestRow["fwAt"]=new DateTimeOffset(end).ToUnixTimeSeconds();
+        latestRow["ufw"]="on";latestRow["fwRules"]="22/TCP   ·   80/TCP   ·   443/TCP";
+        latestRow["fwPorts"]="22/TCP (sshd)   ·   80/TCP (nginx)   ·   443/TCP (nginx)";
+        latestRow["fwAttempts"]=87;latestRow["fwUdp"]=14;latestRow["fwPackets"]=129;
         latestRow["logins"]=new[]{"192.0.2.19","198.51.100.40","203.0.113.75"}.Select((ip,i)=>new Row{
             {"at",new DateTimeOffset(end.AddMinutes(-16-i*53)).ToUnixTimeSeconds()},{"address",ip},
             {"user",i==1?"deploy":"ops"},{"method","publickey"},{"current",i==0?1:0},

@@ -112,6 +112,51 @@ partial class MonitorWindow {
                 r.S("method")=="publickey"?Tr("SSH key"):r.S("method")};
         }
     }
+    UIElement FirewallPanel(){
+        string state=d.S("ufw");
+        string color=state=="on"?Teal:state=="off"?Amber:Muted;
+        var status=T(state=="on"?Tr("Running"):state=="off"?Tr("Stopped"):Tr("No sample"),14,color,true);
+        var current=Stack(Pair(Heading(Tr("UFW firewall"),"Security"),status));
+        if(!d.ContainsKey("fwAt")){
+            current.Children.Add(WrapText(Tr("Connect to see details. Only numeric metrics are saved locally."),13));
+            return Card(current);
+        }
+        void Ports(string title,string key){
+            var value=d.ContainsKey(key)?d.S(key):Tr("No sample");
+            var row=new Grid{Margin=new Thickness(0,6,0,2)};
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(225)});
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.Children.Add(WrapText(Tr(title),13,Muted));
+            var list=new WrapPanel();
+            foreach(var port in value.Split(new[]{"   ·   "},StringSplitOptions.None)){
+                var item=T(port==""?Tr("None found"):port,13,Ink,true);
+                item.Margin=new Thickness(0,0,16,2);
+                item.ToolTip=item.Text;list.Children.Add(item);
+            }
+            Grid.SetColumn(list,1);row.Children.Add(list);current.Children.Add(row);
+        }
+        Ports("Allowed by UFW","fwRules");
+        Ports("Listening outside localhost","fwPorts");
+        var info=WrapText(Tr("A listening port may still be filtered. Docker can bypass UFW."),12);
+        info.Margin=new Thickness(0,6,0,0);current.Children.Add(info);
+        var counts=Stack(Pair(Heading(Tr("Blocked by UFW"),"blocked"),T(Tr("Last 24 hours"),12,Muted)));
+        if(d.ContainsKey("fwPackets")){
+            var cells=new Grid{Margin=new Thickness(0,4,0,6)};
+            void Value(string key,string label,string ink){
+                var cell=Stack(T(V(key),19,ink,true),WrapText(Tr(label),12));
+                Grid.SetColumn(cell,cells.ColumnDefinitions.Count);
+                cells.ColumnDefinitions.Add(new ColumnDefinition());cells.Children.Add(cell);
+            }
+            Value("fwAttempts","TCP attempts",Amber);
+            Value("fwUdp","UDP packets",Violet);
+            Value("fwPackets","All packets",Ink);
+            counts.Children.Add(cells);
+            var help=Tr("Logged packets only. Repeated TCP SYNs within 60 s count once.");
+            if(N("fwLimit")==1)help=Tr("Last 5,000 entries")+" · "+help;
+            counts.Children.Add(WrapText(help,12));
+        }else counts.Children.Add(WrapText(Tr("No records available. Check system journal permissions."),13));
+        return Columns(2,Card(current),Card(counts));
+    }
     UIElement Security(){
         var rows=(archive??history);
         int bursts=0;bool high=false;
@@ -134,6 +179,7 @@ partial class MonitorWindow {
                 Metric(Tr("Failed SSH logins"),prefix+V("failed"),scope,Amber),
                 Metric(Tr("Traffic spikes"),double.IsNaN(peak)?"—":bursts.ToString(),(Tr("Peak")+"  ")+Rate(peak),Blue),
                 Metric(Tr("DDoS events"),defense.Count,defense.Status,Violet)),
+            FirewallPanel(),
             Card(Pair(details,Btn(Tr("Get report"),Provider,true))),
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),

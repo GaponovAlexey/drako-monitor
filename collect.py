@@ -363,7 +363,7 @@ def annotate_logins(rows):
     except Exception:
         return
 
-def logins():
+def require_journal():
     if not shutil.which("journalctl"):
         raise RuntimeError()
     if not sudo and os.geteuid()!=0:
@@ -371,6 +371,79 @@ def logins():
         names={grp.getgrgid(n).gr_name for n in os.getgroups()}
         if not names.intersection({"systemd-journal","adm","wheel"}):
             raise PermissionError()
+
+def firewall():
+    result={"fwAt":int(time.time())}
+    try:
+        status=run(*sudo,"ufw","status","verbose",limit=2)
+        if status.startswith("Status: active"):
+            result["ufw"]="on"
+            result["fwLogging"]=int("Logging: on" in status)
+            # Port-based inbound allow rules only. Port numbers alone do not imply reachability.
+            allowed=set()
+            for line in status.splitlines():
+                m=re.match(r"^(.*?)\s+ALLOW IN\s+(.+?)(?:\s+#.*)?$",line)
+                if not m:
+                    continue
+                target=m[1].replace(" (v6)","").split(" on ")[0].split()[-1]
+                if re.fullmatch(r"[0-9][0-9,:]*(?:/(?:tcp|udp))?",target):
+                    allowed.add(target.upper())
+            result["fwRules"]="   ·   ".join(sorted(allowed,key=lambda p:(int(re.match(r"\d+",p)[0]),p)))
+        elif status.startswith("Status: inactive"):
+            result["ufw"]="off"
+    except (OSError,subprocess.SubprocessError,IndexError,ValueError):
+        pass
+    try:
+        sockets=set()
+        for line in run(*sudo,"ss","-H","-lntu","-p",limit=2).splitlines():
+            fields=line.split()
+            if len(fields)<5 or fields[0] not in ("tcp","udp"):
+                continue
+            host,_,port=fields[4].rpartition(":")
+            host=host.split("%")[0].strip("[]")
+            if not port.isdigit() or not host:
+                continue
+            if host!="*":
+                addr=ipaddress.ip_address(host)
+                if (getattr(addr,"ipv4_mapped",None) or addr).is_loopback:
+                    continue
+            proc=re.search(r'users:\(\("([\w.-]{1,24})"',line)
+            name=proc[1] if proc else ""
+            if name=="systemd-network" and port in ("68","546"):
+                name="DHCP"
+            sockets.add((int(port),fields[0].upper(),name))
+        result["fwPorts"]="   ·   ".join(f"{port}/{proto}"+(f" ({name})" if name else "") for port,proto,name in sorted(sockets))
+    except (OSError,subprocess.SubprocessError,ValueError):
+        pass
+    try:
+        require_journal()
+        logs=run(*sudo,"journalctl","--quiet","--no-pager","--since","24 hours ago",
+                 "_TRANSPORT=kernel",r"--grep=^\[UFW BLOCK\] IN=\S+ OUT= ",
+                 "-n","5001","-o","json","--output-fields=MESSAGE",limit=3).splitlines()
+        if not logs and result.get("fwLogging")!=1:
+            return result
+        attempts=udp=0
+        seen={}
+        events=sorted(map(json.loads,logs),key=lambda r:int(r["__REALTIME_TIMESTAMP"]))
+        for row in events[-5000:]:
+            words=row["MESSAGE"].split()
+            fields=dict(w.split("=",1) for w in words if "=" in w)
+            if fields.get("PROTO")=="UDP":
+                udp+=1
+            if fields.get("PROTO")!="TCP" or "SYN" not in words or "ACK" in words:
+                continue
+            key=tuple(fields[k] for k in ("SRC","SPT","DST","DPT"))
+            stamp=int(row["__REALTIME_TIMESTAMP"])
+            if key not in seen or stamp-seen[key]>=60000000:
+                attempts+=1
+                seen[key]=stamp
+        result.update(fwAttempts=attempts,fwUdp=udp,fwPackets=min(len(logs),5000),fwLimit=int(len(logs)>5000))
+    except (OSError,RuntimeError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
+        pass
+    return result
+
+def logins():
+    require_journal()
     raw=run(*sudo,"journalctl","--no-pager","--quiet","--since","24 hours ago",
         "--output=json","--output-fields=MESSAGE","--lines=5001",
         "_COMM=sshd","_COMM=sshd-session","_COMM=sshd-auth",limit=3)
@@ -438,7 +511,7 @@ for request in control:
     data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     for key,fn,ttl in [("host",host,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
-                       ("processes",processes,0),("services",services,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),
+                       ("processes",processes,0),("services",services,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
                        ("tables",lambda:sql(tables_sql),120),("queries",lambda:sql(queries_sql),60)]:
         if key in ("db","queries","tables") and dbstate!="ok":
             continue
