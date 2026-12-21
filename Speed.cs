@@ -23,6 +23,23 @@ partial class MonitorWindow {
     string adapter="",speedStatus="";
     long received,sent;
     double down=double.NaN,up=double.NaN;
+    double peakIn,peakOut;
+    long pingIdle=-1,pingIn=-1,pingOut=-1;
+    void ClearSpeed(){
+        down=up=double.NaN;peakIn=peakOut=0;pingIdle=pingIn=pingOut=-1;
+    }
+    static async Task<long> PingTime(CancellationToken token,Task traffic=null){
+        try{
+            if(traffic!=null){
+                await Task.Delay(300,token).ConfigureAwait(false);
+                if(traffic.IsCompleted)return -1;
+            }
+            using(var probe=new Ping()){
+                var reply=await probe.SendPingAsync(System.Net.IPAddress.Parse("1.1.1.1"),1000).ConfigureAwait(false);
+                return reply.Status==IPStatus.Success?reply.RoundtripTime:-1;
+            }
+        }catch(Exception){return -1;}
+    }
     CancellationTokenSource measuring;
     void MeasureTraffic(){
         try{
@@ -31,7 +48,7 @@ partial class MonitorWindow {
             double elapsed=interval.Elapsed.TotalSeconds;
             if(nic.Id!=adapter){
                 adapter=nic.Id;rates.Clear();elapsed=0;measuring?.Cancel();
-                down=up=double.NaN;speedStatus="";
+                ClearSpeed();speedStatus="";
             }else if(elapsed<0.25)return;
             var stat=nic.GetIPv4Statistics();
             var rx=stat.BytesReceived;var tx=stat.BytesSent;
@@ -52,6 +69,13 @@ partial class MonitorWindow {
         var metrics=Columns(2,Stack(T("↓ "+Tr("Download"),13,Muted),T(LinkRate(down),17,Teal,true)),
             Stack(T("↑ "+Tr("Upload"),13,Muted),T(LinkRate(up),17,Violet,true)));
         metrics.Margin=new System.Windows.Thickness(0,12,0,10);result.Children.Add(metrics);
+        if(peakIn>0||peakOut>0){
+            result.Children.Add(WrapText(Tr("Peak")+"   ↓ "+LinkRate(peakIn>0?peakIn:double.NaN)+"     ↑ "+LinkRate(peakOut>0?peakOut:double.NaN),12));
+        }
+        string Ms(long ms)=>ms<0?"—":ms+" "+Tr("ms");
+        var latency=T("Ping   "+Ms(pingIdle)+"      ↓ "+Ms(pingIn)+"      ↑ "+Ms(pingOut),13,Muted,true);
+        latency.ToolTip="ICMP  ·  1.1.1.1";latency.Margin=new System.Windows.Thickness(0,5,0,8);
+        result.Children.Add(latency);
         if(measuring!=null)result.Children.Add(Btn(Tr("Cancel"),()=>measuring?.Cancel()));
         else{
             var actions=new WrapPanel();
@@ -70,9 +94,10 @@ partial class MonitorWindow {
         var startAdapter=adapter;
         using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(65)))
         using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,MaxConnectionsPerServer=4})){
-            measuring=cts;down=up=double.NaN;
+            measuring=cts;ClearSpeed();speedStatus="Ping…";RenderSpeed();
             var token=cts.Token;
             try{
+                pingIdle=await PingTime(token);token.ThrowIfCancellationRequested();
                 async Task<double> Measure(bool upload){
                     speedStatus=Tr(upload?"Upload":"Download")+"…";RenderSpeed();
                     const int streams=4;
@@ -84,26 +109,48 @@ partial class MonitorWindow {
                             "https://speed.cloudflare.com/"+(upload?"__up":"__down?bytes="+bytes+"&id="+Guid.NewGuid().ToString("N")))){
                             request.Headers.ExpectContinue=false;
                             if(upload)request.Content=new ByteArrayContent(payload);
-                            using(var response=await client.SendAsync(request,token)){
+                            using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false)){
                                 response.EnsureSuccessStatusCode();
-                                if(!upload&&(await response.Content.ReadAsByteArrayAsync()).Length!=bytes)throw new HttpRequestException();
+                                using(var body=await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                using(token.Register(body.Dispose)){
+                                    var buffer=new byte[65536];
+                                    long total=0;
+                                    int n;
+                                    while((n=await body.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))>0){
+                                        total+=n;
+                                        if(total>bytes)throw new HttpRequestException();
+                                    }
+                                    if(!upload&&total!=bytes)throw new HttpRequestException();
+                                }
                             }
                         }
                     }
-                    var clock=Stopwatch.StartNew();
+                    double elapsed=0;
+                    Task<long> loaded=null;
                     for(int i=0;i<rounds;i++){
                         if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
+                        var watch=Stopwatch.StartNew();
                         var batch=new Task[streams];
                         for(int j=0;j<streams;j++)batch[j]=Transfer();
-                        await Task.WhenAll(batch);
+                        var active=Task.WhenAll(batch);
+                        if(i==0)loaded=PingTime(token,active);
+                        await active;
+                        var seconds=watch.Elapsed.TotalSeconds;
+                        elapsed+=seconds;
+                        double rate=bytes*streams*0.000008/seconds;
+                        if(upload)peakOut=Math.Max(peakOut,rate);else peakIn=Math.Max(peakIn,rate);
                         if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
                         MeasureTraffic();token.ThrowIfCancellationRequested();
                     }
-                    return (double)bytes*streams*rounds*0.000008/clock.Elapsed.TotalSeconds;
+                    long latency=await loaded;
+                    token.ThrowIfCancellationRequested();
+                    if(upload)pingOut=latency;else pingIn=latency;
+                    return (double)bytes*streams*rounds*0.000008/elapsed;
                 }
                 down=await Measure(false);up=await Measure(true);
                 speedStatus="✓  "+DateTime.Now.ToString("HH:mm:ss");
-            }catch(OperationCanceledException){speedStatus=Tr("Stopped");}
+            }catch(Exception)when(cts.IsCancellationRequested){speedStatus=Tr("Stopped");}
+            catch(OperationCanceledException){speedStatus=Tr("Stopped");}
             catch(Exception e){speedStatus=Tr("Error")+" · "+e.GetBaseException().Message;}
             finally{measuring=null;RenderSpeed();}
         }

@@ -28,7 +28,12 @@ partial class Vpn {
     public bool Armed;
     public bool Protection=true;
     public bool Warp=>NetworkInterface.GetAllNetworkInterfaces().Any(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.IndexOf("Cloudflare",StringComparison.OrdinalIgnoreCase)>=0);
-    static NetworkInterface Tap()=>NetworkInterface.GetAllNetworkInterfaces().Single(a=>a.Description.StartsWith("TAP-Windows",StringComparison.OrdinalIgnoreCase));
+    static bool Dco(NetworkInterface a)=>a.Description.Equals("OpenVPN Data Channel Offload",StringComparison.OrdinalIgnoreCase);
+    static bool LegacyTap(NetworkInterface a)=>a.Description.Equals("TAP-Windows Adapter V9",StringComparison.OrdinalIgnoreCase);
+    static NetworkInterface TunnelAdapter(){
+        var adapters=NetworkInterface.GetAllNetworkInterfaces();
+        return adapters.SingleOrDefault(Dco)??adapters.Single(LegacyTap);
+    }
     static bool ValidId(string id)=>Regex.IsMatch(id,@"\ADrakoPQ-[a-zA-Z0-9_-]{1,55}\z");
     static void Restart(ServiceController svc,bool stop){
         svc.Refresh();
@@ -55,7 +60,7 @@ partial class Vpn {
         try{
             var log=new Endpoint();
             log.ReadLog(AutoLog);
-            return log.LastState=="boot"&&log.Verified&&DataReady(tap,m);
+            return log.LastState=="boot"&&log.Verified&&(!Dco(tap)||log.Offload)&&DataReady(tap,m);
         }catch{return false;}
     }
     static void RemoveManaged(ServiceController svc){
@@ -90,7 +95,7 @@ partial class Vpn {
                     (args[3]!="lock"&&args[3]!="auto")||args[3]=="lock"&&!Full(m))return 7;
                 if(File.Exists(State)||Directory.EnumerateFiles(AutoDir,"*.ovpn",SearchOption.AllDirectories).Any()||
                     svc.StartType!=ServiceStartMode.Automatic)return 8;
-                var tap=Tap();
+                var tap=TunnelAdapter();
                 if(tap.OperationalStatus==OperationalStatus.Up)return 9;
                 var raw=ReadProfile(FileFor(args[1])).Replace("\r\n","\n");
                 if(raw.Contains("\r"))return 7;
@@ -147,10 +152,10 @@ partial class Vpn {
         Mode=m;Armed=lines[3]=="lock";Protection=Armed||lines[3]=="resume";
         Selected=Servers.FirstOrDefault(e=>e.Id==lines[0]&&e.Address==lines[2])??new Endpoint{Id=lines[0],Address=lines[2]};
         NetworkInterface tap;
-        try{tap=Tap();}
+        try{tap=TunnelAdapter();}
         catch(InvalidOperationException){StopBridge();return;}
         if(!BootReady(tap,m)){StopBridge();return;}
-        Active=Selected;
+        Active=Selected;Offloaded=Dco(tap);
         var local=tap.GetIPProperties().UnicastAddresses.First(x=>x.Address.ToString().StartsWith("10.86.42.",StringComparison.Ordinal));
         StartBridge(tap,local.Address.ToString());
     }

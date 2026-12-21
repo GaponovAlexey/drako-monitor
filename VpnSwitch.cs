@@ -14,7 +14,7 @@ partial class Vpn {
     static void StartChecked(ServiceController svc,VpnMode m,CancellationToken change=default){
         using(var ready=new ManualResetEventSlim(false)){
             RouteEvent route=(ctx,row,kind)=>{
-                try{if(DataReady(Tap(),m))ready.Set();}catch{}
+                try{if(DataReady(TunnelAdapter(),m))ready.Set();}catch{}
             };
             if(NotifyRouteChange2(2,route,IntPtr.Zero,false,out var handle)!=0)throw new IOException();
             try{
@@ -24,7 +24,7 @@ partial class Vpn {
         }
         // A single settling deadline lets the service flush its completion line.
         Task.Delay(1200,change).GetAwaiter().GetResult();
-        if(!BootReady(Tap(),m))throw new IOException();
+        if(!BootReady(TunnelAdapter(),m))throw new IOException();
     }
     static void VerifyExit(string address){
         // This VPN routes IPv4 only. Never load a per-user curl configuration.
@@ -44,13 +44,13 @@ partial class Vpn {
     public VpnMode? Destination;
     static void Protect(string address){
         // Leave a recovery action available even after a crash or power loss.
-        var tap=Tap();
+        var tap=TunnelAdapter();
         File.WriteAllText(Transition,"1");
         try{TunnelLock.Apply(tap,address,true);}
         catch{File.Delete(Transition);throw;}
     }
     static void Finish(string address,bool keep){
-        TunnelLock.Apply(keep?Tap():null,address);
+        TunnelLock.Apply(keep?TunnelAdapter():null,address);
         File.Delete(Transition);
     }
     static void InstallMode(ServiceController svc,string body,string[] state,VpnMode m,CancellationToken change=default){
@@ -133,7 +133,7 @@ partial class Vpn {
         if(guiEvent==null)return;
         try{
             if(expectUp?Active!=null&&Active.Current==Mode&&Notice=="":
-                Tap().OperationalStatus!=OperationalStatus.Up&&Active==null)guiEvent.TrySetResult(true);
+                TunnelAdapter().OperationalStatus!=OperationalStatus.Up&&Active==null)guiEvent.TrySetResult(true);
         }catch{}
     }
     async Task WaitGui(bool up){
@@ -146,7 +146,7 @@ partial class Vpn {
     }
     async Task MoveGui(Endpoint server,VpnMode next){
         StopBridge();
-        if(Tap().OperationalStatus==OperationalStatus.Up||Pending!=""){
+        if(TunnelAdapter().OperationalStatus==OperationalStatus.Up||Pending!=""){
             Command("disconnect "+server.Id);
             Pending="";deadline.Stop();
             await WaitGui(false);
@@ -157,7 +157,7 @@ partial class Vpn {
         Command("connect "+server.Id);
         Pending=server.Id;
         await WaitGui(true);
-        if(Active!=server||Mode!=next||!Matches(Tap(),next))throw new IOException();
+        if(Active!=server||Mode!=next||!Matches(TunnelAdapter(),next))throw new IOException();
         if(Full(next))await Task.Run(()=>VerifyExit(server.Address));
     }
     async Task<int> SwitchGui(VpnMode next){

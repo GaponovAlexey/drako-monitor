@@ -15,7 +15,9 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 
 sealed partial class Vpn : IDisposable {
+    public bool Offloaded;
     public sealed class Endpoint {
+        public bool Offload;
         public string Id,Address;
         public VpnMode Current;
         public long Offset;
@@ -27,12 +29,13 @@ sealed partial class Vpn : IDisposable {
             using(var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
                 var created=File.GetCreationTimeUtc(file);
                 if(created!=Created||Offset>f.Length){
-                    Created=created;Offset=0;LastState=Handshake=Cipher="";
+                    Created=created;Offset=0;Offload=false;LastState=Handshake=Cipher="";
                 }
                 f.Position=Offset;
                 using(var reader=new StreamReader(f)){
                     string line;
                     while((line=reader.ReadLine())!=null){
+                        if(line.IndexOf("DCO device ",StringComparison.OrdinalIgnoreCase)>=0&&line.Contains(" opened"))Offload=true;
                         if(line.Contains("Control Channel: TLS")){
                             Handshake=line;LastState=Cipher="";
                         }else if(line.Contains("Data Channel: cipher"))Cipher=line;
@@ -81,7 +84,7 @@ sealed partial class Vpn : IDisposable {
             header=text.Substring(0,pos);
             bool found=false;
             foreach(VpnMode value in Enum.GetValues(typeof(VpnMode))){
-                if(header==Header(template,value)){mode=value;found=true;break;}
+                if(header==Header(template,value,false)||header==Header(template,value,true)){mode=value;found=true;break;}
             }
             if(!found)throw new InvalidDataException();
         }
@@ -179,9 +182,9 @@ sealed partial class Vpn : IDisposable {
         try{InspectTunnel();}finally{CheckGui();}
     }
     void InspectTunnel(){
-        Active=null;
+        Active=null;Offloaded=false;
         if(Managed){InspectBoot();return;}
-        var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.StartsWith("TAP-Windows",StringComparison.OrdinalIgnoreCase)).ToArray();
+        var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&(Dco(a)||LegacyTap(a))).ToArray();
         foreach(var server in Servers.OrderByDescending(e=>File.GetLastWriteTimeUtc(Path.Combine(Log,e.Id+".log")))){
             string file=Path.Combine(Log,server.Id+".log");
             if(!File.Exists(file))continue;
@@ -189,7 +192,8 @@ sealed partial class Vpn : IDisposable {
             var parts=server.LastState.Split(',');
             if(parts.Length<6||parts[1]!="CONNECTED"||parts[2]!="SUCCESS"||parts[4]!=server.Address||!server.Verified)continue;
             var tap=adapters.FirstOrDefault(a=>a.GetIPProperties().UnicastAddresses.Any(ip=>ip.Address.ToString()==parts[3]));
-            if(tap==null)continue;
+            if(tap==null||(Dco(tap)&&!server.Offload))continue;
+            Offloaded=Dco(tap);
             Active=Selected=server;Mode=server.Current;
             if(!Matches(tap,Mode)){
                 StopBridge();
@@ -296,7 +300,7 @@ partial class MonitorWindow {
             if(managed&&!busy)Center(WrapText(Tr(vpn.Armed?"Auto VPN · Network lock":"Start with Windows and reconnect"),14,Teal,true),14);
             if(!demo&&!Vpn.Full(vpn.Mode))Center(WrapText(Tr("Direct traffic stays online."),14,Amber),10);
             Center(T(Tr("Hybrid post-quantum VPN"),14,Teal,true),20);
-            Center(T("X25519 + ML-KEM-768   ·   AES-256-GCM",13,Muted),6);
+            Center(T("X25519 + ML-KEM-768   ·   AES-256-GCM"+(!demo&&online&&vpn.Offloaded?"   ·   DCO":""),13,Muted),6);
             string warning=demo?"":recovery?"Network locked":vpnInfo!=""?vpnInfo:vpn.SwitchError!=""?vpn.SwitchError:vpn.Notice;
             if(warning!="")Center(WrapText(Tr(warning),14,Amber,true),10);
             var add=Btn("+  "+Tr("Add server"),ImportVpn,true);

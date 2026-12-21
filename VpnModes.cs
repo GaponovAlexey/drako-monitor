@@ -47,7 +47,8 @@ partial class Vpn {
             default:return null;
         }
     }
-    static string Header(string template,VpnMode m){
+    static string Header(string template,VpnMode m)=>Header(template,m,Dco(TunnelAdapter()));
+    static string Header(string template,VpnMode m,bool dco){
         int start=template.IndexOf("redirect-gateway ",StringComparison.Ordinal);
         int end=template.IndexOf("disable-dco",StringComparison.Ordinal);
         string policy="# Drako mode "+m+"\nroute-nopull\n";
@@ -56,7 +57,9 @@ partial class Vpn {
         if(dest!=null)policy+="route "+dest+" 255.255.255.255 vpn_gateway\n";
         if(m!=VpnMode.Proxy&&m!=VpnMode.Traffic)
             policy+="block-outside-dns\ndhcp-option DNS "+(dest??(m==VpnMode.SafeUdp?"1.1.1.2\ndhcp-option DNS 1.0.0.2":"1.1.1.1\ndhcp-option DNS 1.0.0.1"))+"\n";
-        return template.Substring(0,start)+policy+template.Substring(end);
+        string driver=template.Substring(end);
+        if(dco)driver=driver.Replace("disable-dco\nwindows-driver tap-windows6\n","windows-driver ovpn-dco\n");
+        return template.Substring(0,start)+policy+driver;
     }
     void Prepare(){
         string path=FileFor(Selected.Id);
