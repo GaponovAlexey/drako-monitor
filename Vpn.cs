@@ -1,0 +1,255 @@
+using static Loc;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+sealed class Vpn : IDisposable {
+    public sealed class Endpoint {
+        public string Id,Address;
+        public long Offset;
+        public DateTime Created;
+        public string LastState="",Handshake="",Cipher="";
+        public void ReadLog(string file){
+            using(var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                var created=File.GetCreationTimeUtc(file);
+                if(created!=Created||Offset>f.Length){
+                    Created=created;Offset=0;LastState=Handshake=Cipher="";
+                }
+                f.Position=Offset;
+                using(var reader=new StreamReader(f)){
+                    string line;
+                    while((line=reader.ReadLine())!=null){
+                        if(line.Contains("Control Channel: TLS")){
+                            Handshake=line;LastState=Cipher="";
+                        }else if(line.Contains("Data Channel: cipher"))Cipher=line;
+                        else if(line.Contains(">STATE:"))LastState=line;
+                        else if(line.Contains("Exiting due to fatal error")||line.Contains("process exiting"))LastState="";
+                    }
+                    Offset=f.Position;
+                }
+            }
+        }
+        public string Name=>Id.Substring(8).Replace('-',' ');
+    }
+    const string Prefix="DrakoPQ-";
+    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"OpenVPN");
+    static readonly string Config=Path.Combine(Root,"config"),Log=Path.Combine(Root,"log");
+    static readonly string Bin=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"OpenVPN","bin");
+    static readonly string Gui=Path.Combine(Bin,"openvpn-gui.exe");
+    public bool Installed=>File.Exists(Gui)&&File.Exists(Path.Combine(Bin,"openvpn.exe"));
+    readonly FileSystemWatcher watch;
+    readonly Action update;
+    readonly Dispatcher ui;
+    readonly DispatcherTimer deadline;
+    public readonly List<Endpoint> Servers=new List<Endpoint>();
+    public Endpoint Selected,Active;
+    public string Pending="",Notice="";
+    bool disposed,queued;
+    static string FileFor(string id)=>Path.Combine(Config,id+".ovpn");
+    // Accept exactly the bundled client policy and inline credentials. Never execute arbitrary profiles.
+    static string Parse(string input){
+        if(input.Length>65536||input.Any(c=>c>126||(c<32&&c!='\r'&&c!='\n')))throw new InvalidDataException();
+        string text=input.Replace("\r\n","\n").TrimEnd('\n');
+        var m=Regex.Match(text,@"\nremote ([0-9.]{7,15}) 1194\n");
+        string address=m.Groups[1].Value;
+        if(!IPAddress.TryParse(address,out var ip)||address!=ip.ToString()||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)throw new InvalidDataException();
+        string header;
+        using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("vpn-server.sh"))){
+            var policy=reader.ReadToEnd().Replace("\r\n","\n").Split(new[]{"cat <<CLIENT\n","\nCLIENT\n"},StringSplitOptions.None);
+            if(policy.Length!=3)throw new InvalidDataException();
+            header=policy[1].Replace("$1",address)+"\n";
+        }
+        if(!text.StartsWith(header,StringComparison.Ordinal))throw new InvalidDataException();
+        const string cert=@"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----";
+        const string key=@"-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----";
+        const string control=@"(?:#[^\n]*\n)*-----BEGIN OpenVPN Static key V1-----\n(?:[a-f0-9]{32}\n){16}-----END OpenVPN Static key V1-----";
+        var pattern=@"\A<ca>\n"+cert+@"\n</ca>\n<cert>\n"+cert+@"\n</cert>\n<key>\n"+key+@"\n</key>\n<tls-crypt>\n"+control+@"\n</tls-crypt>\z";
+        if(!Regex.IsMatch(text.Substring(header.Length),pattern,RegexOptions.None,TimeSpan.FromMilliseconds(150)))throw new InvalidDataException();
+        return address;
+    }
+    static string ReadProfile(string path){
+        var f=new FileInfo(path);
+        if(f.Length>65536||(f.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+        return File.ReadAllText(path);
+    }
+    public void Import(string file){
+        var raw=ReadProfile(file);
+        var address=Parse(raw);
+        var id=Prefix+Regex.Replace(Path.GetFileNameWithoutExtension(file),@"[^A-Za-z0-9_-]","-");
+        if(id.Length>53)id=id.Substring(0,53);
+        if(Servers.Any(e=>e.Address==address))throw new InvalidOperationException();
+        if(File.Exists(FileFor(id)))id=Prefix+address.Replace('.','-');
+        using(var f=new FileStream(FileFor(id),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        using(var w=new StreamWriter(f,new UTF8Encoding(false)))w.Write(raw);
+        Selected=new Endpoint{Id=id,Address=address};Servers.Add(Selected);Notice="";
+        if(Installed&&Process.GetProcessesByName("openvpn-gui").Length!=0)Command("rescan");
+    }
+    public Vpn(Dispatcher dispatcher,Action redraw){
+        ui=dispatcher;update=redraw;
+        Directory.CreateDirectory(Config);Directory.CreateDirectory(Log);
+        foreach(string path in Directory.EnumerateFiles(Config,Prefix+"*.ovpn")){
+            string id=Path.GetFileNameWithoutExtension(path);
+            if(!Regex.IsMatch(id,@"\ADrakoPQ-[a-zA-Z0-9_-]{1,55}\z"))continue;
+            try{Servers.Add(new Endpoint{Address=Parse(ReadProfile(path)),Id=id});}
+            catch{Notice="Invalid VPN profile";}
+        }
+        Selected=Servers.FirstOrDefault();
+        deadline=new DispatcherTimer{Interval=TimeSpan.FromSeconds(60)};
+        deadline.Tick+=(s,e)=>{
+            deadline.Stop();
+            try{Inspect();}catch{Notice="Check OpenVPN GUI";}
+            if(Pending!=""){
+                try{Command("disconnect "+Pending);}catch{}
+                Pending="";Notice="Check OpenVPN GUI";update();
+            }
+        };
+        watch=new FileSystemWatcher(Log,Prefix+"*.log");
+        watch.Changed+=Changed;watch.Created+=Changed;watch.Deleted+=Changed;
+        watch.EnableRaisingEvents=true;
+        NetworkChange.NetworkAddressChanged+=Changed;
+    }
+    void Changed(object sender,EventArgs args){
+        lock(this){if(disposed||queued)return;queued=true;}
+        ui.BeginInvoke(new Action(()=>{lock(this){queued=false;if(disposed)return;}update();}));
+    }
+    public void Dispose(){
+        lock(this){disposed=true;}
+        NetworkChange.NetworkAddressChanged-=Changed;watch.Dispose();deadline.Stop();
+    }
+    static void Command(string command){
+        using(var p=Process.Start(new ProcessStartInfo(Gui,"--command "+command){WorkingDirectory=Bin,UseShellExecute=false})){}
+    }
+    public void Toggle(){
+        if(Active!=null||Pending!=""){
+            Command("disconnect "+(Active?.Id??Pending));
+            deadline.Stop();Pending="";Notice="";return;
+        }
+        if(Selected==null||!Installed||Parse(ReadProfile(FileFor(Selected.Id)))!=Selected.Address)throw new InvalidDataException();
+        if(NetworkInterface.GetAllNetworkInterfaces().Any(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.IndexOf("Cloudflare",StringComparison.OrdinalIgnoreCase)>=0)){
+            Notice="Disconnect WARP first";return;
+        }
+        Selected.Offset=0;Selected.LastState=Selected.Handshake=Selected.Cipher="";
+        Command("connect "+Selected.Id);Pending=Selected.Id;Notice="";deadline.Start();
+    }
+    [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint ip,out uint index);
+    static bool Routed(int index){
+        // Check both IPv4 halves without sending a probe (1.1.1.1 and 149.9.1.1).
+        return GetBestInterface(0x01010101,out var a)==0&&a==index&&GetBestInterface(0x01010995,out var b)==0&&b==index;
+    }
+    public void Inspect(){
+        Active=null;
+        var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(a=>a.OperationalStatus==OperationalStatus.Up&&a.Description.StartsWith("TAP-Windows",StringComparison.OrdinalIgnoreCase)).ToArray();
+        foreach(var server in Servers.OrderByDescending(e=>File.GetLastWriteTimeUtc(Path.Combine(Log,e.Id+".log")))){
+            string file=Path.Combine(Log,server.Id+".log");
+            if(!File.Exists(file))continue;
+            server.ReadLog(file);
+            var parts=server.LastState.Split(',');
+            string channel=server.Handshake;
+            if(parts.Length<6||parts[1]!="CONNECTED"||parts[2]!="SUCCESS"||parts[4]!=server.Address||
+                !channel.Contains("TLSv1.3")||!channel.Contains("X25519MLKEM768")||!channel.Contains("ML-DSA-65"))continue;
+            if(!adapters.Any(a=>a.GetIPProperties().UnicastAddresses.Any(ip=>ip.Address.ToString()==parts[3])&&Routed(a.GetIPProperties().GetIPv4Properties().Index)))continue;
+            if(!server.Cipher.Contains("Data Channel: cipher 'AES-256-GCM'"))continue;
+            Active=Selected=server;Pending=Notice="";deadline.Stop();return;
+        }
+    }
+}
+
+partial class MonitorWindow {
+    Vpn vpn;
+    string vpnInfo="";
+    void UpdateVpn(){
+        if(IsVisible&&page==7)ShowPage(false);
+        else if(vpn!=null&&vpn.Pending!=""){
+            try{vpn.Inspect();}catch{vpn.Notice="Check OpenVPN GUI";}
+        }
+    }
+    void ImportVpn(){
+        if(demo)return;
+        var picker=new Microsoft.Win32.OpenFileDialog{Filter="Drako VPN (*.ovpn)|*.ovpn",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        try{vpn.Import(picker.FileName);vpnInfo="";}
+        catch(InvalidOperationException){vpnInfo="Server already listed";}
+        catch{vpnInfo="Invalid VPN profile";}
+        UpdateVpn();
+    }
+    static void OpenLink(string url){
+        try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
+        catch{MessageBox.Show(url,"Drako Monitor");}
+    }
+    UIElement VpnPage(){
+        try{
+            if(!demo){
+                if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);
+                vpn.Inspect();
+            }
+            bool online=demo||vpn.Active!=null,waiting=!demo&&vpn.Pending!="";
+            bool installed=demo||vpn.Installed;
+            var entries=demo?new[]{new Vpn.Endpoint{Id="DrakoPQ-Canada",Address="192.0.2.10"},
+                new Vpn.Endpoint{Id="DrakoPQ-Germany",Address="203.0.113.22"}}:vpn.Servers.ToArray();
+            var selected=demo?entries[0]:vpn.Selected;
+            var box=Stack();
+            box.Margin=new Thickness(15,12,15,12);
+            void Center(FrameworkElement el,int space){
+                el.HorizontalAlignment=HorizontalAlignment.Center;
+                el.Margin=new Thickness(0,space,0,0);box.Children.Add(el);
+            }
+            var ring=new Border{CornerRadius=new CornerRadius(72),Width=144,Height=144,
+                Background=Paint(online?"#E2F7F1":"#F1F5FA"),Child=Symbol("VPN",78,online?Teal:Muted)};
+            Center(ring,8);
+            Center(T(Tr(online?"Connected":waiting?"Connecting…":"Not connected"),23,online?Teal:Ink,true),17);
+            Center(T(selected==null?Tr("Add server"):selected.Name+"   ·   "+selected.Address,15),8);
+            var main=Btn(Tr(!installed?"Install OpenVPN":online?"Disconnect":waiting?"Cancel":selected==null?"Add server":"Connect VPN"),()=>{
+                if(demo)return;
+                if(!installed){OpenLink("https://openvpn.net/community-downloads/");return;}
+                if(selected==null){ImportVpn();return;}
+                try{vpnInfo="";vpn.Toggle();}
+                catch{vpnInfo="Check OpenVPN GUI";}
+                UpdateVpn();
+            },false,true);
+            main.IsHitTestVisible=main.Focusable=!demo;main.MinWidth=196;main.Height=48;Center(main,22);
+            Center(T(Tr("Hybrid post-quantum VPN"),14,Teal,true),20);
+            Center(T("X25519 + ML-KEM-768   ·   AES-256-GCM",13,Muted),6);
+            string warning=demo?"":vpnInfo!=""?vpnInfo:vpn.Notice;
+            if(warning!="")Center(WrapText(Tr(warning),14,Amber,true),10);
+            var add=Btn("+  "+Tr("Add server"),ImportVpn,true);
+            add.IsHitTestVisible=add.Focusable=!demo&&!waiting;
+            var list=Stack(Pair(Heading(Tr("Exit server"),"hosts",17),add));
+            if(entries.Length==0)list.Children.Add(WrapText(Tr("Import a private .ovpn file from your Drako VPN server."),14));
+            foreach(var item in entries){
+                bool chosen=selected==item;
+                var select=Btn(item.Name,()=>{if(demo||online||waiting)return;vpn.Selected=item;vpn.Notice=vpnInfo="";UpdateVpn();},chosen);
+                select.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                select.Height=65;select.Margin=new Thickness(0,10,0,0);
+                var body=Pair(Stack(T(item.Name,14,chosen?Teal:Ink,true),T(item.Address,13,Muted)),Symbol(chosen?"VPN":"network",24,chosen?Teal:Muted));
+                select.SizeChanged+=(s,e)=>body.Width=Math.Max(10,select.ActualWidth-36);
+                select.Content=body;
+                select.IsHitTestVisible=select.Focusable=!online&&!waiting&&!demo;
+                list.Children.Add(select);
+            }
+            if(online){
+                var hint=WrapText(Tr("Disconnect before switching servers."),13);
+                hint.Margin=new Thickness(0,10,0,2);list.Children.Add(hint);
+            }
+            var guide=Btn(Tr("Setup guide"),()=>OpenLink("https://github.com/GaponovAlexey/drako-monitor#vpn"),true);
+            guide.IsEnabled=!demo;
+            var right=Stack(Card(list),Card(Stack(Pair(Heading(Tr("Traffic and DNS"),"network"),guide),
+                WrapText(Tr("IPv4 and DNS use the tunnel. IPv6 is blocked. No kill switch."),14),
+                T("TLS 1.3   ·   ML-DSA-65   ·   UDP 1194",13,Muted))));
+            var grid=new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(right,1);grid.Children.Add(Card(box));grid.Children.Add(right);
+            return grid;
+        }catch{return Card(WrapText(Tr("Check OpenVPN GUI"),15,Amber));}
+    }
+}

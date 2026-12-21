@@ -20,8 +20,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.11.0.0")]
-[assembly:AssemblyFileVersion("1.11.0.0")]
+[assembly:AssemblyVersion("1.12.0.0")]
+[assembly:AssemblyFileVersion("1.12.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -39,9 +39,10 @@ partial class MonitorWindow : Window {
         Tr("Largest tables and dead tuples. Updated every two minutes."),
         Tr("Queries ranked by total time. Only IDs are shown. Updated every minute."),
         Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
-        Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately.")
+        Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately."),
+        Tr("Choose an exit server for this PC. SSH monitoring runs separately.")
     };
-    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security")};
+    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN"};
     readonly TextBlock info=T("",13,Teal,true),message=T("",13,Amber,true);
     readonly WrapPanel nav=new WrapPanel();
     readonly StackPanel ranges=Line();
@@ -130,7 +131,7 @@ partial class MonitorWindow : Window {
         int seconds=Math.Min(300,10<<Math.Min(failures++,5));
         retry.Interval=TimeSpan.FromSeconds(seconds);
         retry.Start();clear.IsEnabled=false;
-        toggle.Content=Tr("Disconnect");
+        toggle.Content=(page==7?"SSH  ·  ":"")+Tr("Disconnect");
         Note(text+"   "+Tr("Retry in")+" "+seconds+" "+Tr("s"));
     }
 
@@ -187,7 +188,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        Title="Drako Monitor   ·   1.11";
+        Title="Drako Monitor   ·   1.12";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -229,6 +230,7 @@ partial class MonitorWindow : Window {
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
         Loaded+=OnOpened;
         if(!demo)SetupTray();
+        Closed+=(s,e)=>vpn?.Dispose();
         Closing+=async(s,e)=>{
             if(!demo&&!quitting){
                 e.Cancel=true;
@@ -279,7 +281,7 @@ partial class MonitorWindow : Window {
         finally{read.Dispose();}
         if(rangeRead==read){
             rangeRead=null;
-            if(IsVisible)ShowPage(false);
+            if(IsVisible&&page!=7)ShowPage(false);
         }
     }
     void LoadHistory(){
@@ -322,6 +324,13 @@ partial class MonitorWindow : Window {
         nextDay.IsEnabled=past;
         backDay.IsEnabled=history.Count>0;
         clear.IsEnabled=!demo&&!feed.Live&&!feed.Stopping&&!retry.IsEnabled&&history.Count>0;
+        if(page==7){
+            backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
+            storeState.Text=demo?Tr("Demo data"):Tr("VPN stays on when you exit the monitor.");
+            return;
+        }
+        cadence.Visibility=Visibility.Visible;
+        clear.Visibility=demo?Visibility.Collapsed:Visibility.Visible;
         if(demo){storeState.Text=Tr("Demo data");return;}
         if(DetailOnly){storeState.Text=feed.Live&&!fresh?Tr("Current metrics"):"";return;}
         if(!past&&period>1440&&history.Count>0){
@@ -368,7 +377,7 @@ partial class MonitorWindow : Window {
         if(!recovering){archive=null;archiveDay=null;period=profile.Period;}
         Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
-        toggle.Content=Tr("Disconnect");settings.IsEnabled=true;clear.IsEnabled=false;
+        toggle.Content=(page==7?"SSH  ·  ":"")+Tr("Disconnect");settings.IsEnabled=true;clear.IsEnabled=false;
         feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
@@ -424,17 +433,20 @@ partial class MonitorWindow : Window {
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
-        if(IsVisible)ShowPage(false);
+        if(IsVisible&&page!=7)ShowPage(false);
     }
     void ShowPage(bool top){
         LoadRange();
         Footer();
+        if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?(page==7?"SSH  ·  ":"")+Tr("Disconnect"):LoginLabel;
         description.Text=descriptions[page];
         ranges.Visibility=page<3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
         double pos=top?0:body.VerticalOffset;
         bool offline=!demo&&(!feed.Live||feed.Stopping);
-        if(d==null){
+        if(page==7){
+            panel.Children.Add(VpnPage());
+        }else if(d==null){
             string action=LoginLabel;
             string hint=profile.Host==""?Tr("Enter the Linux server address, username and SSH key."):Tr("Connect with your saved key. No server password required.");
             if(connectError!="")hint=Tr("Open Settings, check the saved details and try again.");

@@ -56,8 +56,8 @@ partial class MonitorWindow {
         var folder=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
         Directory.CreateDirectory(folder);
         if(Directory.GetFiles(folder,"*.png").Length>0){MessageBox.Show("Choose an empty screenshots folder before exporting.","Drako Monitor");Close();return;}
-        string[] names={"overview","server","postgresql","tables","queries","services","security"};
-        foreach(int i in new[]{0,1,2,3,4,5,6}){
+        string[] names={"overview","server","postgresql","tables","queries","services","security","vpn"};
+        foreach(int i in new[]{0,1,2,3,4,5,6,7}){
             page=i;Menu();ShowPage(true);root.UpdateLayout();
             var image=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
             image.Render(root);

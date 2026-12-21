@@ -45,6 +45,7 @@ partial class MonitorWindow {
             case "archive":main="M3 4H21V9H3Z M5 9V20H19V9";detail="M10 13H14";break;
             case "users":main="M5 8A4 4 0 1 1 13 8A4 4 0 1 1 5 8 M2 20Q2 15 9 15T16 20";detail="M17 5Q22 9 17 12 M18 15Q22 16 22 20";break;
             case "box":main="M12 2L21 7V17L12 22 3 17V7Z M3 7L12 12 21 7 M12 12V22";detail="M7.5 4.5L16.5 9.5";break;
+            case "VPN":main="M12 2L21 6V12Q20 18 12 22Q4 18 3 12V6Z";detail="M8 12L11 15 16 9";break;
             case "blocked":main="M5 10H19V21H5Z M8 10V7A4 4 0 1 1 16 7V10";detail="M12 14V17";break;
             default:main="M2 13H7L10 5 14 19 17 12H22";break;
         }

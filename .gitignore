@@ -29,3 +29,11 @@ obj/
 
 login-labels.tsv
 monitor.times
+
+*.ovpn
+*.crt
+*.req
+*.ext
+*.p12
+*.msi
+*.log

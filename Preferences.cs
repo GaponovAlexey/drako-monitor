@@ -105,7 +105,7 @@ partial class MonitorWindow {
         }
         Hint("Settings","Ctrl + ,");
         if(!demo)Hint("Add connection","Ctrl + N");
-        Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 7");
+        Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 8");
         Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");
