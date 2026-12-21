@@ -67,42 +67,35 @@ partial class MonitorWindow {
     }
     readonly Grid windowStage=new Grid();
     Grid settingsStage;
-    static void Reveal(Grid stage,Point origin,Color accent){
+    static void Reveal(Grid stage,Point origin){
         if(stage==null||!stage.IsVisible||stage.ActualWidth<1||stage.ActualHeight<1)return;
-        if(stage.Children.Count>1)stage.Children.RemoveAt(1);
+
         var visual=stage.Children[0] as FrameworkElement;
         if(visual==null||!visual.IsArrangeValid)return;
         double w=stage.ActualWidth,h=stage.ActualHeight;
         var at=stage.PointFromScreen(origin);
         double dx=Math.Max(Math.Abs(at.X),Math.Abs(w-at.X)),dy=Math.Max(Math.Abs(at.Y),Math.Abs(h-at.Y));
-        double extent=Math.Sqrt(dx*dx+dy*dy)*1.19;
+        double extent=Math.Sqrt(dx*dx+dy*dy);
         var dpi=VisualTreeHelper.GetDpi(visual);
         double scale=Math.Min(Math.Max(dpi.DpiScaleX,dpi.DpiScaleY),Math.Sqrt(4000000/(w*h)));
         var old=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w*scale),(int)Math.Ceiling(h*scale),96*scale,96*scale,PixelFormats.Pbgra32);
-        old.Render(visual);old.Freeze();
-        RadialGradientBrush Circle()=>new RadialGradientBrush{MappingMode=BrushMappingMode.Absolute,Center=at,GradientOrigin=at,RadiusX=1,RadiusY=1};
-        var mask=Circle();
-        mask.GradientStops.Add(new GradientStop(Colors.Transparent,.86));
-        mask.GradientStops.Add(new GradientStop(Colors.Black,.995));
-        var glow=Circle();
-        var edge=Color.FromArgb(48,accent.R,accent.G,accent.B);
-        var zero=Color.FromArgb(0,accent.R,accent.G,accent.B);
-        glow.GradientStops.Add(new GradientStop(zero,.83));
-        glow.GradientStops.Add(new GradientStop(edge,.90));
-        glow.GradientStops.Add(new GradientStop(zero,.97));
-        var wave=new Grid{IsHitTestVisible=false,ClipToBounds=true};
-        wave.Children.Add(new Image{Source=old,Stretch=Stretch.Fill,OpacityMask=mask});
-        wave.Children.Add(new Border{Background=glow});
+        // Capture the visible blend as well when another palette is chosen mid-transition.
+        old.Render(stage);old.Freeze();
+        if(stage.Children.Count>1)stage.Children.RemoveAt(1);
+        var mask=new RadialGradientBrush{MappingMode=BrushMappingMode.Absolute,Center=at,GradientOrigin=at,RadiusX=extent,RadiusY=extent};
+        var near=new GradientStop(Colors.Black,0);
+        var far=new GradientStop(Colors.Black,1);
+        mask.GradientStops.Add(near);
+        mask.GradientStops.Add(far);
+        var wave=new Image{Source=old,Stretch=Stretch.Fill,OpacityMask=mask,IsHitTestVisible=false};
         stage.Children.Add(wave);
-        var animation=new DoubleAnimation(1,extent,TimeSpan.FromMilliseconds(510)){
-            EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
-        foreach(var brush in new[]{mask,glow}){
-            brush.BeginAnimation(RadialGradientBrush.RadiusXProperty,animation);
-            brush.BeginAnimation(RadialGradientBrush.RadiusYProperty,animation);
-        }
-        var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(110)){BeginTime=TimeSpan.FromMilliseconds(400)};
-        fade.Completed+=(s,e)=>stage.Children.Remove(wave);
-        wave.BeginAnimation(OpacityProperty,fade);
+        // A small timing difference gives the fade direction without a visible ring.
+        ColorAnimation Fade(int ms)=>new ColorAnimation(Colors.Black,Color.FromArgb(0,0,0,0),TimeSpan.FromMilliseconds(ms)){
+            EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}};
+        var finish=Fade(760);
+        finish.Completed+=(s,e)=>stage.Children.Remove(wave);
+        near.BeginAnimation(GradientStop.ColorProperty,Fade(690));
+        far.BeginAnimation(GradientStop.ColorProperty,finish);
     }
     void ApplySkin(int id){
         if(active==skins[id])return;
@@ -113,8 +106,8 @@ partial class MonitorWindow {
                 Point center=anchor.PointToScreen(new Point(anchor.ActualWidth/2,anchor.ActualHeight/2));
                 if(previewing&&settingsStage!=null&&settingsStage.IsMouseOver)
                     center=settingsStage.PointToScreen(Mouse.GetPosition(settingsStage));
-                var accent=Tone(skins[id].Accent);
-                Reveal(windowStage,center,accent);Reveal(settingsStage,center,accent);
+
+                Reveal(windowStage,center);Reveal(settingsStage,center);
             }catch(InvalidOperationException){}catch(ArgumentException){}catch(OutOfMemoryException){}
         }
         active=skins[id];
