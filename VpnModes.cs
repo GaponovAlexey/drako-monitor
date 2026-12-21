@@ -101,32 +101,81 @@ partial class Vpn {
 
 partial class MonitorWindow {
     bool expandModes;
+    static readonly string[] protectionHints={
+        "On public Wi-Fi, hide your IP from sites and encrypt DNS over HTTPS to prevent snooping.",
+        "Use a dedicated TLS channel for private DNS and hide your IP when port 853 is available.",
+        "For older gateways, hide your IP while DNS travels unencrypted beyond the VPN server.",
+        "Keep your usual IP for local sites while HTTPS protects system DNS from snooping.",
+        "For direct browsing, protect only system DNS with TLS and keep your real IP visible.",
+        "Use SOCKS5 for one browser to hide its IP without redirecting other apps.",
+        "With custom DNS, hide your IP through the VPN but leave DNS protection to your resolver.",
+    };
+    static TextBlock Level(VpnMode m){
+        bool high=m==VpnMode.Web||m==VpnMode.Tls;
+        return T(Tr(high?"High protection":Vpn.Full(m)?"Moderate protection":m==VpnMode.Proxy?"App protection":"DNS protection only"),
+            13,high?Teal:Vpn.Full(m)?Amber:Violet,true);
+    }
     static string ModeName(VpnMode m){
         if(m==VpnMode.Proxy)return Tr("Local proxy");
         if(m==VpnMode.Traffic)return Tr("Traffic only");
         return Tr(Vpn.Full(m)?"Traffic and DNS":"DNS only")+" ("+
             (m==VpnMode.Udp?"UDP":m==VpnMode.Tls||m==VpnMode.TlsOnly?"TLS":"HTTPS")+")";
     }
+    Button ModeRow(VpnMode mode,bool chosen,bool expanded,bool locked){
+        var name=ModeName(mode);
+        var row=Btn(name,()=>{
+            if(expanded){
+                if(!demo){vpn.Mode=mode;vpnInfo=vpn.Notice="";}
+                expandModes=false;
+            }else expandModes=true;
+            UpdateVpn();
+        },stretch:true);
+        System.Windows.Automation.AutomationProperties.SetName(row,name);
+        row.Height=double.NaN;row.Padding=new Thickness(13,11,13,12);
+        row.Margin=new Thickness(0,3,0,3);
+        row.IsHitTestVisible=row.Focusable=!locked;
+        var normal=Paint(chosen?"#E6F7F3":"#F6F8FB");
+        row.Background=normal;
+        row.MouseEnter+=(s,e)=>{row.Opacity=1;row.Background=Paint(chosen?"#D9F3ED":"#EDF2F7");};
+        row.MouseLeave+=(s,e)=>row.Background=normal;
+        var status=Level(mode);
+        var badge=new Border{Child=status,Background=Paint(!Vpn.Full(mode)?"#F0EAFF":
+            mode==VpnMode.Web||mode==VpnMode.Tls?"#D1F1E9":"#FFF0DC"),
+            Padding=new Thickness(9,3,9,4),CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};
+        var title=WrapText(name,15,Ink,true);
+        title.Margin=new Thickness(0,0,8,0);
+        var hint=WrapText(Tr(protectionHints[(int)mode]),13,Muted);
+        hint.FontWeight=FontWeights.Normal;hint.LineHeight=21;hint.Margin=new Thickness(0,4,0,0);
+        var mark=new Border{Width=20,Height=20,CornerRadius=new CornerRadius(10),
+            Background=Paint(chosen?Teal:"#DFE6F0"),VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,3,11,0)};
+        if(chosen){
+            var tick=T("✓",13,"#FFFFFF",true);tick.HorizontalAlignment=HorizontalAlignment.Center;mark.Child=tick;
+        }else mark.Child=new Border{Width=14,Height=14,CornerRadius=new CornerRadius(7),Background=Paint("#FFFFFF")};
+        var content=new DockPanel();DockPanel.SetDock(mark,Dock.Left);content.Children.Add(mark);
+        content.Children.Add(Stack(Pair(title,badge),hint));row.Content=content;
+        return row;
+    }
     FrameworkElement ModeMenu(bool locked){
         var m=demo?VpnMode.Web:vpn.Mode;
-        var p=Stack(Heading(Tr("Mode"),"network",17));
-        var button=Btn(ModeName(m)+(locked?"":expandModes?"     ▲":"     ▼"),()=>{expandModes=!expandModes;UpdateVpn();},true);
-        button.IsHitTestVisible=button.Focusable=!locked;
-        button.Margin=new Thickness(0,10,0,9);button.Height=44;p.Children.Add(button);
-        if(expandModes&&!locked){
-            foreach(VpnMode option in Enum.GetValues(typeof(VpnMode))){
-                var b=Btn((m==option?"✓   ":"")+ModeName(option),()=>{
-                    vpn.Mode=option;expandModes=false;vpnInfo=vpn.Notice="";UpdateVpn();
-                },option==m);
-                b.Margin=new Thickness(0,2,0,2);p.Children.Add(b);
-            }
+        var p=Stack();
+        bool expanded=expandModes&&!locked;
+        var heading=Heading(Tr("Mode"),"network",17);
+        if(locked)p.Children.Add(heading);
+        else{
+            var toggleModes=Btn(Tr(expanded?"Close":"Change")+(expanded?"   ▴":"   ▾"),()=>{
+                expandModes=!expandModes;UpdateVpn();
+            });
+            toggleModes.Height=33;toggleModes.Margin=new Thickness(0,0,0,5);
+            p.Children.Add(Pair(heading,toggleModes));
         }
-        string hint=m==VpnMode.Proxy?"SOCKS5h   ·   127.0.0.1:1080":m==VpnMode.Traffic?Tr("System DNS stays unchanged."):
-            m==VpnMode.Udp?Tr("Plain DNS from server to resolver."):Vpn.Full(m)?Tr("IPv4 and DNS use the tunnel. IPv6 is blocked. No kill switch."):Tr("Only DNS uses the tunnel. Your IP stays visible.");
-        p.Children.Add(WrapText(hint,14,m==VpnMode.Traffic||m==VpnMode.Udp?Amber:Muted));
-        if(m!=VpnMode.Proxy&&m!=VpnMode.Traffic&&m!=VpnMode.Udp)
-            p.Children.Add(WrapText("VPN → Cloudflare   ·   "+(m==VpnMode.Web||m==VpnMode.WebOnly?"DoH":"DoT")+"   ·   X25519MLKEM768",14,Teal));
-        if(locked&&!demo)p.Children.Add(WrapText(Tr("Disconnect to change mode."),14));
+        if(expanded){
+            foreach(var option in new[]{VpnMode.Web,VpnMode.Tls,VpnMode.Udp,VpnMode.Traffic,VpnMode.WebOnly,VpnMode.TlsOnly,VpnMode.Proxy})
+                p.Children.Add(ModeRow(option,option==m,true,false));
+        }else{
+            p.Children.Add(ModeRow(m,true,false,locked));
+            if(m==VpnMode.Proxy)p.Children.Add(T("SOCKS5h   ·   127.0.0.1:1080",14,Teal));
+            if(locked&&!demo)p.Children.Add(WrapText(Tr("Disconnect to change mode."),13));
+        }
         return Card(p);
     }
 }

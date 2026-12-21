@@ -42,7 +42,7 @@ partial class MonitorWindow {
         return new Border{Background=Brushes.White,CornerRadius=new CornerRadius(13),Margin=new Thickness(6),Padding=new Thickness(17,13,17,14),Child=content,
             Effect=new DropShadowEffect{BlurRadius=10,ShadowDepth=2,Direction=270,Opacity=.07,Color=Color.FromRgb(29,56,86)}};
     }
-    static Button Btn(string label,Action action,bool selected=false,bool dark=false){
+    static Button Btn(string label,Action action,bool selected=false,bool dark=false,bool stretch=false){
         var b=new Button{Content=label,Foreground=Paint(dark?"#FFFFFF":selected?Teal:Muted),Background=Paint(dark?"#133B43":selected?"#D9F4ED":Bg),
             Padding=new Thickness(dark?15:10,0,dark?15:10,0),Height=dark?42:38,
             VerticalAlignment=VerticalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,HorizontalContentAlignment=HorizontalAlignment.Center,Margin=new Thickness(2,0,2,0),FontWeight=FontWeights.SemiBold,FontSize=15,Cursor=Cursors.Hand,BorderThickness=new Thickness(0)};
@@ -51,7 +51,7 @@ partial class MonitorWindow {
         root.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));
         root.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
         var cp=new FrameworkElementFactory(typeof(ContentPresenter));
-        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty,stretch?HorizontalAlignment.Stretch:HorizontalAlignment.Center);
         cp.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
         root.AppendChild(cp);
         b.Template=new ControlTemplate(typeof(Button)){VisualTree=root};

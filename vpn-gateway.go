@@ -13,6 +13,7 @@ import (
  "strconv"
  "time"
  "os"
+ "strings"
 )
 
 const resolver = "cloudflare-dns.com"
@@ -56,6 +57,7 @@ func resolve(q []byte,https bool)[]byte{
   answer=packet(c)
  }
  if len(answer)<12||len(answer)>65535||!bytes.Equal(q[:2],answer[:2])||answer[2]&128==0{return nil}
+ tunnelOrigin(q,answer)
  return answer
 }
 
@@ -131,4 +133,26 @@ func main(){
  go dns("10.86.43.1:53",true)
  go dns("10.86.43.2:53",false)
  tcp("10.86.43.3:1080",socks)
+}
+
+// An optional co-hosted HTTPS origin would otherwise follow OpenVPN's direct
+// endpoint route. Only map a matching A answer for that exact hostname.
+func tunnelOrigin(query,answer []byte){
+ name:=os.Getenv("VPN_HTTPS_ORIGIN")
+ if name==""||len(query)<17||binary.BigEndian.Uint16(query[4:])!=1||binary.BigEndian.Uint16(answer[4:])!=1{return}
+ pos:=12
+ var labels []string
+ for pos<len(query)&&query[pos]!=0{
+  n:=int(query[pos]);pos++
+  if n>63||pos+n>=len(query){return}
+  labels=append(labels,string(query[pos:pos+n]));pos+=n
+ }
+ if !strings.EqualFold(strings.Join(labels,"."),name)||pos+5>len(query)||pos+21>len(answer){return}
+ if !bytes.Equal(query[12:pos+5],answer[12:pos+5])||binary.BigEndian.Uint32(query[pos+1:])!=65537{return}
+ rr:=answer[pos+5:]
+ if binary.BigEndian.Uint16(answer[6:])!=1||!bytes.Equal(rr[:6],[]byte{192,12,0,1,0,1})||binary.BigEndian.Uint16(rr[10:])!=4{return}
+ if !net.IP(rr[12:16]).Equal(net.ParseIP(os.Args[1])){return}
+ binary.BigEndian.PutUint32(rr[6:],15)
+ copy(rr[12:16],[]byte{10,86,42,1})
+ answer[3]&=^byte(32)
 }

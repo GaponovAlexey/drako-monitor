@@ -34,7 +34,7 @@ try{
     foreach($bytes in $images){$w.Write([byte[]]$bytes)}
 }finally{$w.Dispose()}
 $lib="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-$refs=@('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
+$refs=@('mscorlib','System','System.Core','System.ServiceProcess','System.Drawing','System.Windows.Forms','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
 $csc=(Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 $fonts=Join-Path $PSScriptRoot 'Drako Monitor.g.resources'
 $writer=[Resources.ResourceWriter]::new($fonts)
@@ -49,7 +49,7 @@ try{
     }
 }finally{$writer.Dispose()}
 try{
-dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:collect.py,collect.py /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' @refs Main.cs Charts.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Security.cs Design.cs Language.cs Demo.cs Preferences.cs Vpn.cs VpnModes.cs
+dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:collect.py,collect.py /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' @refs Main.cs Charts.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Security.cs Design.cs Language.cs Demo.cs Preferences.cs Vpn.cs VpnModes.cs VpnBoot.cs TunnelLock.cs
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 }finally{Remove-Item -LiteralPath $fonts}
 Get-Item -LiteralPath 'Drako Monitor.exe' | Select-Object FullName,Length

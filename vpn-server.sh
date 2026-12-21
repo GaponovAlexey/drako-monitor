@@ -19,7 +19,7 @@ if ! docker image inspect drako-vpn:1 >/dev/null 2>&1; then
  printf '%s\n' 'FROM alpine:3.23' 'RUN apk add --no-cache openvpn openssl iptables' > Dockerfile
  docker build -t drako-vpn:1 - < Dockerfile
 fi
-if ! docker image inspect drako-vpn:2 >/dev/null 2>&1; then
+if ! docker image inspect drako-vpn:3 >/dev/null 2>&1; then
 mkdir -p modes
 cp "$gateway" modes/vpn-gateway.go
 cat > modes/launch.sh <<'LAUNCH'
@@ -37,6 +37,10 @@ for proto in tcp udp; do
 done
 iptables -A INPUT -i tun0 -s 10.86.42.0/24 -d 10.86.43.3 -p tcp --dport 1080 -j ACCEPT
 iptables -A INPUT -i tun0 -j DROP
+if [ -n "${VPN_HTTPS_ORIGIN:-}" ]; then
+ iptables -t nat -A PREROUTING -i tun0 -s 10.86.42.0/24 -d 10.86.42.1 -p tcp --dport 443 -j DNAT --to-destination "$ip4:443"
+ iptables -A FORWARD -i tun0 -o eth0 -s 10.86.42.0/24 -d "$ip4" -p tcp --dport 443 -m conntrack --ctorigdst 10.86.42.1 -j ACCEPT
+fi
 iptables -A FORWARD -i eth0 -o tun0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 for net in "$ip4" 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
  iptables -A FORWARD -i tun0 -d "$net" -j DROP
@@ -59,7 +63,7 @@ RUN apk add --no-cache ca-certificates su-exec iproute2
 COPY --from=builder /gateway /usr/local/bin/gateway
 COPY launch.sh /launch.sh
 BUILD
-docker build -t drako-vpn:2 modes
+docker build -t drako-vpn:3 modes
 fi
 host=${1:?public IPv4 address}
 name=${2:?unique device name}
@@ -145,8 +149,8 @@ persist-key
 persist-tun
 verb 3
 END
- docker run -d --restart unless-stopped --name drako-vpn --cpus 1 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 drako-vpn:2 sh /launch.sh "$ip4"
-elif test "$(docker inspect --format '{{.Config.Image}}' drako-vpn)" != drako-vpn:2; then
+ docker run -d --restart unless-stopped --name drako-vpn --cpus 1 --memory 192m --pids-limit 64 --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$PWD/pki:/vpn:ro" -p "$ip4:1194:1194/udp" --log-opt max-size=5m --log-opt max-file=2 -e VPN_HTTPS_ORIGIN="${VPN_HTTPS_ORIGIN:-}" drako-vpn:3 sh /launch.sh "$ip4"
+elif test "$(docker inspect --format '{{.Config.Image}}' drako-vpn)" != drako-vpn:3; then
  echo "Existing gateway requires an upgrade before encrypted DNS and proxy modes work" >&2
 fi
 echo "Private client file /opt/drako-vpn/$2.ovpn"
