@@ -58,13 +58,62 @@ partial class MonitorWindow {
             "      ↓ "+BytesRate(r.N("rxRate"))+"      ↑ "+BytesRate(r.N("txRate"))+"      HTTP 5xx  "+Num(r.N("error"))+"      API ≥ 1 "+Tr("s")+"  "+Num(r.N("apiSlow"))+"      "+Tr("Peak, ms")+"  "+Num(r.N("apiPeak"))+"      PostgreSQL  "+Size(r.N("dbSize"))+"      "+Tr("Lock waits")+"  "+Num(r.N("waiting")),15))));
         return p;
     }
+    bool hideOverviewLogins;
+    string openOverviewLogin;
+    Button EventTime(DateTime time){
+        return Btn(time.ToLocalTime().ToString("dd.MM HH:mm:ss"),()=>{
+            var match=(archive??history).OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
+            if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){inspect=match;ShowPage(true);}
+            else Note(Tr("No data to display"));
+        });
+    }
+    void OverviewLogins(StackPanel box,DateTime begin,DateTime end){
+        var entries=LoginEntries().Where(x=>x.utc>=begin&&x.utc<=end).OrderByDescending(x=>x.utc).ToList();
+        if(entries.Count==0){openOverviewLogin=null;return;}
+        var groups=entries.GroupBy(x=>x.key).ToArray();
+        if(!groups.Any(g=>g.Key==openOverviewLogin&&g.Count()>1))openOverviewLogin=null;
+        string host=demo?"atlas.example":profile.Host;
+        string destination=demo||profile.Label==""?host:profile.Label+"  ·  "+host;
+        var toggle=Btn((hideOverviewLogins?"▸  ":"▾  ")+Tr("Recent SSH logins")+"  ·  "+entries.Count,
+            ()=>{hideOverviewLogins=!hideOverviewLogins;ShowPage(false);},true);
+        var header=Pair(WrapText(destination,14,Muted,true),toggle);
+        header.Margin=new Thickness(0,4,0,6);
+        box.Children.Add(header);
+        if(hideOverviewLogins)return;
+        foreach(var group in groups){
+            var latest=group.First();
+            var cells=latest.cells;
+            string device=string.IsNullOrWhiteSpace(cells[2])||cells[2]=="—"?Tr("Unidentified device"):cells[2];
+            string source=cells[3].Replace("\n"," · ")+(cells[4]=="—"?"":" · "+cells[4]);
+            string purpose=Tr(latest.monitor?"Collecting server metrics":"Purpose not recorded by SSH");
+            var title=WrapText(device+"   →   "+cells[1]+"@"+host,14,Ink,true);
+            var context=WrapText(source+"   ·   "+cells[5]+"   ·   "+purpose,13,Muted);
+            var row=Pair(Stack(title,context),EventTime(latest.utc));
+            row.Margin=new Thickness(0,6,0,6);
+            if(group.Count()==1){box.Children.Add(row);continue;}
+            string id=group.Key;
+            bool expanded=openOverviewLogin==id;
+            var button=Btn((expanded?"▾  ":"▸  ")+"×"+group.Count(),()=>{
+                openOverviewLogin=expanded?null:id;ShowPage(false);
+            },true);
+            button.Margin=new Thickness(0,0,12,0);
+            var line=new DockPanel();
+            DockPanel.SetDock(button,Dock.Left);line.Children.Add(button);line.Children.Add(row);
+            box.Children.Add(line);
+            if(!expanded)continue;
+            var times=new WrapPanel{Margin=new Thickness(0,0,0,6)};
+            foreach(var previous in group.Skip(1)){
+                var time=EventTime(previous.utc);time.Margin=new Thickness(2);times.Children.Add(time);
+            }
+            box.Children.Add(times);
+        }
+    }
     UIElement Timeline(){
         var box=Stack(Heading(Tr("Events"),"Server"));
         var events=new List<Tuple<DateTime,string>>();
         var end=Stamp(d);var begin=end.AddHours(-24);
         if(cache!=null)foreach(var e in cache.Operations(begin,end))events.Add(Tuple.Create(e.Time.ToUniversalTime(),Tr(operationLabels[e.Kind])));
-        foreach(var e in d.Rows("logins").Where(x=>x.N("at")>0&&x.N("at")<=UnixNow))
-            events.Add(Tuple.Create(DateTimeOffset.FromUnixTimeSeconds((long)e.N("at")).UtcDateTime,"SSH · "+e.S("user")));
+        OverviewLogins(box,begin,end);
         Row prev=null;string lastId=null;
         foreach(var r in archive??history){
             var warning=Findings(r,null).FirstOrDefault();
@@ -74,11 +123,7 @@ partial class MonitorWindow {
             prev=r;
         }
         foreach(var e in events.Where(x=>x.Item1>=begin&&x.Item1<=end).OrderByDescending(x=>x.Item1).Take(8)){
-            var time=e.Item1;
-            box.Children.Add(Pair(T(e.Item2),Btn(time.ToLocalTime().ToString("dd.MM HH:mm:ss"),()=>{
-                var match=(archive??history).OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
-                if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){inspect=match;ShowPage(true);}else Note(Tr("No data to display"));
-            })));
+            box.Children.Add(Pair(T(e.Item2),EventTime(e.Item1)));
         }
         if(box.Children.Count==1)box.Children.Add(T("—"));
         return Card(box);

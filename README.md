@@ -101,6 +101,8 @@ CPU, memory, disk wait, database connection usage and API latency use the median
 
 Disk estimates use up to 24 hours of history, at least 12 populated half-hour buckets spanning six hours, and the median growth rate between buckets at least three hours apart. The estimate assumes that growth continues. A flat or falling trend has no exhaustion date.
 
+Overview lists up to 25 recent SSH logins separately from other events. Expand a count to see earlier times. Grouping requires a matching key identity, account, address, method and monitor status. Only sessions matched to this monitor are labeled as metrics collection. SSH login records alone cannot establish intent.
+
 Other servers added with **Watch** have independent SSH sessions and numeric history. Watches last until removed, disconnected or the app exits.
 
 **Reliability** compares local hourly averages using available samples, including partial days. Empty hours are unknown. APT uses the local package lists. TLS shows the earliest expiry of local Let's Encrypt full chains. Remembered ports are a comparison baseline for listeners, not a public reachability test. The schematic map uses approximate exit locations from the server's local GeoIP database. Backup information uses pgBackRest with a matching stanza. The reported database size is before compression. Repository status and WAL statistics cannot verify a restore.

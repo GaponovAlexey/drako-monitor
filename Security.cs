@@ -95,28 +95,31 @@ partial class MonitorWindow {
     }
     string openLogin;
     readonly Dictionary<string[],Action> loginActions=new Dictionary<string[],Action>();
-    IEnumerable<string[]> LoginRows(){
-        loginActions.Clear();
-        var entries=new List<(string key,string[] cells)>();
+    IEnumerable<(string key,DateTime utc,bool monitor,string[] cells)> LoginEntries(){
         var notes=LoginNotes(profile);
         var logins=d.Rows("logins").ToArray();
         foreach(var r in logins){
             var time=r.N("at");
             if(!(time>=0&&time<=253402214400L))continue;
-            var at=DateTimeOffset.FromUnixTimeSeconds((long)time).LocalDateTime;
+            var at=DateTimeOffset.FromUnixTimeSeconds((long)time);
             string ip=r.S("address"),user=r.S("user"),device="—",region=r.S("region");
+            bool monitor=r.N("current")==1||(!demo&&cache!=null&&cache.FromHere(r));
             if(r.N("current")==1)device=Tr("This PC · Monitor");
             else if(demo)device=r.S("device");
-            else if(cache.FromHere(r))device=Tr("PC · Monitor");
+            else if(monitor)device=Tr("PC · Monitor");
             else if(r.S("device")!="")device=r.S("device");
             else if(notes.TryGetValue(r.S("at")+" "+user+" "+ip,out var label)&&
                 logins.Count(l=>l.N("at")==time&&l.S("user")==user&&l.S("address")==ip)==1)device=label;
             if(region==""&&notes.TryGetValue(ip,out var place))region=place;
             var identity=r.S("group");
-            var key=identity==""?Guid.NewGuid().ToString():string.Join("|",user,ip,r.S("method"),identity);
-            entries.Add((key,new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
-                r.S("method")=="publickey"?Tr("SSH key"):r.S("method")}));
+            var key=identity==""?Guid.NewGuid().ToString():string.Join("|",user,ip,r.S("method"),identity,monitor?"monitor":"other");
+            yield return (key,at.UtcDateTime,monitor,new[]{at.LocalDateTime.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
+                r.S("method")=="publickey"?Tr("SSH key"):r.S("method")});
         }
+    }
+    IEnumerable<string[]> LoginRows(){
+        loginActions.Clear();
+        var entries=LoginEntries().OrderByDescending(x=>x.utc).ToList();
         if(!entries.Any(x=>x.key==openLogin))openLogin=null;
         foreach(var group in entries.GroupBy(x=>x.key)){
             var rows=group.Select(x=>x.cells).ToArray();
@@ -147,7 +150,7 @@ partial class MonitorWindow {
     }
     void ResetBlockView(){
         CloseBlockPicker();
-        openLogin=null;loginActions.Clear();showBlocks=false;blockPage=0;blockSort=4;blockDesc=true;blockCountry=blockPort=null;
+        openOverviewLogin=null;hideOverviewLogins=false;openLogin=null;loginActions.Clear();showBlocks=false;blockPage=0;blockSort=4;blockDesc=true;blockCountry=blockPort=null;
     }
     static string Target(Row r)=>(r.S("port")==""?"":r.S("port")+"/")+r.S("proto");
     static string IpOrder(Row r){
