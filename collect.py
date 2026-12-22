@@ -345,14 +345,16 @@ def web():
     if not old or old[0]!=inode or old[1]>size or size-old[1]>2097152:
         return {}
     if size==old[1]:
-        return dict(http=0,bad=0,error=0)
+        return dict(http=0,bad=0,error=0,apiSlow=0)
     chunk=subprocess.run([*sudo,"tail","-c","+"+str(old[1]+1),path],stdin=subprocess.DEVNULL,
         timeout=2,capture_output=True,check=True).stdout[:size-old[1]]
     codes=re.findall(rb'"\s+([1-5]\d\d)\s+',chunk)
     if not codes:
         return {}
     methods={}
+    times=[]
     for m in re.finditer(rb'"(GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS) /api/[^"\n]*" ([1-5]\d\d) ([^\n]*)',chunk):
+        if m[2]==b"101":continue
         verb=m[1].decode()
         row=methods.setdefault(verb,dict(method=verb,n=0,errors=0,slow=0,timed=0))
         row["n"]+=1
@@ -360,10 +362,12 @@ def web():
         rt=re.search(rb'(?:^|\s)(?:rt|request_time)=(\d+(?:\.\d+)?)$',m[3].rstrip())
         if rt:
             seconds=float(rt[1])
+            times.append(seconds)
             row["timed"]+=1
             row["slow"]+=int(seconds>=1)
             row["peak"]=max(row.get("peak",0),round(seconds*1000))
-    return dict(methods=list(methods.values()),http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
+    timing=api_times(times) if len(times)==sum(x["n"] for x in methods.values()) else {}
+    return dict(**timing,methods=list(methods.values()),http=len(codes),bad=sum(c.startswith(b"4") for c in codes),error=sum(c.startswith(b"5") for c in codes))
 
 # Match just this transport. A shared key or a shared network is not a device ID.
 def connection():
@@ -683,6 +687,9 @@ rows=[]
 for t,data in db.execute("select t,data from samples where t>=? and t<? and tag=? order by t limit 1440",(a,a+1440,tag)):
     item=json.loads(data)
     if type(item)==dict:
+        # Early snapshots included the entire lifetime of upgraded connections.
+        if item.pop("apiTimingVersion",0)!=1:
+            for key in ("apiPeak","apiAvg","apiSlow"):item.pop(key,None)
         rows.append(dict({k:v for k,v in item.items() if type(v) in (float,int) and len(k)<25},minute=t))
 limits=db.execute("select min(t),max(t) from samples where tag=?",(tag,)).fetchone()
 latest=db.execute("select data from samples where tag=? order by t desc limit 1",(tag,)).fetchone()

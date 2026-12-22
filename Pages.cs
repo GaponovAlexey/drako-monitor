@@ -163,6 +163,9 @@ partial class MonitorWindow {
     }
     UIElement Server()=>Stack(Capacity(),ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),
             double.IsNaN(N("dbSize"))?Plot(Tr("Disk operations"),"opsRate",Tr("Total"),Violet,Rate):Growth()),
+        Columns(2,Plot("Nginx · API","apiAvg",Tr("Average time"),Teal,n=>Num(n," "+Tr("ms"),"0.#"),
+            "apiPeak",Tr("Maximum"),Amber),
+            Plot(Tr("Web requests"),"rps",Tr("Requests"),Blue,Rate)),
         Columns(3,
         Facts(Tr("CPU"),Tr("Cores"),V("cores"),Tr("1 min load"),F("load1"),Tr("5 / 15 min load"),F("load5")+" / "+F("load15"),
         Tr("Steal time"),Percent(N("steal")),Tr("Threads"),V("tasks"),Tr("Uptime"),Duration(N("up"))),

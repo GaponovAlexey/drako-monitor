@@ -1,9 +1,41 @@
 """One minute, no listener. Only numeric snapshots and counter baselines."""
 import json, os, sqlite3, subprocess, sys, time, hashlib
 from pathlib import Path
-from counters import host, network, io
+from counters import host, network, io, api_times
 
 root=Path("/var/lib/drako-minute")
+def web(r,prev,dt):
+    # Optional root-managed numeric log. Rotation uses rename and reopen.
+    path=Path("/var/log/drako-minute/requests.log")
+    limit=2*1024*1024
+    with path.open("rb") as f:
+        stat=os.fstat(f.fileno())
+        r.update(logId=stat.st_ino,logPos=stat.st_size)
+        if "logPos" not in prev or not 0<dt<=95:
+            return {}
+        offset=prev["logPos"]
+        chunk=b""
+        if r["logId"]!=prev["logId"]:
+            with path.with_suffix(".log.1").open("rb") as old:
+                prior=os.fstat(old.fileno())
+                if prior.st_ino!=prev["logId"] or not 0<=prior.st_size-offset<=limit:
+                    return {}
+                old.seek(offset)
+                chunk=old.read(limit+1)
+                offset=0
+        if not 0<=stat.st_size-offset<=limit-len(chunk):return {}
+        f.seek(offset)
+        chunk+=f.read(stat.st_size-offset)
+    total=bad=errors=0
+    times=[]
+    for line in chunk.splitlines():
+        code,duration,api=line.split()
+        total+=1
+        bad+=code.startswith(b"4")
+        errors+=code.startswith(b"5")
+        if api==b"1" and code!=b"101":times.append(float(duration))
+    return dict(apiTimingVersion=1,http=total,rps=total/dt,bad=bad,error=errors,**api_times(times))
+
 def run():
     db,role,port=(x if x!="-" else "" for x in sys.argv[1:])
     tag=hashlib.sha256(json.dumps([db,role,port]).encode()).hexdigest()
@@ -37,8 +69,11 @@ def run():
             data.update({k:r[k] for k in ("dbSize","clients","active","waiting")})
             if r["hits"]+r["reads"]:data["cache"]=100*r["hits"]/(r["hits"]+r["reads"])
         except (OSError,ValueError,subprocess.SubprocessError):pass
+    previous=json.loads(last[2]) if last else {}
+    try:data.update(web(r,previous,now-previous.get("at",0)))
+    except (OSError,ValueError):pass
     if last and 0<slot-last[0]<=1:
-        prev=json.loads(last[2])
+        prev=previous
         dt=now-prev["at"]
         if 0<dt<=95 and r["up"]>prev["up"]:
             def diff(k):return r[k]-prev[k]

@@ -89,7 +89,7 @@ With limited access, other distributions or --first-run, setup only checks capab
 
 Choose **Automatic setup → Keep history on the server** and confirm. For an existing active profile, disconnect SSH first, then open **Settings → Edit**. On Ubuntu or Debian with systemd, Python 3.8+ and root or passwordless sudo, this installs a one-shot service and a timer. The option is off by default. No extra port, web API, SSH key copy or database password is required. Check the latest sample in **Reliability**. The first sample has no rates.
 
-One collector per host writes one numeric sample per minute to /var/lib/drako-minute/history.sqlite. It retains 30 days of CPU, memory, root filesystem, network and disk counters. Specify a local database, role and port before setup for PostgreSQL samples (local postgres account and existing socket authentication required). A missing database reading does not stop host history. Match these same settings on each PC. The collector never stores SQL text, process names, IP addresses, SSH events or HTTP paths. Remote history does not include live-only web, security or service details.
+One collector per host writes one numeric sample per minute to /var/lib/drako-minute/history.sqlite. It retains 30 days of CPU, memory, root filesystem, network and disk counters. Specify a local database, role and port before setup for PostgreSQL samples (local postgres account and existing socket authentication required). A missing database reading does not stop host history. Match these same settings on each PC. The collector never stores SQL text, process names, IP addresses, SSH events or HTTP paths. Security events, service details and per-verb statistics stay live-only. The optional Nginx log below adds request rates, HTTP error counts and API timing to server history.
 
 On SSH connection, days arrive newest first, one per live sample. Leave the app connected for up to 31 samples to import a full month. Local readings within 30 seconds take precedence. Clearing local history does not clear the server, so reconnecting can import it again. The desktop samples every 10 seconds while connected. No data can be collected during a host outage. To stop server sampling without deleting the records, run `sudo systemctl disable --now drako-minute.timer`. Use `sudo systemctl enable --now drako-minute.timer` to resume.
 
@@ -99,7 +99,18 @@ Select a chart point for the nearby metrics. Overview combines threshold warning
 
 **Reliability** compares local hourly averages using available samples, including partial days. Empty hours are unknown. APT uses the local package lists. TLS shows the earliest expiry of local Let's Encrypt full chains. Remembered ports are a comparison baseline for listeners, not a public reachability test. The schematic map uses approximate exit locations from the server's local GeoIP database. Backup information uses pgBackRest with a matching stanza. The reported database size is before compression. Repository status and WAL statistics cannot verify a restore.
 
-Nginx API summaries group /api/ requests by HTTP verb for the current interval. Slow counts (one second or more) and peak duration require an access log ending with rt=$request_time or request_time=$request_time. No Nginx settings are changed. **Tables** lists up to twelve large indexes with zero reported scans, excluding unique, primary, exclusion, replica identity and constraint indexes. Check observation time, resets and infrequent workloads before making changes.
+Nginx API summaries group /api/ requests by HTTP verb for the current interval. Slow counts (one second or more) and peak duration require an access log ending with rt=$request_time or request_time=$request_time. The setup wizard leaves Nginx configuration untouched. On **Server**, the Nginx charts show requests per second and average and maximum API time. Select a point for the count of API requests taking at least one second. Upgrades (HTTP 101) count towards request traffic but are excluded from API timings and slow counts. Counts cover the sampling interval (10 seconds live or one minute from the server). A dash means no measurement.
+
+For optional offline Nginx metrics on a server you administer, use a second numeric access log. Define these directives inside the Nginx http context.
+
+```nginx
+map $request_uri $dm_api { default 0; ~^/api/ 1; }
+log_format dm_numeric '$status $request_time $dm_api';
+```
+
+Place `access_log /var/log/drako-minute/requests.log dm_numeric;` alongside each existing access log you intend to measure. Keep the original masked log. Preserve any locations with logging disabled. Use a root-managed directory, grant read access to the collector account only as needed and configure daily rename and reopen rotation with an uncompressed requests.log.1. Check configuration before reloading. The numeric log contains status, elapsed seconds and an API flag. The collector reads at most 2 MiB per interval and leaves a gap on overflow. It needs two samples to compute a rate.
+
+**Tables** lists up to twelve large indexes with zero reported scans, excluding unique, primary, exclusion, replica identity and constraint indexes. Check observation time, resets and infrequent workloads before making changes.
 
 ## Connect your first server
 

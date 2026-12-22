@@ -26,3 +26,8 @@ def network():
     return dict(rx=int(read(net+"rx_bytes")),tx=int(read(net+"tx_bytes")),
         drops=int(read(net+"rx_dropped"))+int(read(net+"tx_dropped")))
 
+def api_times(times):
+    if not times:
+        return {"apiSlow":0}
+    return dict(apiPeak=round(max(times)*1000),apiAvg=round(sum(times)*1000/len(times),2),
+                apiSlow=sum(t>=1 for t in times))

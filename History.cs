@@ -13,12 +13,13 @@ sealed class History {
         "dbSize tablesN cache clusterClients limit connPct tps waiting idle idleTx live dead pgVersion pgUp took http rps bad error accepted failed limitedCount").Split(' ');
     static readonly string[] v2=legacy.Concat(new[]{"logBytes","cacheBytes","backupBytes"}).ToArray();
     static readonly string[] v3=v2.Concat(new[]{"tempBytes","updateBytes"}).ToArray();
-    static readonly string[] fields=v3.Concat(new[]{"buffers","hitsRate","readsRate","authChecks","authSaved","authPct","intervalCache","slowN","slowShare"}).ToArray();
-    static readonly string[][] schemas={legacy,v2,v3,fields};
+    static readonly string[] v4=v3.Concat(new[]{"buffers","hitsRate","readsRate","authChecks","authSaved","authPct","intervalCache","slowN","slowShare"}).ToArray();
+    static readonly string[] fields=v4.Concat(new[]{"apiAvg","apiPeak","apiSlow"}).ToArray();
+    static readonly string[][] schemas={legacy,v2,v3,v4,fields};
     static readonly int record=9+4*fields.Length;
     readonly string folder;
     public History(Profile profile){folder=profile.CachePath();}
-    string PathFor(DateTime day,int version=4)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v"+version);
+    string PathFor(DateTime day,int version=5)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v"+version);
     IEnumerable<string> Files(DateTime day)=>Enumerable.Range(1,schemas.Length).Select(v=>PathFor(day,v)).Where(File.Exists);
     static string[] Schema(string name)=>schemas[int.Parse(Path.GetExtension(name).Substring(2),CultureInfo.InvariantCulture)-1];
     public Dictionary<DateTime,double[]> Hourly(){
@@ -205,8 +206,8 @@ sealed class History {
         if(days.Length==0)return rows;
         var from=minutes==Profile.AllTime?days[0]:latest.AddMinutes(-minutes);
         long stride=Math.Max(1,(before-from).Ticks/480);
-        int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).ToArray();
-        int[] values=plotted.Concat(new[]{21,24,25,27,Array.IndexOf(fields,"limit")}).Concat(Enumerable.Range(legacy.Length,fields.Length-legacy.Length)).ToArray();
+        int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).Concat(new[]{"http","rps","error","bad","apiAvg","apiPeak","apiSlow"}.Select(key=>Array.IndexOf(fields,key))).ToArray();
+        int[] values=plotted.Concat(new[]{21,24,25,27,Array.IndexOf(fields,"limit")}).Concat(Enumerable.Range(legacy.Length,fields.Length-legacy.Length)).Distinct().ToArray();
         long bin=-1;
         Row previous=null;
         var keep=new HashSet<Row>();
