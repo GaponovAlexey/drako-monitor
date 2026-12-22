@@ -49,29 +49,6 @@ partial class MonitorWindow {
         return delta<0?(kind==1||kind==4||kind==7||kind==8):
                delta>0&&(kind==2||kind==3||kind==5||kind==6||kind==9||kind==10);
     }
-    int operationLimit=5;
-    UIElement OperationHistory(){
-        var box=Stack(Heading(Tr("Disk operations history"),"Disk space"));
-        var end=(DateTime)d["timestamp"];
-        var start=archiveDay??end.AddMinutes(-period);
-        var events=cache?.Operations(start,end).ToList();
-        if(events==null||events.Count==0){
-            box.Children.Add(WrapText(Tr("No recorded operations in this period."),14));
-        }else{
-            foreach(var e in events.Take(operationLimit)){
-                var line=Pair(T(Tr(operationLabels[e.Kind]),14,Ink),T(e.Time.ToString("dd.MM  HH:mm:ss"),14,Muted));
-                line.Margin=new Thickness(0,5,0,1);box.Children.Add(line);
-            }
-            if(events.Count>5){
-                var more=Btn(operationLimit>=events.Count?Tr("Show fewer"):Tr("Show more"),()=>{
-                    operationLimit=operationLimit>=events.Count?5:operationLimit+20;ShowPage(false);
-                },true);
-                more.HorizontalAlignment=HorizontalAlignment.Left;
-                box.Children.Add(more);
-            }
-        }
-        return Card(box);
-    }
     DateTime? selectedChange;
     void DescribeChange(StackPanel panel,List<Row> rows,int i,int jump){
         panel.Children.Clear();
@@ -156,7 +133,7 @@ partial class MonitorWindow {
             Metric(Tr("System cache"),Size(d.N("cacheBytes")),"/var/cache"),
             Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · 2 min")),
             Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · 2 min")));
-        return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),OperationHistory(),
+        return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
             Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));

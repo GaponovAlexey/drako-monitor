@@ -62,7 +62,8 @@ partial class MonitorWindow {
     string openOverviewLogin;
     Button EventTime(DateTime time){
         return Btn(time.ToLocalTime().ToString("dd.MM HH:mm:ss"),()=>{
-            var match=(archive??history).OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
+            var samples=archive??older.Concat(history);
+            var match=samples.OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
             if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){inspect=match;ShowPage(true);}
             else Note(Tr("No data to display"));
         });
@@ -76,27 +77,38 @@ partial class MonitorWindow {
         string destination=demo||profile.Label==""?host:profile.Label+"  ·  "+host;
         var toggle=Btn((hideOverviewLogins?"▸  ":"▾  ")+Tr("Recent SSH logins")+"  ·  "+entries.Count,
             ()=>{hideOverviewLogins=!hideOverviewLogins;ShowPage(false);},true);
-        var header=Pair(WrapText(destination,14,Muted,true),toggle);
-        header.Margin=new Thickness(0,4,0,6);
+        var header=new DockPanel();
+        var users=Symbol("users",19);users.Margin=new Thickness(0,0,8,0);
+        toggle.Margin=new Thickness(0,0,14,0);toggle.Height=32;
+        header.Children.Add(users);header.Children.Add(toggle);
+        header.Children.Add(WrapText(destination,13,Muted,true));
+        header.Margin=new Thickness(0,0,0,hideOverviewLogins?0:4);
         box.Children.Add(header);
         if(hideOverviewLogins)return;
         foreach(var group in groups){
             var latest=group.First();
             var cells=latest.cells;
             string device=string.IsNullOrWhiteSpace(cells[2])||cells[2]=="—"?Tr("Unidentified device"):cells[2];
-            string source=cells[3].Replace("\n"," · ")+(cells[4]=="—"?"":" · "+cells[4]);
             string purpose=Tr(latest.monitor?"Collecting server metrics":"Purpose not recorded by SSH");
-            var title=WrapText(device+"   →   "+cells[1]+"@"+host,14,Ink,true);
-            var context=WrapText(source+"   ·   "+cells[5]+"   ·   "+purpose,13,Muted);
-            var row=Pair(Stack(title,context),EventTime(latest.utc));
+            var identity=Stack(WrapText(device,14,Ink,true),WrapText(cells[1]+"@"+host,13,Muted));
+            var address=Stack(WrapText(cells[3].Replace("\n"," · "),14,Ink,true),WrapText(cells[4],13,Muted));
+            var reason=Stack(WrapText(cells[5],14,Ink,true),WrapText(purpose,13,Muted));
+            var details=new Grid();
+            foreach(double width in new[]{1.0,1.25,1.5})
+                details.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width,GridUnitType.Star)});
+            foreach(var column in new[]{identity,address,reason}){
+                column.Margin=new Thickness(0,0,12,0);
+                Grid.SetColumn(column,details.Children.Count);details.Children.Add(column);
+            }
+            var row=Pair(details,EventTime(latest.utc));
             row.Margin=new Thickness(0,6,0,6);
-            if(group.Count()==1){box.Children.Add(row);continue;}
+            if(group.Count()==1){row.Margin=new Thickness(76,6,0,6);box.Children.Add(row);continue;}
             string id=group.Key;
             bool expanded=openOverviewLogin==id;
             var button=Btn((expanded?"▾  ":"▸  ")+"×"+group.Count(),()=>{
                 openOverviewLogin=expanded?null:id;ShowPage(false);
             },true);
-            button.Margin=new Thickness(0,0,12,0);
+            button.Width=64;button.Height=32;button.Margin=new Thickness(0,0,12,0);
             var line=new DockPanel();
             DockPanel.SetDock(button,Dock.Left);line.Children.Add(button);line.Children.Add(row);
             box.Children.Add(line);
@@ -108,27 +120,68 @@ partial class MonitorWindow {
             box.Children.Add(times);
         }
     }
-    UIElement Timeline(){
-        var box=Stack(Heading(Tr("Events"),"Server"));
-        var events=new List<Tuple<DateTime,string>>();
-        var end=Stamp(d);var begin=end.AddHours(-24);
-        if(cache!=null)foreach(var e in cache.Operations(begin,end))events.Add(Tuple.Create(e.Time.ToUniversalTime(),Tr(operationLabels[e.Kind])));
-        OverviewLogins(box,begin,end);
-        Row prev=null;string lastId=null;
-        foreach(var r in archive??history){
-            var warning=Findings(r,null).FirstOrDefault();
-            if(warning!=null&&lastId!=warning.Id)events.Add(Tuple.Create(Stamp(r),warning.Title));
-            lastId=warning?.Id;
-            if(prev!=null&&r.N("up")<prev.N("up"))events.Add(Tuple.Create(Stamp(r),Tr("Restart")));
-            prev=r;
+    int eventPage,operationPage;
+    UIElement EventList(string title,string icon,List<(DateTime time,string label,string color)> entries,
+                        int index,Action<int> setPage,string empty){
+        const int size=5;
+        int last=Math.Max(0,(entries.Count-1)/size);
+        index=Math.Min(index,last);
+        setPage(index);
+        int offset=index*size;
+        var heading=Heading(title,icon,15);
+        var count=T(last==0?entries.Count.ToString():(offset+1)+"–"+Math.Min(offset+size,entries.Count)+" / "+entries.Count,13,Muted,true);
+        count.Margin=new Thickness(8,0,8,0);
+        var box=Stack();
+        if(last>0){
+            var prev=Btn("‹",()=>{setPage(index-1);ShowPage(false);});
+            var next=Btn("›",()=>{setPage(index+1);ShowPage(false);});
+            prev.IsEnabled=index>0;next.IsEnabled=index<last;
+            prev.Height=next.Height=30;
+            System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Previous page"));
+            System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
+            box.Children.Add(Pair(heading,Line(prev,count,next)));
+        }else box.Children.Add(Pair(heading,count));
+        if(entries.Count==0)box.Children.Add(WrapText(empty,13,Muted));
+        foreach(var item in entries.Skip(offset).Take(size)){
+            var time=EventTime(item.time);
+            time.Width=150;time.Height=30;time.Margin=new Thickness(0,0,12,0);
+            var dot=T("●",12,item.color);dot.Margin=new Thickness(0,0,8,0);
+            var row=new DockPanel{Margin=new Thickness(0,4,0,0)};
+            row.Children.Add(time);row.Children.Add(dot);
+            row.Children.Add(WrapText(item.label,14,Ink));
+            box.Children.Add(row);
         }
-        foreach(var e in events.Where(x=>x.Item1>=begin&&x.Item1<=end).OrderByDescending(x=>x.Item1).Take(8)){
-            box.Children.Add(Pair(T(e.Item2),EventTime(e.Item1)));
-        }
-        if(box.Children.Count==1)box.Children.Add(T("—"));
         return Card(box);
     }
-
+    UIElement Timeline(){
+        var end=Stamp(d);var begin=end.AddHours(-24);
+        var box=Stack();
+        OverviewLogins(box,begin,end);
+        var events=new List<(DateTime time,string label,string color)>();
+        Row prev=null;string lastId=null;
+        foreach(var r in archive??history){
+            var time=Stamp(r);
+            if(time<begin||time>end)continue;
+            var warning=Findings(r,null).FirstOrDefault();
+            if(warning!=null&&lastId!=warning.Id)events.Add((time,warning.Title,warning.Cost>=25?Red:Amber));
+            lastId=warning?.Id;
+            if(prev!=null&&r.N("up")<prev.N("up"))events.Add((time,Tr("Restart"),Blue));
+            prev=r;
+        }
+        events.Reverse();
+        var recent=EventList(Tr("Events"),"Server",events,eventPage,n=>eventPage=n,Tr("No recorded events in this period."));
+        var start=archiveDay??(period==Profile.AllTime?DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime:end.AddMinutes(-period));
+        var operations=new List<(DateTime time,string label,string color)>();
+        if(cache!=null)foreach(var e in cache.Operations(start,end))
+            operations.Add((e.Time.ToUniversalTime(),Tr(operationLabels[e.Kind]),Teal));
+        var disk=EventList(Tr("Disk operations history"),"Disk space",operations,operationPage,n=>operationPage=n,Tr("No recorded operations in this period."));
+        var cards=Columns(2,recent,disk);
+        cards.SizeChanged+=(s,e)=>{int n=e.NewSize.Width<870?1:2;if(cards.Columns!=n)cards.Columns=n;};
+        var result=Stack();
+        if(box.Children.Count>0)result.Children.Add(Card(box));
+        result.Children.Add(cards);
+        return result;
+    }
     int heat;
     DateTime refreshHeat;
     bool readingHeat;
