@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.54.0.0")]
-[assembly:AssemblyFileVersion("1.54.0.0")]
+[assembly:AssemblyVersion("1.55.0.0")]
+[assembly:AssemblyFileVersion("1.55.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,13 +197,14 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.54";
+        StartAppearance();Title="Drako Monitor   ·   1.55";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Typography(this);Background=Paint(Bg);
         feed=new Feed(Dispatcher,Sample,Report);
+        feed.Benchmark+=BenchmarkEvent;
         retry.Tick+=(s,e)=>{
             if(IsVisible&&!IsEnabled)return;
             retry.Stop();
@@ -402,7 +403,7 @@ partial class MonitorWindow : Window {
         Menu();
         info.Text=Tr("Connecting…");info.Foreground=Paint(Muted);Note("");
         toggle.Content=Tr("Disconnect SSH");settings.IsEnabled=true;clear.IsEnabled=false;
-        DropSide(profile.CachePath());feed.Start(profile);ShowPage(false);
+        ResetBenchmark();DropSide(profile.CachePath());feed.Start(profile);ShowPage(false);
     }
     void Disconnect(){
         StopRetry();
@@ -411,6 +412,7 @@ partial class MonitorWindow : Window {
         feed.Stop("");
     }
     void Offline(string text,bool failure=true){
+        ResetBenchmark();
         CloseBlockPicker();
         info.Text=feed.Stopping?Tr("Checking SSH"):Tr("●   Offline");
         connectError=text!=""&&!feed.Stopping&&failure?text:"";

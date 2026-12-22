@@ -802,12 +802,68 @@ def probe():
 
 cursor=None
 cache={}
+# Only explicit user commands may start the isolated benchmark.
+bench_script = None  # @BENCH@
+bench_proc = None
+output_lock = threading.Lock()
+
+def send_packet(packet):
+    with output_lock:
+        print(json.dumps(packet,separators=(",",":"),allow_nan=False),flush=True)
+
+def bench_tools():
+    folder = Path("/usr/lib/postgresql")/str(version//10000)/"bin"
+    if dbstate!="ok" or os.geteuid()==0 or not all(os.access(folder/x,os.X_OK) for x in
+            ("initdb","pg_ctl","postgres","psql","pgbench")):
+        return None
+    return str(folder)
+
+def relay_benchmark(worker):
+    finished = False
+    try:
+        for line in worker.stdout:
+            event=json.loads(line)
+            finished=event["state"] in ("done","failed","cancelled")
+            send_packet({"bench":event})
+    finally:
+        worker.stdin.close()
+        worker.wait()
+        if not finished:
+            send_packet({"bench":{"state":"failed"}})
+
+def benchmark(command):
+    global bench_proc
+    if command=="cancel-bench":
+        if bench_proc is not None:
+            bench_proc.stdin.close()
+        return
+    if bench_proc is not None and bench_proc.poll() is None:
+        return
+    folder=bench_tools()
+    if not folder:
+        send_packet({"bench":{"state":"missing"}})
+        return
+    try:
+        mem = int(re.search(r"MemAvailable:\s+(\d+)",Path("/proc/meminfo").read_text()).group(1))
+        if mem<768*1024 or shutil.disk_usage("/tmp").free<1024**3 or os.getloadavg()[0]>=len(os.sched_getaffinity(0)):
+            send_packet({"bench":{"state":"busy"}})
+            return
+        bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder],
+            cwd="/tmp",stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            text=True,start_new_session=True)
+        threading.Thread(target=relay_benchmark,args=(bench_proc,),daemon=True).start()
+    except Exception:
+        send_packet({"bench":{"state":"failed"}})
+
 print("READY",flush=True)
 for request in control:
+    if request.strip() in ("bench","cancel-bench"):
+        benchmark(request.strip())
+        continue
     if request.strip()!="sample":
         break
     now=time.monotonic()
-    data={"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
+    data={"benchReady":bool(bench_tools()),"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
@@ -830,4 +886,5 @@ for request in control:
             errors.append(key)
     data["errors"]=errors
     data["took"]=round((time.monotonic()-now)*1000)
-    print(json.dumps(data,separators=(",",":"),allow_nan=False),flush=True)
+    send_packet(data)
+benchmark("cancel-bench")

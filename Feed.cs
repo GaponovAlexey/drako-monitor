@@ -127,7 +127,8 @@ sealed class Feed {
             using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("collect.py"))){
                 options=profile.CollectorOptions();
                 using var common=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("counters.py"));
-                var script=reader.ReadToEnd().Replace("# @COUNTERS@",common.ReadToEnd()).Replace("\r","");
+                using var bench=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bench.py"));
+                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(bench.ReadToEnd())).Replace("# @COUNTERS@",common.ReadToEnd()).Replace("\r","");
                 Task.Run(()=>{
                     try{Write(p,"exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");}
                     catch{Dispatch(p,()=>Stop(Lost));}
@@ -141,6 +142,12 @@ sealed class Feed {
         var input=p.StandardInput.BaseStream;
         input.Write(b,0,b.Length);
         input.Flush();
+    }
+    public event Action<Row> Benchmark;
+    public void RunBenchmark(bool cancel){
+        if(!Live||Stopping)return;
+        try{Write(proc,cancel?"cancel-bench\n":"bench\n");}
+        catch{Stop(Lost);}
     }
     void Request(){
         if(!Live)return;
@@ -159,9 +166,10 @@ sealed class Feed {
         }
         if(line=="READY"){busy=false;timer.Stop();Request();if(Live)timer.Start();return;}
         if(!line.StartsWith("{"))return;
-        busy=false;
         try{
             var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
+            if(data.TryGetValue("bench",out var result)&&result is Row stage){Benchmark?.Invoke(stage);return;}
+            busy=false;
             if(!data.ContainsKey("time"))throw new FormatException();
             receive(data);
         }catch{Stop(Tr("Cannot read metrics. Please reconnect."));}

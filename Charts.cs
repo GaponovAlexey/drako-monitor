@@ -92,6 +92,7 @@ partial class MonitorWindow {
         var id=key=="Rows"&&(scope==Tr("Queries")||scope==Tr("Slow queries"))?"Query rows":
             key=="Memory"&&scope==Tr("Containers")?"Container memory":key;
         var text=Tr("Column."+id);
+        if(text=="Column."+id){target.ToolTip=caption;return;}
         var tipBody=Stack(T(caption,14,Teal,true),WrapText(text,13,Ink));
         tipBody.MaxWidth=335;
         TextBlock.SetTextAlignment(tipBody,TextAlignment.Left);

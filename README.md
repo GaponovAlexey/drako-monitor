@@ -8,6 +8,12 @@ A portable Windows dashboard for Linux and PostgreSQL. Follow load, database act
 
 All screenshots use built-in demo data. Try the dashboard without connecting to a server by running `./Drako-Monitor.exe --demo --lang=en` in PowerShell.
 
+## PostgreSQL load test
+
+At the bottom of PostgreSQL choose **Stress test**, review the impact and confirm. Prefer a quiet staging host. This manual action starts a temporary PostgreSQL instance on the SSH host, with its own private Unix socket, synthetic data and no TCP listener. It shares CPU and storage with other services. It never copies production rows or runs benchmark statements against your monitored database. Requires a non-root SSH account, matching PostgreSQL 14+ server tools and pgbench in /usr/lib/postgresql/<major>/bin, 1 GiB free in /tmp and 768 MiB available memory. Cancel stops the workload and keeps completed stages onscreen. Results are scoped to the current connection.
+
+The mix on 100,000 tasks targets 60% list reads, 25% substring searches and 15% transactional edits with history. Each connection runs 400 actions in consecutive stages of 1, 4, 8 and 16 clients. SQL/s counts data statements, excluding transaction control. The separate burst models 1,000 ready actions partitioned across eight queues of 125. Its latency includes waiting from the first start until each completion. P95 is the 95th percentile. These short measurements omit application, network, login and connection setup costs. They cannot predict a maximum live user count.
+
 ## Track disk space
 
 **Tables** refreshes every two minutes. Search by schema or name and sort before paging. Hover over a column heading for an explanation. The summary and suggested checks cover the full filtered result, not just one page. They compare consecutive samples during this connection. Monitor highlights tables with at least 10,000 live rows and 10 new sequential scans, or at least 1,000 old row versions and a 10% share. These are review hints only. Monitor never changes indexes, runs vacuum or deletes tables. The list includes up to 3,000 user tables by relation ID. Totals cover the database. Activity counts sequential and index scans, not SQL statements. Writes count inserted, updated and deleted rows. The interval column needs two samples. PostgreSQL 16+ supplies last scan times. Earlier versions show when this connection detected a counter increase. Missing observations are unknown. Zero counters after a reset are not grounds for deleting a table.
