@@ -60,13 +60,51 @@ partial class MonitorWindow {
     }
     bool hideOverviewLogins;
     string openOverviewLogin;
-    Button EventTime(DateTime time){
-        return Btn(time.ToLocalTime().ToString("dd.MM HH:mm:ss"),()=>{
+    // Keep the whole row clickable without painting a separate box around each timestamp.
+    static void QuietAction(Button b){
+        b.Background=Brushes.Transparent;
+        b.Margin=new Thickness(0);
+        b.Padding=new Thickness(5,0,5,0);
+        b.MouseEnter+=(s,e)=>{b.Opacity=1;b.Background=Paint("#EAF0F5");};
+        b.MouseLeave+=(s,e)=>b.Background=Brushes.Transparent;
+    }
+    Button EventTime(DateTime time,string label=null,string color=null,bool first=false,bool last=false){
+        var local=time.ToLocalTime();
+        string stamp=local.ToString("dd.MM HH:mm:ss");
+        var button=Btn(stamp,()=>{
             var samples=archive??older.Concat(history);
             var match=samples.OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
             if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){inspect=match;ShowPage(true);}
             else Note(Tr("No data to display"));
-        });
+        },stretch:true);
+        QuietAction(button);
+        var date=T(local.ToString("dd.MM"),13,Muted);
+        var clock=T(local.ToString("HH:mm:ss"),13,Ink,true);
+        date.MinWidth=53;clock.MinWidth=76;
+        System.Windows.Documents.Typography.SetNumeralAlignment(date,FontNumeralAlignment.Tabular);
+        System.Windows.Documents.Typography.SetNumeralAlignment(clock,FontNumeralAlignment.Tabular);
+        var content=new DockPanel();
+        if(label!=null){
+            var rail=new Grid{Width=12,Margin=new Thickness(0,0,12,0)};
+            rail.RowDefinitions.Add(new RowDefinition());rail.RowDefinitions.Add(new RowDefinition());
+            for(int i=0;i<2;i++){
+                if(i==0?first:last)continue;
+                var segment=new Border{Width=2,Background=Paint("#EAF0F5")};
+                Grid.SetRow(segment,i);rail.Children.Add(segment);
+            }
+            var dot=new Ellipse{Width=8,Height=8,Fill=Paint(color),VerticalAlignment=VerticalAlignment.Center};
+            Grid.SetRowSpan(dot,2);rail.Children.Add(dot);content.Children.Add(rail);
+        }
+        content.Children.Add(date);content.Children.Add(clock);
+        if(label!=null){
+            var text=WrapText(label,14,Ink);
+            text.Margin=new Thickness(12,5,0,5);
+            content.Children.Add(text);
+        }
+        button.Content=content;
+        button.Height=double.NaN;button.MinHeight=32;
+        System.Windows.Automation.AutomationProperties.SetName(button,label==null?stamp:stamp+"  "+label);
+        return button;
     }
     void OverviewLogins(StackPanel box,DateTime begin,DateTime end){
         var entries=LoginEntries().Where(x=>x.utc>=begin&&x.utc<=end).OrderByDescending(x=>x.utc).ToList();
@@ -75,16 +113,22 @@ partial class MonitorWindow {
         if(!groups.Any(g=>g.Key==openOverviewLogin&&g.Count()>1))openOverviewLogin=null;
         string host=demo?"atlas.example":profile.Host;
         string destination=demo||profile.Label==""?host:profile.Label+"  ·  "+host;
-        var toggle=Btn((hideOverviewLogins?"▸  ":"▾  ")+Tr("Recent SSH logins")+"  ·  "+entries.Count,
-            ()=>{hideOverviewLogins=!hideOverviewLogins;ShowPage(false);},true);
+        string title=Tr("Recent SSH logins");
+        var toggle=Btn(title,()=>{hideOverviewLogins=!hideOverviewLogins;ShowPage(false);});
+        QuietAction(toggle);
+        var badge=new Border{Child=T(entries.Count.ToString(),13,Teal,true),Background=Paint("#D9F4ED"),
+            CornerRadius=new CornerRadius(6),Padding=new Thickness(8,2,8,2),Margin=new Thickness(10,0,8,0),VerticalAlignment=VerticalAlignment.Center};
+        toggle.Content=Line(T(title,15,Ink,true),badge,T(hideOverviewLogins?"▸":"▾",14,Muted,true));
+        System.Windows.Automation.AutomationProperties.SetName(toggle,title+" · "+entries.Count);
         var header=new DockPanel();
-        var users=Symbol("users",19);users.Margin=new Thickness(0,0,8,0);
+        var users=Symbol("users",19);users.Margin=new Thickness(0,0,4,0);
         toggle.Margin=new Thickness(0,0,14,0);toggle.Height=32;
         header.Children.Add(users);header.Children.Add(toggle);
-        header.Children.Add(WrapText(destination,13,Muted,true));
+        header.Children.Add(WrapText(destination,13,Muted));
         header.Margin=new Thickness(0,0,0,hideOverviewLogins?0:4);
         box.Children.Add(header);
         if(hideOverviewLogins)return;
+        Grid.SetIsSharedSizeScope(box,true);
         foreach(var group in groups){
             var latest=group.First();
             var cells=latest.cells;
@@ -102,16 +146,25 @@ partial class MonitorWindow {
             }
             var row=Pair(details,EventTime(latest.utc));
             row.Margin=new Thickness(0,6,0,6);
-            if(group.Count()==1){row.Margin=new Thickness(76,6,0,6);box.Children.Add(row);continue;}
+            int count=group.Count();
             string id=group.Key;
-            bool expanded=openOverviewLogin==id;
-            var button=Btn((expanded?"▾  ":"▸  ")+"×"+group.Count(),()=>{
-                openOverviewLogin=expanded?null:id;ShowPage(false);
-            },true);
-            button.Width=64;button.Height=32;button.Margin=new Thickness(0,0,12,0);
-            var line=new DockPanel();
-            DockPanel.SetDock(button,Dock.Left);line.Children.Add(button);line.Children.Add(row);
-            box.Children.Add(line);
+            bool expanded=count>1&&openOverviewLogin==id;
+            var line=new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto,SharedSizeGroup="SshCounts"});
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            if(count>1){
+                var button=Btn((expanded?"▾ ":"▸ ")+"×"+count,()=>{
+                    openOverviewLogin=expanded?null:id;ShowPage(false);
+                },true,radius:6);
+                button.Padding=new Thickness(10,0,10,0);
+                button.MinWidth=76;button.Height=30;button.Margin=new Thickness(0,0,12,0);
+                line.Children.Add(button);
+            }else{
+                var single=T("×1",13,Muted,true);
+                single.Margin=new Thickness(0,0,12,0);single.MinWidth=76;single.TextAlignment=TextAlignment.Center;
+                line.Children.Add(single);
+            }
+            Grid.SetColumn(row,1);line.Children.Add(row);box.Children.Add(line);
             if(!expanded)continue;
             var times=new WrapPanel{Margin=new Thickness(0,0,0,6)};
             foreach(var previous in group.Skip(1)){
@@ -136,20 +189,20 @@ partial class MonitorWindow {
             var prev=Btn("‹",()=>{setPage(index-1);ShowPage(false);});
             var next=Btn("›",()=>{setPage(index+1);ShowPage(false);});
             prev.IsEnabled=index>0;next.IsEnabled=index<last;
+            QuietAction(prev);QuietAction(next);
             prev.Height=next.Height=30;
+            prev.MinWidth=next.MinWidth=30;
+            prev.FontSize=next.FontSize=18;
             System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Previous page"));
             System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
-            box.Children.Add(Pair(heading,Line(prev,count,next)));
+            var pager=new Border{Child=Line(prev,count,next),Background=Paint("#EAF0F5"),CornerRadius=new CornerRadius(7)};
+            box.Children.Add(Pair(heading,pager));
         }else box.Children.Add(Pair(heading,count));
         if(entries.Count==0)box.Children.Add(WrapText(empty,13,Muted));
-        foreach(var item in entries.Skip(offset).Take(size)){
-            var time=EventTime(item.time);
-            time.Width=150;time.Height=30;time.Margin=new Thickness(0,0,12,0);
-            var dot=T("●",12,item.color);dot.Margin=new Thickness(0,0,8,0);
-            var row=new DockPanel{Margin=new Thickness(0,4,0,0)};
-            row.Children.Add(time);row.Children.Add(dot);
-            row.Children.Add(WrapText(item.label,14,Ink));
-            box.Children.Add(row);
+        int stop=Math.Min(offset+size,entries.Count);
+        for(int i=offset;i<stop;i++){
+            var item=entries[i];
+            box.Children.Add(EventTime(item.time,item.label,item.color,i==offset,i==stop-1));
         }
         return Card(box);
     }
