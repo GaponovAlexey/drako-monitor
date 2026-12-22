@@ -14,7 +14,15 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 
 static class Stats {
     public static string S(this Row row,string key) => row!=null && row.TryGetValue(key,out object v) && v!=null ? v.ToString() : "";
-    public static double N(this Row row,string key) => row!=null && row.TryGetValue(key,out object v) && v!=null && double.TryParse(Convert.ToString(v,CultureInfo.InvariantCulture),NumberStyles.Float,CultureInfo.InvariantCulture,out double n) && !double.IsInfinity(n) ? n : double.NaN;
+    public static double N(this Row row,string key){
+        if(row==null||!row.TryGetValue(key,out object value)||value==null)return double.NaN;
+        if(value is double number)return double.IsInfinity(number)?double.NaN:number;
+        if(value is int integer)return integer;
+        if(value is long counter)return counter;
+        if(value is decimal amount)return (double)amount;
+        return double.TryParse(Convert.ToString(value,CultureInfo.InvariantCulture),NumberStyles.Float,
+            CultureInfo.InvariantCulture,out double n)&&!double.IsInfinity(n)?n:double.NaN;
+    }
     public static IEnumerable<Row> Rows(this Row row,string key) => row!=null && row.TryGetValue(key,out object v) && v is System.Collections.IEnumerable a ? a.OfType<Row>() : Enumerable.Empty<Row>();
     public static string Num(double n,string unit="",string fmt="N0") => double.IsNaN(n)||double.IsInfinity(n) ? "—" : n.ToString(fmt)+unit;
     public static string Size(double n,string ending="") {
@@ -145,11 +153,18 @@ sealed class Feed {
         input.Write(b,0,b.Length);
         input.Flush();
     }
+    Task outgoing=Task.CompletedTask;
+    void SendCommand(string command){
+        var p=proc;
+        outgoing=outgoing.ContinueWith(_=>{
+            try{Write(p,command);}
+            catch{Dispatch(p,()=>Stop(Lost));}
+        },TaskScheduler.Default);
+    }
     public event Action<Row> Benchmark;
     public void RunBenchmark(int count=0,int[] weights=null){
         if(!Live||Stopping)return;
-        try{Write(proc,count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+"\n");}
-        catch{Stop(Lost);}
+        SendCommand(count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+"\n");
     }
     void Request(){
         if(!Live)return;
@@ -157,8 +172,7 @@ sealed class Feed {
             if((DateTime.UtcNow-started).TotalSeconds>24)Stop(Timeout);
             return;
         }
-        try{busy=true;started=DateTime.UtcNow;Write(proc,"sample\n");}
-        catch{Stop(Lost);}
+        busy=true;started=DateTime.UtcNow;SendCommand("sample\n");
     }
     void OnLine(string line){
         if(line==null){Stop(Lost);return;}

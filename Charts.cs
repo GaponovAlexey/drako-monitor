@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Shapes;
 using System.Windows.Input;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 using static Stats;
 
@@ -252,14 +253,29 @@ partial class MonitorWindow {
         }
         double zoomLow=0,zoomHigh=1,capacity=0,fullHigh=1;
         bool diskReference=false;
+        int scanned=0;
+        double minimum=double.PositiveInfinity,peakA=double.NaN,peakB=double.NaN;
+        var transitions=new List<int>();
         void Bounds(){
-            min=double.PositiveInfinity;max=0;
-            for(int i=0;i<data.Count;i++){
-                Include(data[i].N(a));if(b!=null)Include(data[i].N(b));
+            if(!bench||samples.Count==0||scanned>data.Count){
+                scanned=0;minimum=double.PositiveInfinity;max=0;
+                peakA=peakB=double.NaN;transitions.Clear();
+            }
+            min=minimum;
+            for(int i=scanned;i<data.Count;i++){
+                double firstValue=data[i].N(a),secondValue=b==null?double.NaN:data[i].N(b);
+                Include(firstValue);Include(secondValue);
+                if(bench){
+                    if(double.IsNaN(peakA)||firstValue>peakA)peakA=firstValue;
+                    if(double.IsNaN(peakB)||secondValue>peakB)peakB=secondValue;
+                    if(i>0&&data[i].N("clients")>0&&data[i].N("clients")!=data[i-1].N("clients"))transitions.Add(i);
+                }
                 if(!space)continue;
                 var change=Math.Abs(delta(i));
                 if(change>biggest){biggest=change;jump=i;}
             }
+            minimum=min;
+            scanned=bench?samples.Count:0;
             if(double.IsInfinity(min))min=0;
             double floor=space?1048576:cap==100?.01:a=="clients"?1:.01;
             double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
@@ -352,6 +368,7 @@ partial class MonitorWindow {
             Canvas.SetLeft(tip,Math.Max(0,px+14+tw<=width?px+14:px-tw-14));
             Canvas.SetTop(tip,Math.Max(0,(cv.Height-tip.DesiredSize.Height)/2));
         }
+        bool animateTail=false;
         void Redraw(){
             bool entire=full;
             low=entire?0:zoomLow;
@@ -401,6 +418,23 @@ partial class MonitorWindow {
                     var last=points.Last();
                     if(points.Count>1){
                         var area=new PointCollection(points){new Point(last.X,bottom),new Point(points.First().X,bottom)};
+                        if(animateTail&&last.X==x(data.Count-1)){
+                            var prev=points[points.Count-2];
+                            var layer=new Canvas{Width=width+6,Height=cv.Height,IsHitTestVisible=false};
+                            var clip=new RectangleGeometry(new Rect(0,0,prev.X,cv.Height));
+                            layer.Clip=clip;
+                            layer.Children.Add(new Polygon{Points=area,Fill=Paint(col),Opacity=.072});
+                            layer.Children.Add(new Polyline{Points=points,Stroke=Paint(col),StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round});
+                            cv.Children.Add(layer);
+                            var duration=TimeSpan.FromMilliseconds(85);
+                            clip.BeginAnimation(RectangleGeometry.RectProperty,new RectAnimation(clip.Rect,new Rect(0,0,last.X+1,cv.Height),duration));
+                            var marker=new Ellipse{Width=6,Height=6,Fill=Paint(col),IsHitTestVisible=false};
+                            add(marker,last.X-3,last.Y-3);
+                            marker.BeginAnimation(Canvas.LeftProperty,new DoubleAnimation(prev.X-3,last.X-3,duration));
+                            marker.BeginAnimation(Canvas.TopProperty,new DoubleAnimation(prev.Y-3,last.Y-3,duration));
+                            points=new PointCollection();
+                            return;
+                        }
                         cv.Children.Add(new Polygon{Points=area,Fill=Paint(col),Opacity=.072});
                         cv.Children.Add(new Polyline{Points=points,Stroke=Paint(col),StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round});
                     }
@@ -414,10 +448,8 @@ partial class MonitorWindow {
                 }
                 draw();
             }
-            if(bench)for(int i=1;i<data.Count;i++){
-                if(data[i].N("clients")>0&&data[i].N("clients")!=data[i-1].N("clients"))
-                    cv.Children.Add(new Line{X1=x(i),X2=x(i),Y1=top,Y2=bottom,Stroke=Paint(Muted),Opacity=.35,StrokeDashArray=new DoubleCollection{3,4}});
-            }
+            if(bench)foreach(int i in transitions)
+                cv.Children.Add(new Line{X1=x(i),X2=x(i),Y1=top,Y2=bottom,Stroke=Paint(Muted),Opacity=.35,StrokeDashArray=new DoubleCollection{3,4}});
             path(a,color);if(b!=null)path(b,color2);
             if(jump>=0){
                 double px=x(jump),py=y(data[jump].N(a));
@@ -426,8 +458,7 @@ partial class MonitorWindow {
             }
             if(data.Count<2&&feed.Live&&!space&&!bench)add(T(Tr("Rates appear after the second sample"),12,Muted),0,45);
             if(bench&&!curved&&samples.Count>0){
-                double peak=data.Select(r=>r.N(a)).Where(n=>!double.IsNaN(n)).DefaultIfEmpty(double.NaN).Max();
-                double other=b==null?double.NaN:data.Select(r=>r.N(b)).Where(n=>!double.IsNaN(n)).DefaultIfEmpty(double.NaN).Max();
+                double peak=peakA,other=peakB;
                 bool secondHigher=!double.IsNaN(other)&&(double.IsNaN(peak)||other>peak);
                 var label=T((b==null?Tr("Peak"):Tr("Peak")+" · "+(secondHigher?name2:name))+"  "+fmt(secondHigher?other:peak),12,secondHigher?color2:color);
                 label.Width=Math.Max(0,width-150);
@@ -497,7 +528,9 @@ partial class MonitorWindow {
             legend.Height=38;
             legend.Orientation=Orientation.Vertical;
             benchCharts.Add(()=>{
-                data=samples.ToList();
+                animateTail=BenchmarkActive&&SystemParameters.ClientAreaAnimation&&samples.Count>1&&samples.Count==data.Count+1;
+                if(samples.Count==0||scanned==0||samples.Count<scanned)data.Clear();
+                for(int j=data.Count;j<samples.Count;j++)data.Add(samples[j]);
                 if(data.Count==0){
                     var empty=new Row{{"timestamp",DateTime.UtcNow}};
                     if(!BenchmarkActive&&d!=null&&a!="aps"&&a!="latency"){
@@ -509,11 +542,16 @@ partial class MonitorWindow {
                 latest=at(lastRow);
                 span=Math.Max(16,Math.Ceiling((latest-at(data[0])).TotalSeconds/4)*4);
                 Bounds();
+                if(cap==0&&max>0){
+                    double step=Math.Pow(2,Math.Floor(Math.Log(max,2))-1);
+                    fullHigh=Math.Ceiling(max*1.05/step)*step;
+                }
                 ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(lastRow.N(a));
                 if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+name2+"   "+fmt(lastRow.N(b));
                 start.Text=samples.Count==0?"":at(data[0]).ToLocalTime().ToString(stamp);
                 end.Text=samples.Count==0?"":Duration(span);
                 Redraw();
+                animateTail=false;
             });
         }
         var panel=Stack(Pair(heading,scale),legend,cv,foot);

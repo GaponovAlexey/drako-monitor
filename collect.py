@@ -819,17 +819,18 @@ def bench_tools():
     return str(folder)
 
 def relay_benchmark(worker):
-    finished = False
+    terminal={"state":"failed"}
     try:
         for line in worker.stdout:
             event=json.loads(line)
-            finished=event["state"] in ("done","failed","cancelled")
+            if event["state"] in ("done","failed","cancelled"):
+                terminal=event
+                break
             send_packet({"bench":event})
     finally:
         worker.stdin.close()
         worker.wait()
-        if not finished:
-            send_packet({"bench":{"state":"failed"}})
+        send_packet({"bench":terminal})
 
 def benchmark(command):
     global bench_proc
@@ -838,6 +839,7 @@ def benchmark(command):
             bench_proc.stdin.close()
         return
     if bench_proc is not None and bench_proc.poll() is None:
+        send_packet({"bench":{"state":"busy"}})
         return
     match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?)",command)
     if not match or sum(map(int,match.groups()[1:]))!=100:
@@ -859,13 +861,25 @@ def benchmark(command):
     except Exception:
         send_packet({"bench":{"state":"failed"}})
 
+# Keep reading control frames even during a slow database or filesystem sample.
+samples_requested=queue.Queue()
+def read_commands():
+    try:
+        for request in control:
+            command=request.strip()
+            if command=="sample":
+                samples_requested.put(True)
+            elif command.startswith("bench ") or command=="cancel-bench":
+                benchmark(command)
+            else:
+                break
+    finally:
+        benchmark("cancel-bench")
+        samples_requested.put(False)
+
 print("READY",flush=True)
-for request in control:
-    if request.startswith("bench ") or request.strip()=="cancel-bench":
-        benchmark(request.strip())
-        continue
-    if request.strip()!="sample":
-        break
+threading.Thread(target=read_commands,daemon=True).start()
+while samples_requested.get():
     now=time.monotonic()
     data={"benchReady":bool(bench_tools()),"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
@@ -891,4 +905,3 @@ for request in control:
     data["errors"]=errors
     data["took"]=round((time.monotonic()-now)*1000)
     send_packet(data)
-benchmark("cancel-bench")

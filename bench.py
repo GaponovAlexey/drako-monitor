@@ -16,7 +16,10 @@ def watch():
     cancel.set()
     job = active
     if job is not None:
-        job.terminate()
+        try:
+            job.terminate()
+        except ProcessLookupError:
+            pass
 
 def emit(state, **values):
     print(json.dumps(dict(state=state, **values)), flush=True)
@@ -40,19 +43,27 @@ def run(binary, *args, limit=10, progress=None):
             if cancel.is_set() and binary!="pg_ctl":
                 p.terminate()
             deadline=time.monotonic()+limit
+            tick=time.monotonic()+.1
             while True:
                 remaining=deadline-time.monotonic()
                 if remaining<=0:
                     raise subprocess.TimeoutExpired(binary,limit)
                 try:
-                    code=p.wait(timeout=min(.5,remaining))
+                    code=p.wait(timeout=min(max(0,tick-time.monotonic()),remaining))
                     break
                 except subprocess.TimeoutExpired:
+                    if cancel.is_set() and binary!="pg_ctl":
+                        p.kill()
+                        p.wait()
+                        raise InterruptedError()
                     if progress:
                         progress()
                     else:
                         snapshot(clients=0)
-            if code:
+                    tick+=.1
+                    if tick<=time.monotonic():
+                        tick=time.monotonic()+.1
+            if code or cancel.is_set():
                 raise RuntimeError()
         except subprocess.TimeoutExpired:
             p.kill()
@@ -118,11 +129,13 @@ def stage(clients, burst=False):
             seconds=(end-window_start)/1000000
             snapshot(clients=clients,burst=burst,aps=len(values)/seconds,qps=(queries-before)/seconds,
                      latency=((values[(len(values)*95-1)//100]-start) if burst else values[(len(values)*95-1)//100])/1000)
-        elif not values and not times:
+        elif not values:
             snapshot(clients=clients,burst=burst,aps=0,qps=0)
     duration=["-t",str(burst_size//clients)] if burst else ["-T","3"]
     run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
         *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12,progress=collect)
+    if cancel.is_set():
+        raise InterruptedError()
     collect()
     if not times or (burst and len(times)!=burst_size) or end<=start:
         raise RuntimeError()
