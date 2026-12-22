@@ -92,8 +92,9 @@ partial class MonitorWindow {
         var text=Tr("Column."+id);
         var tipBody=Stack(T(caption,14,Teal,true),WrapText(text,13,Ink));
         tipBody.MaxWidth=335;
+        TextBlock.SetTextAlignment(tipBody,TextAlignment.Left);
         tipBody.Children[0].SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,0,5));
-        var tip=new ToolTip{Content=new Border{Child=tipBody,Background=Paint("#FFFFFF"),CornerRadius=new CornerRadius(9),
+        var tip=new ToolTip{Content=new Border{Child=tipBody,Background=Paint("#EAF0F5"),CornerRadius=new CornerRadius(9),
             Padding=new Thickness(15,12,15,13)},Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),
             Placement=PlacementMode.Bottom,VerticalOffset=4};
         target.ToolTip=tip;
