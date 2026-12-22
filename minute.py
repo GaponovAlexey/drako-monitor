@@ -29,7 +29,7 @@ def web(r,prev,dt):
     total=bad=errors=0
     times=[]
     for line in chunk.splitlines():
-        code,duration,api=line.split()
+        code,duration,api=line.split()[:3]
         total+=1
         bad+=code.startswith(b"4")
         errors+=code.startswith(b"5")

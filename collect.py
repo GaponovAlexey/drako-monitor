@@ -338,7 +338,8 @@ def services():
 def web():
     # Restrict the aggregate to complete new log lines after the initial sample.
     global cursor
-    path="/var/log/nginx/access.log"
+    numeric=os.path.isfile("/etc/systemd/system/drako-minute.service.d/metrics.conf")
+    path="/var/log/drako-minute/requests.log" if numeric else "/var/log/nginx/access.log"
     inode,size=map(int,run(*sudo,"stat","-c","%i %s",path).split())
     old=cursor
     cursor=(inode,size)
@@ -348,20 +349,27 @@ def web():
         return dict(http=0,bad=0,error=0,apiSlow=0)
     chunk=subprocess.run([*sudo,"tail","-c","+"+str(old[1]+1),path],stdin=subprocess.DEVNULL,
         timeout=2,capture_output=True,check=True).stdout[:size-old[1]]
-    codes=re.findall(rb'"\s+([1-5]\d\d)\s+',chunk)
-    if not codes:
-        return {}
+    if numeric:
+        entries=re.findall(rb"(?m)^([1-5]\d\d) (\d+(?:\.\d+)?) ([01]) (GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS|OTHER)$",chunk)
+        codes=[code for code,_,_,_ in entries]
+        requests=((verb,code,float(duration)) for code,duration,api,verb in entries if api==b"1")
+    else:
+        codes=re.findall(rb'"\s+([1-5]\d\d)\s+',chunk)
+        def logged():
+            for m in re.finditer(rb'"(GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS) /api/[^"\n]*" ([1-5]\d\d) ([^\n]*)',chunk):
+                rt=re.search(rb'(?:^|\s)(?:rt|request_time)=(\d+(?:\.\d+)?)$',m[3].rstrip())
+                yield m[1],m[2],float(rt[1]) if rt else None
+        requests=logged()
+    if not codes:return {}
     methods={}
     times=[]
-    for m in re.finditer(rb'"(GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS) /api/[^"\n]*" ([1-5]\d\d) ([^\n]*)',chunk):
-        if m[2]==b"101":continue
-        verb=m[1].decode()
+    for verb,code,seconds in requests:
+        if code==b"101":continue
+        verb=verb.decode()
         row=methods.setdefault(verb,dict(method=verb,n=0,errors=0,slow=0,timed=0))
         row["n"]+=1
-        row["errors"]+=int(m[2].startswith(b"5"))
-        rt=re.search(rb'(?:^|\s)(?:rt|request_time)=(\d+(?:\.\d+)?)$',m[3].rstrip())
-        if rt:
-            seconds=float(rt[1])
+        row["errors"]+=int(code.startswith(b"5"))
+        if seconds is not None:
             times.append(seconds)
             row["timed"]+=1
             row["slow"]+=int(seconds>=1)
@@ -580,6 +588,7 @@ def firewall():
         pass
     return result
 
+login_salt=os.urandom(32)
 def logins():
     require_journal()
     raw=run(*sudo,"journalctl","--no-pager","--quiet","--since","24 hours ago",
@@ -589,6 +598,7 @@ def logins():
     if not lines:
         return {}
     accepted=[]
+    import hmac,hashlib
     labels=device_labels()
     warp=warp_entries("warp.tsv")
     roaming=warp_entries("warp-roaming.tsv")
@@ -612,6 +622,7 @@ def logins():
                 elif fp and fp.group(1) in roaming:
                     network="≈ Cloudflare WARP"
                 accepted.append(dict(at=micros//1000000,event=str(micros),user=m.group(2),
+                                     group=hmac.new(login_salt,fp.group(1).encode(),hashlib.sha256).hexdigest()[:32] if fp else "",
                                      warp=network,
                                      device=labels.get(fp.group(1),"") if fp else "",
                                      method=m.group(1),address=addr,port=int(m.group(4))))
@@ -782,7 +793,7 @@ for request in control:
             continue
         if key=="services" and not shutil.which("docker"):
             continue
-        if key=="web" and not Path("/var/log/nginx").exists():
+        if key=="web" and not (Path("/var/log/nginx").exists() or Path("/var/log/drako-minute").exists()):
             continue
         try:
             if not ttl or key not in cache or now-cache[key][0]>=ttl:

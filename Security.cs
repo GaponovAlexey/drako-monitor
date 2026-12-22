@@ -93,7 +93,11 @@ partial class MonitorWindow {
         }catch(System.IO.IOException){}catch(UnauthorizedAccessException){}
         return notes;
     }
+    string openLogin;
+    readonly Dictionary<string[],Action> loginActions=new Dictionary<string[],Action>();
     IEnumerable<string[]> LoginRows(){
+        loginActions.Clear();
+        var entries=new List<(string key,string[] cells)>();
         var notes=LoginNotes(profile);
         var logins=d.Rows("logins").ToArray();
         foreach(var r in logins){
@@ -108,8 +112,25 @@ partial class MonitorWindow {
             else if(notes.TryGetValue(r.S("at")+" "+user+" "+ip,out var label)&&
                 logins.Count(l=>l.N("at")==time&&l.S("user")==user&&l.S("address")==ip)==1)device=label;
             if(region==""&&notes.TryGetValue(ip,out var place))region=place;
-            yield return new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
-                r.S("method")=="publickey"?Tr("SSH key"):r.S("method")};
+            var identity=r.S("group");
+            var key=identity==""?Guid.NewGuid().ToString():string.Join("|",user,ip,r.S("method"),identity);
+            entries.Add((key,new[]{at.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
+                r.S("method")=="publickey"?Tr("SSH key"):r.S("method")}));
+        }
+        if(!entries.Any(x=>x.key==openLogin))openLogin=null;
+        foreach(var group in entries.GroupBy(x=>x.key)){
+            var rows=group.Select(x=>x.cells).ToArray();
+            var first=rows[0];
+            if(rows.Length>1){
+                var id=group.Key;
+                bool expanded=openLogin==id;
+                first[0]=(expanded?"▾  ":"▸  ")+"×"+rows.Length+"   "+first[0];
+                loginActions[first]=()=>{openLogin=expanded?null:id;ShowPage(false);};
+            }
+            yield return first;
+            if(openLogin==group.Key)foreach(var row in rows.Skip(1)){
+                row[0]="       "+row[0];yield return row;
+            }
         }
     }
     bool showBlocks;
@@ -126,7 +147,7 @@ partial class MonitorWindow {
     }
     void ResetBlockView(){
         CloseBlockPicker();
-        showBlocks=false;blockPage=0;blockSort=4;blockDesc=true;blockCountry=blockPort=null;
+        openLogin=null;loginActions.Clear();showBlocks=false;blockPage=0;blockSort=4;blockDesc=true;blockCountry=blockPort=null;
     }
     static string Target(Row r)=>(r.S("port")==""?"":r.S("port")+"/")+r.S("proto");
     static string IpOrder(Row r){
@@ -335,8 +356,8 @@ partial class MonitorWindow {
             Card(Pair(details,Btn(Tr("Get report"),Provider,true))),
             Card(Stack(Heading(Tr("What counts as a spike")),
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
-            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
+            Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("GroupHint")+"   ·   "+Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
             new[]{"Time","User","Device","Address and network","Exit region","Method"},
-            new double[]{2.25,1.0,1.85,2.05,2.25,1.08},LoginRows()));
+            new double[]{2.8,1.0,1.85,2.05,2.25,1.08},LoginRows(),actions:loginActions));
     }
 }

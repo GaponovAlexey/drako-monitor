@@ -101,7 +101,7 @@ partial class MonitorWindow {
         ToolTipService.SetShowDuration(target,30000);
         System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false){
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null){
         var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
         if(filters!=null)p.Children.Add(filters);
         Action<string[],bool,int> add=(values,head,no)=>{
@@ -149,6 +149,14 @@ partial class MonitorWindow {
                     }
                     Grid.SetColumn(item,i);grid.Children.Add(item);
                 }
+            }
+            if(!head&&actions!=null&&actions.TryGetValue(values,out var action)){
+                var button=Btn("",action,false,false,true,6);
+                button.Content=grid;button.Height=double.NaN;button.MinHeight=38;button.Margin=new Thickness(0);
+                button.Padding=new Thickness(0);button.Background=Paint("#F5F8FB");
+                button.ToolTip=Tr("GroupHint");
+                System.Windows.Automation.AutomationProperties.SetName(button,string.Join(" ",values));
+                p.Children.Add(button);return;
             }
             p.Children.Add(new Border{Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent,Child=grid,CornerRadius=new CornerRadius(6)});
         };

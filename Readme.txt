@@ -75,16 +75,17 @@ Select a chart point for the nearby metrics. Overview combines threshold warning
 
 **Reliability** compares local hourly averages using available samples, including partial days. Empty hours are unknown. APT uses the local package lists. TLS shows the earliest expiry of local Let's Encrypt full chains. Remembered ports are a comparison baseline for listeners, not a public reachability test. The schematic map uses approximate exit locations from the server's local GeoIP database. Backup information uses pgBackRest with a matching stanza. The reported database size is before compression. Repository status and WAL statistics cannot verify a restore.
 
-Nginx API summaries group /api/ requests by HTTP verb for the current interval. Slow counts (one second or more) and peak duration require an access log ending with rt=$request_time or request_time=$request_time. The setup wizard leaves Nginx configuration untouched. On **Server**, the Nginx charts show requests per second and average and maximum API time. Select a point for the count of API requests taking at least one second. Upgrades (HTTP 101) count towards request traffic but are excluded from API timings and slow counts. Counts cover the sampling interval (10 seconds live or one minute from the server). A dash means no measurement.
+In **Security**, the latest 25 SSH sign-ins are grouped by account, key identity, IP and method. Click a row with a count to expand that group. The latest sign-in stays at the top and earlier entries appear below it. Unknown key identities stay separate. The grouping token lasts for one SSH session and is never written to history.
 
-For optional offline Nginx metrics on a server you administer, use a second numeric access log. Define these directives inside the Nginx http context.
+### Advanced Nginx monitoring
 
-```nginx
-map $request_uri $dm_api { default 0; ~^/api/ 1; }
-log_format dm_numeric '$status $request_time $dm_api';
-```
+Select **Automatic setup → Advanced Nginx monitoring**. Add **Keep history on the server** for offline samples. Both options are opt-in. This requires a running system Nginx on Ubuntu or Debian with systemd, Python 3.8+, logrotate and root or passwordless sudo. The wizard does not install a web server. It skips unsupported configurations and detects an existing Drako log. Review your settings before confirming.
 
-Place `access_log /var/log/drako-minute/requests.log dm_numeric;` alongside each existing access log you intend to measure. Keep the original masked log. Preserve any locations with logging disabled. Use a root-managed directory, grant read access to the collector account only as needed and configure daily rename and reopen rotation with an uncompressed requests.log.1. Check configuration before reloading. The numeric log contains status, elapsed seconds and an API flag. The collector reads at most 2 MiB per interval and leaves a gap on overflow. It needs two samples to compute a rate.
+The wizard backs up affected files under /root/drako-nginx-* and adds a second log alongside supported access logs. Original destinations and disabled logging stay unchanged. It creates a dedicated metrics group, a collector service drop-in and a daily log rotation rule. A known 1.43 collector, if present, gets a compatible log reader. The wizard checks Nginx syntax, requests a graceful reload and checks the workers and open file. On failure it attempts rollback. If recovery is incomplete, check the running service and the private backup before retrying. Other wizard components have separate install steps.
+
+The extra log stores only status, duration, an /api/ flag and an allow-listed HTTP verb. The original logs keep their own privacy settings. The reader limits each interval to 2 MiB. Containers, nonstandard paths, conditional log rules and ambiguous configurations may need manual setup. Without this option, live timings require the regular access log to end with rt=$request_time or request_time=$request_time.
+
+On **Server**, the Nginx charts show requests per second and average and maximum API time. Select a point for the count of API requests taking at least one second. Upgrades (HTTP 101) count towards request traffic but are excluded from API timings and slow counts. Counts cover the sampling interval (10 seconds live or one minute from the server). A dash means no measurement.
 
 **Tables** lists up to twelve large indexes with zero reported scans, excluding unique, primary, exclusion, replica identity and constraint indexes. Check observation time, resets and infrequent workloads before making changes.
 
@@ -134,7 +135,7 @@ The SSH account runs the embedded Python collector. Background sampling is insta
 
 - Linux CPU, memory, disk usage and throughput, default-route interface, process groups and network traffic. Restricted procfs, overlay filesystems, containers, alternative network configurations and missing utilities can limit the available data.
 - PostgreSQL 14+ uses local psql, read-only transactions and short statement timeouts. Configure a local role and port when required. If discovery finds multiple user databases, select one by name. No database passwords are requested or copied. Some columns require statistics permissions. Query identifiers require pg_stat_statements. Numbers include monitoring activity.
-- Docker stats use local Docker CLI and systemd cgroup v2 paths. Nginx uses the default access log path, standard quoted request format and aggregates only new entries. Systemd services and timers are optional.
+- Docker stats use local Docker CLI and systemd cgroup v2 paths. Without the dedicated wizard log, Nginx monitoring uses the default access log path, standard quoted request format and aggregates only new entries. Systemd services and timers are optional.
 - The security tab reads the last 24 hours of available OpenSSH journal entries, limited to 5,000 records. Accepted authentication and explicit authentication failures are counted. This cannot identify people behind shared SSH accounts. It does not count every port connection as an SSH attempt. The last 25 rows show local time, user, device, source IP, network region and method.
 - **Device** matches this monitor's own SSH connection using its source address, source port, account and start time. Only the last 25 matching journal timestamps (microseconds) are remembered per profile. Reset history clears them. A dash means unknown. A shared key, a VPN exit or an address alone cannot identify a computer.
 - **Network region** is approximate. When available, the collector uses the server's existing Python geoip2 module and GeoLite2-City.mmdb or GeoLite2-Country.mmdb in /usr/share/GeoIP. No addresses are sent to a lookup service. Missing data leaves a dash.

@@ -16,7 +16,7 @@ partial class MonitorWindow {
                 return r.ReadToEnd().Replace("\r","");
         }
         string Pack(string name)=>Convert.ToBase64String(Encoding.UTF8.GetBytes(Read(name)),Base64FormattingOptions.InsertLineBreaks).Replace("\r","");
-        return Read("setup.sh").Replace("@MINUTE_SETUP@",Read("minute-install.sh").Replace("@COUNTERS@",Pack("counters.py")).Replace("@MINUTE@",Pack("minute.py"))).Replace("@INSTALLER@",Pack("vpn-server.sh")).Replace("@SOURCE@",Pack("vpn-gateway.go")).TrimEnd()+"\n";
+        return Read("setup.sh").Replace("@NGINX_SETUP@",Read("nginx-setup.py")).Replace("@MINUTE_SETUP@",Read("minute-install.sh").Replace("@COUNTERS@",Pack("counters.py")).Replace("@MINUTE@",Pack("minute.py"))).Replace("@INSTALLER@",Pack("vpn-server.sh")).Replace("@SOURCE@",Pack("vpn-gateway.go")).TrimEnd()+"\n";
     }
     static bool PublicV4(string address){
         if(!System.Net.IPAddress.TryParse(address,out var ip)||ip.ToString()!=address)return false;
@@ -54,10 +54,10 @@ partial class MonitorWindow {
             return installer.ExitCode==0;
         }
     }
-    static async Task<string> ApplySetup(Process ssh,Profile profile,bool gateway,bool firewall,bool geo,bool archive){
+    static async Task<string> ApplySetup(Process ssh,Profile profile,bool gateway,bool firewall,bool geo,bool archive,bool nginx){
         string token=Guid.NewGuid().ToString("N");
         string Bit(bool value)=>value?"1 ":"0 ";
-        Feed.Write(ssh,"APPLY "+Bit(gateway)+Bit(firewall)+Bit(geo)+Bit(archive)+string.Join(" ",new[]{profile.Database,profile.Role,profile.PgPort}.Select(x=>x==""?"-":x))+" "+token+"\n");
+        Feed.Write(ssh,"APPLY "+Bit(gateway)+Bit(firewall)+Bit(geo)+Bit(archive)+Bit(nginx)+string.Join(" ",new[]{profile.Database,profile.Role,profile.PgPort}.Select(x=>x==""?"-":x))+" "+token+"\n");
         string raw=null;
         bool verified=!firewall,complete=false;
         while(await ssh.StandardOutput.ReadLineAsync() is string line){
@@ -72,6 +72,8 @@ partial class MonitorWindow {
             }else if(line=="DONE "+token)complete=true;
         }
         ssh.WaitForExit();
+        if(ssh.ExitCode==31)throw new Exception(Tr("NgRollback"));
+        if(ssh.ExitCode==30)throw new Exception(Tr("NgFailed"));
         if(ssh.ExitCode==20||ssh.ExitCode==21)throw new Exception(Tr("Check UFW rules and SSH access."));
         if(ssh.ExitCode==22||ssh.ExitCode==0&&gateway&&raw==null)throw new Exception(Tr("Check Docker, TUN and UDP 1194."));
         if(ssh.ExitCode!=0||!verified||!complete)
@@ -126,7 +128,7 @@ partial class MonitorWindow {
                     for(int i=0;i<32;i++){
                         string line=await ssh.StandardOutput.ReadLineAsync();
                         if(line==null)break;
-                        var match=Regex.Match(line,@"^DM37 ([01]{15}) ([0-9.]{1,15}) ([0-9]{1,5}) ([a-z0-9 -]{0,160})$");
+                        var match=Regex.Match(line,@"^DM44 ([01]{15}[012]) ([0-9.]{1,15}) ([0-9]{1,5}) ([a-z0-9 -]{0,160})$");
                         if(match.Success)return match;
                     }
                     return null;
@@ -160,8 +162,16 @@ partial class MonitorWindow {
                 }
                 var keep=Pick(Tr("Keep history on the server")+(flags[14]=='1'?"   ✓":""),writable&&flags[13]=='1'&&flags[14]!='1');
                 Show(Tr("Every minute for 30 days. Requires sudo to sync. No open port."));
-                keep.Checked+=(s,e)=>{elevated.IsChecked=true;elevated.IsEnabled=false;};
-                keep.Unchecked+=(s,e)=>elevated.IsEnabled=true;
+                var nginx=Pick(Tr("NgTitle")+(flags[15]=='2'?"   ✓":""),writable&&flags[15]=='1');
+                Show(Tr(flags[15]=='2'?"NgReady":nginx.IsEnabled?"NgExplain":"NgSkip"));
+                void SyncSudo(){
+                    bool required=keep.IsChecked==true||nginx.IsChecked==true;
+                    if(required)elevated.IsChecked=true;
+                    elevated.IsEnabled=!required;
+                }
+                foreach(var b in new[]{keep,nginx}){
+                    b.Checked+=(s,e)=>SyncSudo();b.Unchecked+=(s,e)=>SyncSudo();
+                }
                 bool needGeo=flags[3]=='0'||download;
                 var geo=Pick(needGeo?(download?Tr("Download DB-IP City Lite for local lookups."):"GeoIP · python3-geoip2"):"GeoIP   ✓",writable&&needGeo,true);
                 bool allowVpn=writable&&flags[8]=='1'&&PublicV4(address)&&vpn!=null&&vpn.Active==null&&!vpn.Managed&&!vpn.Recovery&&vpn.Pending==""&&!vpn.Servers.Any(e=>e.Address==address);
@@ -175,18 +185,18 @@ partial class MonitorWindow {
                 if(firewall.IsEnabled)Show(ports+"   ·   "+Tr("Other inbound traffic is blocked. SSH is checked twice."),Amber);
                 else Show(Tr("Existing firewall or unsupported services. Rules unchanged."));
                 void Refresh(){
-                    bool changes=install||keep.IsChecked==true||geo.IsChecked==true||gateway.IsChecked==true||firewall.IsChecked==true;
+                    bool changes=install||nginx.IsChecked==true||keep.IsChecked==true||geo.IsChecked==true||gateway.IsChecked==true||firewall.IsChecked==true;
                     accept.Content=changes?(saveOnly?Tr("Install and save"):Tr("Install and connect")):(saveOnly?Tr("Save"):Tr("Connect via SSH"));
                 }
-                foreach(var box in new[]{geo,gateway,firewall,keep}){
+                foreach(var box in new[]{geo,gateway,firewall,keep,nginx}){
                     box.Checked+=(s,e)=>Refresh();box.Unchecked+=(s,e)=>Refresh();
                 }
                 Refresh();
                 if(usable)accept.Visibility=Visibility.Visible;
                 if(!await choice.Task||!dialog.IsVisible)return false;
                 bool addVpn=gateway.IsChecked==true,addFw=firewall.IsChecked==true,addGeo=geo.IsChecked==true;
-                bool addHistory=keep.IsChecked==true;
-                if(addHistory||install||addVpn||addFw||addGeo){
+                bool addHistory=keep.IsChecked==true,addNg=nginx.IsChecked==true;
+                if(addNg||addHistory||install||addVpn||addFw||addGeo){
                     applying=true;row.IsEnabled=false;
                     review.Children.Clear();Show(Tr("Installing components…"),Teal,true);
                     scroll.ScrollToHome();
@@ -194,7 +204,7 @@ partial class MonitorWindow {
                         Show(Tr("Install OpenVPN")+"   ·   Windows / WinGet");
                         if(!await Task.Run(InstallClient)||!vpn.Installed)throw new Exception(Tr("Install OpenVPN")+"   ·   Windows / WinGet");
                     }
-                    var done=Task.Run(()=>ApplySetup(ssh,p,addVpn,addFw,addGeo,addHistory));
+                    var done=Task.Run(()=>ApplySetup(ssh,p,addVpn,addFw,addGeo,addHistory,addNg));
                     if(await Task.WhenAny(done,Task.Delay(900000))!=done)
                         throw new Exception(Tr("Setup incomplete. Check APT and internet access, then run setup again."));
                     string raw=await done;

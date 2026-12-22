@@ -64,11 +64,21 @@ monitor_setup() {
         cansample=1
         if systemctl is-active --quiet drako-minute.timer;then sampling=1;fi
     fi
-    echo "DM37 $admin$apt$py$geo$db$pg$fw$vpn$canvpn$canfw$web$tls$docker$cansample$sampling $addr $port ${packages[*]}" >&3
-    local wantvpn wantfw wantgeo wantminute mdb mrole mport token
-    IFS=' ' read -r -t 300 answer wantvpn wantfw wantgeo wantminute mdb mrole mport token || return 13
-    [[ $answer == APPLY && $admin$apt == 11 && $wantvpn$wantfw$wantgeo$wantminute =~ ^[01]{4}$ && $token =~ ^[a-f0-9]{32}$ ]] || return 13
-    (( wantminute <= cansample && wantvpn <= canvpn && wantfw <= canfw )) || return 13
+    monitor_nginx(){
+        "${elevate[@]}" /usr/bin/python3 -I - "$1" <<'NGINXSETUP'
+@NGINX_SETUP@
+NGINXSETUP
+    }
+    local ng=0 wantng rc
+    if (( admin && apt && py )) && [[ -x /usr/sbin/nginx && -d /run/systemd/system ]];then
+        ng=$(monitor_nginx probe 2>/dev/null) || ng=0
+        [[ $ng =~ ^[12]$ ]] || ng=0
+    fi
+    echo "DM44 $admin$apt$py$geo$db$pg$fw$vpn$canvpn$canfw$web$tls$docker$cansample$sampling$ng $addr $port ${packages[*]}" >&3
+    local wantvpn wantfw wantgeo wantminute wantng mdb mrole mport token
+    IFS=' ' read -r -t 300 answer wantvpn wantfw wantgeo wantminute wantng mdb mrole mport token || return 13
+    [[ $answer == APPLY && $admin$apt == 11 && $wantvpn$wantfw$wantgeo$wantminute$wantng =~ ^[01]{5}$ && $token =~ ^[a-f0-9]{32}$ ]] || return 13
+    (( ( !wantng || ng == 1 ) && wantminute <= cansample && wantvpn <= canvpn && wantfw <= canfw )) || return 13
     if (( wantvpn && !docker )); then packages+=(docker.io); fi
     if (( wantvpn )) && [[ ! $addr =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then return 22; fi
     if (( wantfw )) && ! "${elevate[@]}" test -x /usr/sbin/ufw; then packages+=(ufw); fi
@@ -100,6 +110,9 @@ with tempfile.NamedTemporaryFile(dir=os.path.dirname(dest)) as f:
     os.fchmod(f.fileno(),0o644)
     os.link(f.name,dest)' <"$tmp/db" || return 12
     fi
+    fi
+    if (( wantng )); then
+        monitor_nginx apply || { rc=$?; if (( rc==31 )); then return 31; fi;return 30; }
     fi
     if (( wantfw )); then
         local seen=$web$tls
