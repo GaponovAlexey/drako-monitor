@@ -228,15 +228,42 @@ partial class MonitorWindow {
     string tableSearch="";
     static string TableTime(double value)=>value>0&&value<253402300799?
         DateTimeOffset.FromUnixTimeSeconds((long)value).LocalDateTime.ToString("dd.MM.yy HH:mm"):"—";
+    string TableChanges(List<Row> rows){
+        if(demo||cache==null||!d.ContainsKey("tableStamp")||!uint.TryParse(d.S("databaseOid"),out var db))return Tr("No sample");
+        var end=(DateTime)d["tableStamp"];
+        var start=period==Profile.AllTime?DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime:end.AddMinutes(-period);
+        History.TableSizes first;
+        try{first=cache.FirstTables(db,start,end);}
+        catch{return Tr("Cannot read local history. Check folder permissions.");}
+        if(first==null)return Tr("Table warmup");
+        int compared=0;
+        double net=0,largest=0;
+        string lead="";
+        foreach(var row in rows){
+            if(!uint.TryParse(row.S("relid"),out var id)||!first.Bytes.TryGetValue(id,out var old)||!(row.N("bytes")>=0))continue;
+            double delta=row.N("bytes")-old;
+            row["growth"]=delta;
+            net+=delta;compared++;
+            if(delta>largest){largest=delta;lead=row.S("name");}
+        }
+        string When(DateTime t)=>t.ToLocalTime().ToString("dd.MM.yy HH:mm");
+        double change=d.N("tableDbSize")-first.Database;
+        var summary=When(first.At)+"  →  "+When(end)+"     ·     "+Tr("Database size")+"  "+SignedSize(change)
+            +"     ·     "+Tr("Matched tables")+"  "+compared+"/"+V("tablesN")+"   "+SignedSize(net)
+            +"     ·     "+Tr("Other differences")+"  "+SignedSize(change-net);
+        if(largest>0)summary+="\n"+Tr("Largest increase")+"   "+lead+"   "+SignedSize(largest);
+        return summary;
+    }
     UIElement Tables(){
-        var rows=d.Rows("tables").ToList();
+        var rows=d.Rows("tables").Select(r=>new Row(r)).ToList();
+        var comparison=TableChanges(rows);
         bool active=tableMode==1;
         bool modern=N("pgVersion")>=160000;
         var fields=active?new[]{"name","reads","recent","scans","indexes","writes","lastscan"}:
-            new[]{"name","bytes","idx","live","dead","ratio","age"};
+            new[]{"name","bytes","growth","idx","live","dead","ratio","age"};
         var labels=active?new[]{"Table","Total scans","Since sample","Scans","Index scans","Modified rows",modern?"Last scan":"Observed scan"}:
-            new[]{"Table","Total","Indexes","Rows","Dead","Dead %","Vacuum"};
-        var weights=active?new[]{2.85,1.25,1.18,1,1.17,1.55,1.65}:new[]{3.5,1.25,1.2,1.1,1.05,1,1.25};
+            new[]{"Table","Total","Growth","Indexes","Rows","Dead","Dead %","Vacuum"};
+        var weights=active?new[]{2.85,1.25,1.18,1,1.17,1.55,1.65}:new[]{3.3,1.25,1.42,1.2,1.1,1.05,1,1.25};
         double Value(Row r,string key){
             if(key!="ratio")return r.N(key);
             double all=r.N("dead")+r.N("live");
@@ -247,6 +274,7 @@ partial class MonitorWindow {
             switch(key){
                 case "name":return r.S(key);
                 case "bytes":case "idx":return Size(v);
+                case "growth":return SignedSize(v);
                 case "age":return Duration(v);
                 case "ratio":return Percent(v);
                 case "lastscan":return TableTime(v);
@@ -258,7 +286,7 @@ partial class MonitorWindow {
         for(int j=0;j<titles.Length;j++){
             int m=j;
             var b=Btn(Tr(titles[m]),()=>{
-                tableMode=m;tablePage=0;tableDesc=true;tableSort=m==3?4:1;ShowPage(false);
+                tableMode=m;tablePage=0;tableDesc=true;tableSort=m==3?5:1;ShowPage(false);
             },m==tableMode,radius:6);
             b.Margin=new Thickness(0,0,4,0);modes.Children.Add(b);
         }
@@ -294,6 +322,7 @@ partial class MonitorWindow {
             if(active||tableMode==2)help+="  "+Tr("Statistics reset")+" "+TableTime(N("resetAt"));
             if(N("tablesN")>rows.Count)help+="  "+Tr("Tables")+" "+rows.Count+" / "+V("tablesN");
             if(d.S("tracking")=="False")help=Tr("PostgreSQL statistics disabled.");
+            if(!active)help+="\n"+comparison;
             results.Children.Clear();
             results.Children.Add(Table(Tr("Tables"),help,labels,weights,
                 list.Skip(tablePage*take).Take(take).Select(r=>fields.Select(k=>Cell(r,k)).ToArray()),

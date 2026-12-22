@@ -280,7 +280,83 @@ sealed class History {
         }
         Flush();return rows;
     }
+    // Numeric OIDs and bytes only. A full frame starts each UTC day/session.
+    // Changes include tombstones so a disappeared relation cannot keep its old size.
+    public sealed class TableSizes {
+        public DateTime At;
+        public double Database;
+        public Dictionary<uint,long> Bytes=new Dictionary<uint,long>();
+    }
+    TableSizes previousTables;
+    uint previousDatabase;
+    string TableFile(DateTime at,uint database)=>Path.Combine(folder,at.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+"-"+database.ToString(CultureInfo.InvariantCulture)+".sizes");
+    public void RecordTables(Row sample){
+        if(sample.ContainsKey("reuseTables")||!sample.ContainsKey("tables")||!uint.TryParse(sample.S("databaseOid"),out var database))return;
+        var snapshot=new TableSizes{At=(DateTime)sample["timestamp"],Database=sample.N("dbSize")};
+        foreach(var row in sample.Rows("tables"))
+            if(uint.TryParse(row.S("relid"),out var id)&&row.N("bytes")>=0)snapshot.Bytes[id]=(long)row.N("bytes");
+        if(snapshot.Bytes.Count==0||snapshot.Bytes.Count>3000)return;
+        Directory.CreateDirectory(folder);
+        var name=TableFile(snapshot.At,database);
+        var prev=previousDatabase==database&&previousTables?.At.Date==snapshot.At.Date&&File.Exists(name)?previousTables:null;
+        var delta=new Dictionary<uint,long>();
+        foreach(var pair in snapshot.Bytes)
+            if(prev==null||!prev.Bytes.TryGetValue(pair.Key,out var old)||old!=pair.Value)delta[pair.Key]=pair.Value;
+        if(prev!=null)foreach(var id in prev.Bytes.Keys)if(!snapshot.Bytes.ContainsKey(id))delta[id]=-1;
+        previousTables=null;
+        using(var f=new FileStream(name,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read))
+        using(var w=new BinaryWriter(f)){
+            if(prev==null){
+                // A crash can leave an incomplete trailing frame. Preserve all complete frames.
+                using(var reader=new BinaryReader(f,System.Text.Encoding.UTF8,true)){
+                    long valid=0;
+                    while(f.Length-f.Position>=21){
+                        f.Position+=17;
+                        var n=reader.ReadInt32();
+                        if(n<0||n>6000)throw new InvalidDataException();
+                        if(f.Length-f.Position<12L*n)break;
+                        f.Position+=12L*n;valid=f.Position;
+                    }
+                    if(valid!=f.Length)f.SetLength(valid);
+                }
+            }
+            f.Position=f.Length;
+            w.Write(snapshot.At.Ticks);w.Write(snapshot.Database);w.Write(prev==null);w.Write(delta.Count);
+            foreach(var pair in delta){w.Write(pair.Key);w.Write(pair.Value);}
+            w.Flush();
+        }
+        previousTables=snapshot;previousDatabase=database;
+    }
+    public TableSizes FirstTables(uint database,DateTime start,DateTime end){
+        if(!Directory.Exists(folder))return null;
+        var first=Path.GetFileName(TableFile(start,database));
+        foreach(var name in Directory.GetFiles(folder,"????????-"+database.ToString(CultureInfo.InvariantCulture)+".sizes").OrderBy(x=>x,StringComparer.Ordinal)){
+            if(string.CompareOrdinal(Path.GetFileName(name),first)<0)continue;
+            var result=new TableSizes();
+            using(var reader=new BinaryReader(File.Open(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))){
+                var f=reader.BaseStream;
+                while(f.Length-f.Position>=21){
+                    long ticks=reader.ReadInt64();result.Database=reader.ReadDouble();
+                    if(reader.ReadBoolean())result.Bytes.Clear();
+                    int n=reader.ReadInt32();
+                    if(n<0||n>6000||f.Length-f.Position<12L*n)break;
+                    for(int i=0;i<n;i++){
+                        uint id=reader.ReadUInt32();long size=reader.ReadInt64();
+                        if(size<0)result.Bytes.Remove(id);else result.Bytes[id]=size;
+                    }
+                    if(ticks>=start.Ticks&&ticks<end.Ticks){
+                        result.At=new DateTime(ticks,DateTimeKind.Utc);
+                        return result;
+                    }
+                }
+            }
+        }
+        return null;
+    }
     public void Clear(){
+        previousTables=null;
+        if(Directory.Exists(folder))foreach(var file in Directory.GetFiles(folder,"????????-*.sizes"))
+            if(System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(file),@"^[0-9]{8}-[0-9]+\.sizes$"))File.Delete(file);
         activity.Clear();if(File.Exists(ActivityFile))File.Delete(ActivityFile);
         images.Clear();if(File.Exists(ImageFile))File.Delete(ImageFile);
         monitorEvents.Clear();

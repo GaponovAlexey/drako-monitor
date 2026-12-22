@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.50.0.0")]
-[assembly:AssemblyFileVersion("1.50.0.0")]
+[assembly:AssemblyVersion("1.51.0.0")]
+[assembly:AssemblyFileVersion("1.51.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.50";
+        StartAppearance();Title="Drako Monitor   ·   1.51";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -375,13 +375,13 @@ partial class MonitorWindow : Window {
             ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
                 if(n>1440){archiveDay=null;archive=null;}
                 if(n<=1440)ResetRange();
-                operationPage=eventPage=0;selectedChange=null;period=n;
+                tablePage=operationPage=eventPage=0;selectedChange=null;period=n;
                 if(!demo&&!archiveDay.HasValue && profile.Host!=""){
                     try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
                 }
                 Menu();ShowPage(false);
             },period==n));
-        ranges.Visibility=page<3?Visibility.Visible:Visibility.Collapsed;
+        ranges.Visibility=page<=3?Visibility.Visible:Visibility.Collapsed;
     }
     void Note(string text){
         message.Text=text;message.Visibility=text==""?Visibility.Collapsed:Visibility.Visible;
@@ -423,10 +423,11 @@ partial class MonitorWindow : Window {
         failures=0;
         bool first=fresh;
         bool reuse=!first&&next.ContainsKey("reuseTables")&&latestRow!=null&&latestRow.ContainsKey("tables")&&next.S("database")==latestRow.S("database");
-        if(reuse)next["tables"]=latestRow["tables"];
+        if(reuse)foreach(var k in new[]{"tables","tableStamp","tableDbSize"})if(latestRow.ContainsKey(k))next[k]=latestRow[k];
         if(first){tableSearch="";tablePage=0;}
         if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
         Calculate(next,first?null:latestRow);
+        if(!reuse&&next.ContainsKey("tables")){next["tableStamp"]=next["timestamp"];next["tableDbSize"]=next.N("dbSize");}
         fresh=false;
         var stamp=(DateTime)next["timestamp"];
         if(first||!(next.N("dt")>0&&next.N("dt")<26))next["gap"]=true;
@@ -457,6 +458,7 @@ partial class MonitorWindow : Window {
             }
             next.Remove("minutes");
         }catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
+        try{cache.RecordTables(next);}catch{alerts.Add(Tr("Cannot save history. Check disk space."));}
         if(next.S("dbState")=="choose")alerts.Add(Tr("Enter the database name in Settings."));
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"minutes",Tr("Server history")},{"indexes",Tr("Indexes without scans")},{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
@@ -472,7 +474,7 @@ partial class MonitorWindow : Window {
         Footer();
         if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?Tr("Disconnect SSH"):LoginLabel;
         description.Text=descriptions[page];
-        ranges.Visibility=page<3&&d!=null?Visibility.Visible:Visibility.Collapsed;
+        ranges.Visibility=page<=3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
         double pos=top?0:body.VerticalOffset;
         bool offline=!demo&&(!feed.Live||feed.Stopping);

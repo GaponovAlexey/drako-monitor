@@ -146,6 +146,9 @@ partial class MonitorWindow {
                         Grid.SetColumn(item,i);grid.Children.Add(item);
                     }
                 }else{
+                    if(labels[i]=="Growth"&&values[i].Length>0&&(values[i][0]=='+'||values[i][0]=='−')){
+                        item.Foreground=Paint(values[i][0]=='+'?Amber:Teal);item.FontWeight=FontWeights.SemiBold;
+                    }
                     if(prose){
                         item.TextWrapping=TextWrapping.Wrap;item.TextTrimming=TextTrimming.None;
                         item.TextAlignment=TextAlignment.Left;
@@ -239,11 +242,13 @@ partial class MonitorWindow {
         double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
         double zoomLow=Math.Max(0,min-pad),zoomHigh=max+pad;
         var lastRow=data.Last();
-        string limit=disk?"disk":a=="clients"?"limit":null;
+        string limit=space?"disk":a=="clients"?"limit":null;
         double capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
-        double fullHigh=database?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.04:1;
+        bool diskReference=database&&capacity>0&&max<=capacity;
+        double fullHigh=database&&!diskReference?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.25:1;
         bool full=!zoomed.Contains(a);
-        string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):"");
+        string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):
+            diskReference?"  ·  "+Percent(Pct(lastRow.N(a),lastRow.N("disk"))):"");
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
         if(b!=null)legend.Children.Add(T("●  "+name2+"   "+fmt(data.Last().N(b)),12,color2,true));
         if(space&&jump>=0){
@@ -326,8 +331,8 @@ partial class MonitorWindow {
                 cv.Children.Add(new Line{X1=3,X2=width+3,Y1=lineY,Y2=lineY,Stroke=Paint("#E8EEF5"),StrokeThickness=1});
             }
             if(database){
-                var axis=T(Tr("Chart scale")+"  "+(entire?Size(high):fmt(high)),11,Muted);
-                axis.ToolTip=Tr("Chart scale help");
+                var axis=T(Tr(entire&&diskReference?"System disk":"Chart scale")+"  "+(entire?Size(high):fmt(high)),11,Muted);
+                axis.ToolTip=Tr(entire&&diskReference?"Disk reference help":"Chart scale help");
                 axis.Measure(new Size(double.PositiveInfinity,22));
                 axis.Width=Math.Min(width,axis.DesiredSize.Width);
                 add(axis,0,0);
@@ -336,7 +341,7 @@ partial class MonitorWindow {
                 available.Width=Math.Max(0,width-axis.Width-8);
                 available.TextAlignment=TextAlignment.Right;
                 add(available,axis.Width+8,0);
-            }else add(T(entire&&space?Size(high):fmt(high),11,Muted),0,0);
+            }else add(T((capacity<=0?Tr("Chart scale")+"  ":"")+(entire&&space?Size(high):fmt(high)),11,Muted),0,0);
             if(disk){
                 var free=T(Tr("Available")+"  "+Size(lastRow.N("diskFree"))+" "+Tr("of")+" "+Size(lastRow.N("disk")),11,Muted);
                 free.Width=Math.Max(0,width-115);free.TextAlignment=TextAlignment.Right;free.ToolTip=free.Text;

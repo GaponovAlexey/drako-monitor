@@ -93,7 +93,7 @@ WITH t AS MATERIALIZED (
   LAST_SCAN AS lastscan
  FROM pg_stat_user_tables s
 ), listed AS (SELECT * FROM t ORDER BY relid LIMIT 3000)
-SELECT json_build_object('tablesN',count(*),'live',sum(live),'dead',sum(dead),
+SELECT json_build_object('databaseOid',(SELECT oid FROM pg_database WHERE datname=current_database()),'tablesN',count(*),'live',sum(live),'dead',sum(dead),
  'tracking',current_setting('track_counts')='on',
  'resetAt',(SELECT extract(epoch from stats_reset) FROM pg_stat_database WHERE datname=current_database()),
  'tables',(SELECT json_agg(x) FROM (SELECT listed.*,pg_total_relation_size(relid) AS bytes,

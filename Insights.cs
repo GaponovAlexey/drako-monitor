@@ -32,7 +32,7 @@ partial class MonitorWindow {
         side.Link=new Feed(Dispatcher,r=>{
             Calculate(r,side.Last);
             side.Message="";
-            try{local.Append(r);local.MergeMinutes(r);}catch{side.Message=Tr("Cannot save history. Check disk space.");}
+            try{local.Append(r);local.MergeMinutes(r);local.RecordTables(r);}catch{side.Message=Tr("Cannot save history. Check disk space.");}
             r.Remove("minutes");side.Last=r;
             if(IsVisible&&page==0)ShowPage(false);
         },msg=>{side.Message=string.IsNullOrEmpty(msg)?Tr("Offline"):msg;side.Last=null;
