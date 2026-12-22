@@ -337,7 +337,7 @@ partial class MonitorWindow {
             if(!missing)hovered=i;
             var when=missing&&bench?at(data[0]).AddSeconds(Math.Max(0,Math.Min(1,(px-3)/width))*span):missing?latest.AddSeconds((Math.Max(0,Math.Min(1,(px-3)/width))-1)*span):at(r);
             clock.Text=when.ToLocalTime().ToString(bench?"HH:mm:ss.fff":"dd.MM.yyyy   HH:mm:ss");
-            if(bench&&!missing)clock.Text+="   ·   "+(r.S("burst")=="True"?Tr("Bench.burst"):Tr("Bench.clients")+"  "+Num(r.N("clients")));
+            if(bench&&!missing)clock.Text+="   ·   "+(r.S("burst")=="True"?BurstTitle(runSize):Tr("Bench.clients")+"  "+Num(r.N("clients")));
             value1.Text=missing?Tr("No sample"):name+"   "+fmt(r.N(a))+(disk?"  ·  "+Percent(r.N("diskPct")):"");
             value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree"))+"\n"+Tr("Total")+"   "+SpaceValue(r.N("disk")):
                 database?Tr("Free on system disk")+"   "+Size(r.N("diskFree")):

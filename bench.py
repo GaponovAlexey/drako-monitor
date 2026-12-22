@@ -69,22 +69,24 @@ CREATE INDEX task_owner ON task(owner_id,touched DESC);
 CREATE TABLE activity(task_id int REFERENCES task, created timestamptz DEFAULT now());
 ANALYZE task;
 """
+burst_size=int(sys.argv[2])
+weights=tuple(map(int,sys.argv[3:6]))
 scripts = [
-    (60, "SELECT id,title,done FROM task WHERE owner_id=:uid ORDER BY touched DESC LIMIT 20;"),
-    (25, "SELECT id,title FROM task WHERE owner_id=:uid AND title ILIKE '%ab%' LIMIT 10;"),
-    (15, r"""\set tid (:uid - 1) * 100 + random(1, 100)
+    "SELECT id,title,done FROM task WHERE owner_id=:uid ORDER BY touched DESC LIMIT 20;",
+    "SELECT id,title FROM task WHERE owner_id=:uid AND title ILIKE '%ab%' LIMIT 10;",
+    r"""\set tid (:uid - 1) * 100 + random(1, 100)
 BEGIN;
 UPDATE task SET done=NOT done,touched=clock_timestamp() WHERE owner_id=:uid AND id=:tid;
 INSERT INTO activity(task_id) VALUES (:tid);
-COMMIT;""")
+COMMIT;"""
 ]
 
 def stage(clients, burst=False):
     if shutil.disk_usage(".").free < 1024**3:
         raise RuntimeError()
-    emit("running", clients=clients)
+    emit("running", clients=clients, burst=burst)
     files = []
-    for i,(weight,sql) in enumerate(scripts):
+    for i,(weight,sql) in enumerate(zip(weights,scripts)):
         file = Path("action%d.sql" % i)
         file.write_text("\\set uid random(1, 1000)\n"+sql+"\n")
         files.extend(["-f", str(file)+"@"+str(weight)])
@@ -118,11 +120,11 @@ def stage(clients, burst=False):
                      latency=((values[(len(values)*95-1)//100]-start) if burst else values[(len(values)*95-1)//100])/1000)
         elif not values and not times:
             snapshot(clients=clients,burst=burst,aps=0,qps=0)
-    duration=["-t","125"] if burst else ["-T","3"]
+    duration=["-t",str(burst_size//clients)] if burst else ["-T","3"]
     run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
         *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12,progress=collect)
     collect()
-    if not times or (burst and len(times)!=1000) or end<=start:
+    if not times or (burst and len(times)!=burst_size) or end<=start:
         raise RuntimeError()
     if burst:
         times=[stamp-start for stamp in times]
@@ -152,7 +154,7 @@ def main():
             snapshot(clients=0,aps=0,qps=0)
             for count in (1,4,8,16):
                 stage(count)
-            stage(8, burst=True)
+            stage(8 if burst_size%8==0 else 4, burst=True)
         finally:
             if Path("db/postmaster.pid").exists():
                 subprocess.run([str(bindir/"pg_ctl"),"-D","db","-m","immediate","-w","-t","10","stop"],

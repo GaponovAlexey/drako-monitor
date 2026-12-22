@@ -839,6 +839,10 @@ def benchmark(command):
         return
     if bench_proc is not None and bench_proc.poll() is None:
         return
+    match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?)",command)
+    if not match or sum(map(int,match.groups()[1:]))!=100:
+        send_packet({"bench":{"state":"failed"}})
+        return
     folder=bench_tools()
     if not folder:
         send_packet({"bench":{"state":"missing"}})
@@ -848,7 +852,7 @@ def benchmark(command):
         if mem<768*1024 or shutil.disk_usage("/tmp").free<1024**3 or os.getloadavg()[0]>=len(os.sched_getaffinity(0)):
             send_packet({"bench":{"state":"busy"}})
             return
-        bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder],
+        bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder,*match.groups()],
             cwd="/tmp",stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             text=True,start_new_session=True)
         threading.Thread(target=relay_benchmark,args=(bench_proc,),daemon=True).start()
@@ -857,7 +861,7 @@ def benchmark(command):
 
 print("READY",flush=True)
 for request in control:
-    if request.strip() in ("bench","cancel-bench"):
+    if request.startswith("bench ") or request.strip()=="cancel-bench":
         benchmark(request.strip())
         continue
     if request.strip()!="sample":

@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.57.0.0")]
-[assembly:AssemblyFileVersion("1.57.0.0")]
+[assembly:AssemblyVersion("1.58.0.0")]
+[assembly:AssemblyFileVersion("1.58.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.57";
+        StartAppearance();Title="Drako Monitor   ·   1.58";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -248,6 +248,7 @@ partial class MonitorWindow : Window {
         now=Btn(Tr("Current metrics"),ReturnToLive,true);
         var foot=Pair(Line(backDay,nextDay,now,storeState),Line(cadence,clear));
         foot.Margin=new Thickness(16,5,16,8);DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
+        DockPanel.SetDock(benchToolbar,Dock.Top);root.Children.Add(benchToolbar);
         body.Padding=new Thickness(15,0,15,2);root.Children.Add(body);
         root.Background=Paint(Bg);windowStage.Children.Add(root);Content=windowStage;
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
@@ -356,7 +357,7 @@ partial class MonitorWindow : Window {
         }
         if(page==9){
             backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
-            storeState.Text=Tr("Bench.mix");
+            storeState.Text=Tr("Bench.confirm");
             return;
         }
         cadence.Visibility=Visibility.Visible;
@@ -483,6 +484,7 @@ partial class MonitorWindow : Window {
         LoadRange();
         Footer();
         if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?Tr("Disconnect SSH"):LoginLabel;
+        benchToolbar.Child=null;benchToolbar.Visibility=page==9?Visibility.Visible:Visibility.Collapsed;
         refreshBenchmark=null;
         benchCharts.Clear();
         description.Text=descriptions[page];

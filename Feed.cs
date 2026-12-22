@@ -146,9 +146,9 @@ sealed class Feed {
         input.Flush();
     }
     public event Action<Row> Benchmark;
-    public void RunBenchmark(bool cancel){
+    public void RunBenchmark(int count=0,int[] weights=null){
         if(!Live||Stopping)return;
-        try{Write(proc,cancel?"cancel-bench\n":"bench\n");}
+        try{Write(proc,count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+"\n");}
         catch{Stop(Lost);}
     }
     void Request(){
