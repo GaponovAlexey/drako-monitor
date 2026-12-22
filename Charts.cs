@@ -104,17 +104,19 @@ partial class MonitorWindow {
         ToolTipService.SetShowDuration(target,30000);
         System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null,string actionHint="GroupHint"){
-        var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null,string actionHint="GroupHint",Action<string[],Grid,Button> styleRow=null,Func<string[],UIElement> detail=null){
+        var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools));
+        if(!string.IsNullOrEmpty(help))p.Children.Add(WrapText(help,12));
         if(filters!=null)p.Children.Add(filters);
         Action<string[],bool,int> add=(values,head,no)=>{
             var grid=new Grid{Margin=new Thickness(9,6,9,6)};
+            if(head&&styleRow!=null)grid.Margin=new Thickness(9,2,9,2);
             for(int i=0;i<values.Length;i++){
                 grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weights[i],GridUnitType.Star)});
                 var item=T(values[i],head?12:13,head?Muted:(values[i]==Tr("Stopped")||values[i]==Tr("Error")?Amber:Ink),head||i==0);
                 item.Margin=new Thickness(3,1,3,1);item.ToolTip=values[i];if(head)item.TextWrapping=TextWrapping.Wrap; if(i>0&&!prose)item.TextAlignment=TextAlignment.Right;
                 if(head){
-                    item.ToolTip=null;item.Text=Tr(values[i]);item.TextTrimming=TextTrimming.None;
+                    item.ToolTip=null;item.Text=Tr(values[i]=="Temporary writes"?"Temp I/O":values[i]);item.TextTrimming=TextTrimming.None;
                     if(sort!=null){
                         int index=i;
                         bool picked=i==sorted;
@@ -122,7 +124,7 @@ partial class MonitorWindow {
                         change.Padding=new Thickness(2,5,2,5);
                         change.Height=double.NaN;change.MinHeight=38;
                         change.VerticalAlignment=VerticalAlignment.Stretch;
-                        if(!picked)change.Background=Brushes.Transparent;
+                        if(!picked||styleRow!=null)change.Background=Brushes.Transparent;
                         var arrow=T(picked?(descending?"↓":"↑"):"↕",13,Teal,true);
                         arrow.Width=17;arrow.TextAlignment=TextAlignment.Center;
                         arrow.Opacity=picked?1:0;
@@ -146,7 +148,7 @@ partial class MonitorWindow {
                         Grid.SetColumn(item,i);grid.Children.Add(item);
                     }
                 }else{
-                    if(labels[i]=="Query type"){item.TextWrapping=TextWrapping.Wrap;item.TextTrimming=TextTrimming.None;}
+
                     if(labels[i]=="Growth"&&values[i].Length>0&&(values[i][0]=='+'||values[i][0]=='−')){
                         item.Foreground=Paint(values[i][0]=='+'?Amber:Teal);item.FontWeight=FontWeights.SemiBold;
                     }
@@ -162,9 +164,12 @@ partial class MonitorWindow {
                 button.Content=grid;button.Height=double.NaN;button.MinHeight=38;button.Margin=new Thickness(0);
                 button.Padding=new Thickness(0);button.Background=Paint("#F5F8FB");
                 button.ToolTip=Tr(actionHint);
-                if(actionHint=="Query hint"){button.Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent;button.ToolTip=values[0];}
+                styleRow?.Invoke(values,grid,button);
                 System.Windows.Automation.AutomationProperties.SetName(button,string.Join(" ",values));
-                p.Children.Add(button);return;
+                p.Children.Add(button);
+                var extra=detail?.Invoke(values);
+                if(extra!=null)p.Children.Add(extra);
+                return;
             }
             p.Children.Add(new Border{Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent,Child=grid,CornerRadius=new CornerRadius(6)});
         };

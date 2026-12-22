@@ -342,15 +342,22 @@ partial class MonitorWindow {
     int querySort=4,queryPage;
     bool queryDescending=true;
     string querySearch="",selectedQuery="";
-    static string QueryLabel(Row r){
+    static string QueryAction(Row r){
         string op=r.S("op");
         string action=op=="dbstats"?Tr("Database statistics"):op=="tablestats"?Tr("Table statistics"):
             op=="querystats"?Tr("Query statistics"):r.S("fn")=="True"?Tr("Function"):op=="with"?Tr("Compound query"):
             op=="select"?Tr("Read"):op=="insert"?Tr("Insert rows"):op=="delete"?Tr("Delete rows"):
             op=="update"?Tr("Update rows"):op==""?Tr("Unclassified"):op.ToUpperInvariant();
+        return action;
+    }
+    static string QueryObject(Row r){
         string hint=r.S("relation");
         if(hint.StartsWith("public.",StringComparison.Ordinal))hint=hint.Substring(7);
-        return action+(hint==""?"":" · "+hint.Replace('_',' '));
+        return hint.Replace('_',' ');
+    }
+    static string QueryLabel(Row r){
+        string hint=QueryObject(r);
+        return hint==""?QueryAction(r):hint+" · "+QueryAction(r);
     }
     static string QueryTime(double ms){
         if(ms>=3600000)return Duration(ms/1000);
@@ -398,28 +405,71 @@ partial class MonitorWindow {
             results.Children.Clear();
             var values=new List<string[]>();
             var actions=new Dictionary<string[],Action>();
+            var data=new Dictionary<string[],Row>();
             foreach(var row in list.Skip(offset).Take(take)){
                 var cells=fields.Select(k=>Cell(row,k)).ToArray();
                 string id=Key(row);
-                bool open=selectedQuery==id;
-                string number=row.S("id");
-                cells[0]=(open?"▾  ":"▸  ")+cells[0]+"   ·   #"+number.Substring(Math.Max(0,number.Length-5));
                 values.Add(cells);
-                actions[cells]=()=>{selectedQuery=open?"":id;Render();};
-                if(open){
-                    var facts=Stack(Pair(WrapText(QueryLabel(row),15,Teal,true),Btn("×",()=>{selectedQuery="";Render();})),
-                        WrapText(Tr("Query ID")+"  "+row.S("id")+"    ·    "+Tr("Calls")+"  "+Cell(row,"calls")+"    ·    "+
-                            Tr("Time spent")+"  "+Cell(row,"ms")+"    ·    "+Tr("Time share")+"  "+Cell(row,"share"),14,Ink),
-                        WrapText((row.S("relation")==""?"":row.S("relation")+"   ·   ")+Tr("Column.Query ID"),13,Muted));
-                    results.Children.Add(Card(facts));
-                }
+                data[cells]=row;
+                actions[cells]=()=>{selectedQuery=selectedQuery==id?"":id;Render();};
             }
-            var help=Tr("Query hint");
+            void StyleRow(string[] cells,Grid grid,Button button){
+                var row=data[cells];
+                bool open=selectedQuery==Key(row);
+                string number=row.S("id"),name=QueryObject(row);
+                var caption=T(name==""?QueryAction(row):name,13,Ink,true);
+                var sub=T((name==""?"":QueryAction(row)+"   ·   ")+"#"+number.Substring(Math.Max(0,number.Length-5)),12,Muted);
+                sub.Margin=new Thickness(0,3,0,0);
+                var caret=T(open?"⌄":"›",17,open?Teal:Muted,true);
+                caret.Width=23;
+                var title=Pair(caret,Stack(caption,sub));
+                title.ColumnDefinitions[0].Width=GridLength.Auto;
+                title.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+                title.Margin=new Thickness(3,2,8,2);
+                grid.Children.RemoveAt(0);
+                grid.Children.Add(title);
+                foreach(var text in grid.Children.OfType<TextBlock>()){
+                    int col=Grid.GetColumn(text);
+                    if(col==querySort){text.Foreground=Paint(Teal);text.FontWeight=FontWeights.SemiBold;}
+                    else if(col==7&&row.N("spill")==0)text.Foreground=Paint(Muted);
+                }
+                var share=grid.Children.OfType<TextBlock>().Single(t=>Grid.GetColumn(t)==5);
+                grid.Children.Remove(share);
+                double part=Value(row,"share");
+                var rail=new Grid{Height=4,Margin=new Thickness(10,4,3,0)};
+                if(!double.IsNaN(part)){
+                    part=Math.Max(0,Math.Min(100,part));
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(part,GridUnitType.Star)});
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(100-part,GridUnitType.Star)});
+                    var track=new Border{Background=Paint("#EAF0F5"),CornerRadius=new CornerRadius(2)};
+                    Grid.SetColumnSpan(track,2);
+                    rail.Children.Add(track);
+                    rail.Children.Add(new Border{Background=Paint(Teal),CornerRadius=new CornerRadius(2)});
+                }
+                var fraction=Stack(share,rail);
+                fraction.VerticalAlignment=VerticalAlignment.Center;
+                Grid.SetColumn(fraction,5);grid.Children.Add(fraction);
+                var normal=open?Paint("#D9F4ED"):System.Windows.Media.Brushes.Transparent;
+                button.Background=normal;
+                button.Margin=new Thickness(0,0,0,3);
+                button.ToolTip=cells[0]+"   ·   "+number;
+                button.MouseEnter+=(sender,e)=>{button.Opacity=1;button.Background=Paint("#D9F4ED");};
+                button.MouseLeave+=(sender,e)=>button.Background=normal;
+            }
+            UIElement Detail(string[] cells){
+                var row=data[cells];
+                if(selectedQuery!=Key(row))return null;
+                var facts=Stack(WrapText(Tr("Query ID")+"   "+row.S("id")+"     "+row.S("relation"),13,Ink,true),
+                    WrapText(Tr("Column.Query ID")+"  "+Tr("Query hint"),12,Muted));
+                facts.Margin=new Thickness(34,6,20,13);
+                return facts;
+            }
+            var help="";
             if(N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
             results.Children.Add(Table(Tr(slowOnly?"Slow queries":"Queries"),help,labels,
-                new[]{3.6,1.1,1.25,1.15,1.42,1.05,1.12,1.4},values,tools:Line(previous,range,next),
+                new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:Line(previous,range,next),
                 sort:i=>{queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
-                sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint"));
+                sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));
         }
         void Filter(bool slow){slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
         var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
