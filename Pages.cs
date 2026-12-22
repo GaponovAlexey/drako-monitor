@@ -338,18 +338,104 @@ partial class MonitorWindow {
             Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
             toolbar,results,IndexPanel());
     }
-    UIElement Queries()=>Stack(Columns(3,
-        Metric(Tr("Distinct queries"),V("qcount"),(Tr("Over")+" ")+Duration(N("qAge")),Violet),
-        Metric(Tr("Calls"),V("calls"),Tr("Cumulative statistics"),Blue),
-        Metric(Tr("Average time"),Num(N("execMs")/N("calls"),( " "+Tr("ms")),"N2"),Tr("Execution time only"),Teal)),
-        Columns(2,Metric(Tr("Slow queries"),V("slowN"),Tr("Mean, ms")+" ≥ 100",Amber),
-            Metric(Tr("Share of execution time"),Percent(N("slowShare")),Tr("Slow queries"),Violet)),
-        Table(Tr("Slow queries"),Tr("Mean, ms")+" ≥ 100  ·  "+Tr("Queries by total time")+"  ·  "+Tr("Cumulative statistics"),
-        new[]{"Query ID","Calls","Mean, ms","Peak, ms","Total, ms","Temporary writes"},new double[]{2.3,1,1.2,1.2,1.3,1.6},
-        d.Rows("slow").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("avg"),"","N1"),Num(x.N("peak"),"","N1"),Num(x.N("ms")),Size(x.N("spill"))})),
-        Table(Tr("Queries by total time"),Tr("Updated every minute. Only query IDs are shown for privacy. Times are in milliseconds."),
-        new[]{"Query ID","Calls","Total, ms","Mean, ms","Peak, ms","Rows"},new double[]{2.2,1.1,1.4,1.2,1.2,1.2},
-        d.Rows("queries").Select(x=>new[]{x.S("id"),Num(x.N("calls")),Num(x.N("ms")),Num(x.N("avg"),"","N2"),Num(x.N("peak"),"","N1"),Num(x.N("rows"))})));
+    bool slowOnly;
+    int querySort=4,queryPage;
+    bool queryDescending=true;
+    string querySearch="",selectedQuery="";
+    static string QueryLabel(Row r){
+        string op=r.S("op");
+        string action=op=="dbstats"?Tr("Database statistics"):op=="tablestats"?Tr("Table statistics"):
+            op=="querystats"?Tr("Query statistics"):r.S("fn")=="True"?Tr("Function"):op=="with"?Tr("Compound query"):
+            op=="select"?Tr("Read"):op=="insert"?Tr("Insert rows"):op=="delete"?Tr("Delete rows"):
+            op=="update"?Tr("Update rows"):op==""?Tr("Unclassified"):op.ToUpperInvariant();
+        string hint=r.S("relation");
+        if(hint.StartsWith("public.",StringComparison.Ordinal))hint=hint.Substring(7);
+        return action+(hint==""?"":" · "+hint.Replace('_',' '));
+    }
+    static string QueryTime(double ms){
+        if(ms>=3600000)return Duration(ms/1000);
+        if(ms>=60000)return Num(Math.Floor(ms/60000))+" "+Tr("min")+" "+Num(Math.Floor(ms/1000)%60)+" "+Tr("s");
+        return ms>=1000?Num(ms/1000," "+Tr("s"),"0.##"):Num(ms," "+Tr("ms"),"0.##");
+    }
+    UIElement Queries(){
+        var records=d.Rows("queries").ToList();
+        string Key(Row row)=>row.S("userid")+"/"+row.S("id");
+        var fields=new[]{"op","calls","avg","peak","ms","share","rows","spill"};
+        var labels=new[]{"Query type","Calls","Mean time","Peak time","Time spent","Time share","Rows","Temporary writes"};
+        double Value(Row row,string field)=>field=="share"?Pct(row.N("ms"),N("execMs")):row.N(field);
+        string Cell(Row row,string field){
+            double n=Value(row,field);
+            switch(field){
+                case "op":return QueryLabel(row);
+                case "avg":case "peak":case "ms":return QueryTime(n);
+                case "share":return Num(n," %","0.##");
+                case "spill":return Size(n);
+                default:return Num(n);
+            }
+        }
+        var results=Stack();
+        var search=Entry(new TextBox{Text=querySearch,MaxLength=100,MinWidth=120,ToolTip=Tr("Search")});
+        System.Windows.Automation.AutomationProperties.SetName(search,Tr("Search"));
+        void Render(){
+            var filtered=records.Where(r=>(!slowOnly||r.N("avg")>=100)&&
+                (QueryLabel(r)+" "+r.S("relation")+" "+r.S("op")+" "+r.S("id")).IndexOf(querySearch.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
+            var field=fields[querySort];
+            var sorted=querySort==0?
+                (queryDescending?filtered.OrderByDescending(QueryLabel):filtered.OrderBy(QueryLabel)):
+                filtered.OrderBy(r=>double.IsNaN(Value(r,field))).ThenBy(r=>Value(r,field)*(queryDescending?-1:1));
+            var list=sorted.ThenBy(Key,StringComparer.Ordinal).ToList();
+            const int take=12;
+            int last=Math.Max(0,(list.Count-1)/take);
+            queryPage=Math.Min(last,Math.Max(0,queryPage));
+            var previous=Btn("‹",()=>{queryPage--;selectedQuery="";Render();});
+            var next=Btn("›",()=>{queryPage++;selectedQuery="";Render();});
+            previous.IsEnabled=queryPage>0;next.IsEnabled=queryPage<last;
+            System.Windows.Automation.AutomationProperties.SetName(previous,Tr("Previous page"));
+            System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
+            int offset=queryPage*take;
+            var range=T(list.Count==0?"0":(offset+1)+"–"+Math.Min(offset+take,list.Count)+" / "+list.Count,13,Muted,true);
+            range.Margin=new Thickness(10,0,10,0);
+            results.Children.Clear();
+            var values=new List<string[]>();
+            var actions=new Dictionary<string[],Action>();
+            foreach(var row in list.Skip(offset).Take(take)){
+                var cells=fields.Select(k=>Cell(row,k)).ToArray();
+                string id=Key(row);
+                bool open=selectedQuery==id;
+                string number=row.S("id");
+                cells[0]=(open?"▾  ":"▸  ")+cells[0]+"   ·   #"+number.Substring(Math.Max(0,number.Length-5));
+                values.Add(cells);
+                actions[cells]=()=>{selectedQuery=open?"":id;Render();};
+                if(open){
+                    var facts=Stack(Pair(WrapText(QueryLabel(row),15,Teal,true),Btn("×",()=>{selectedQuery="";Render();})),
+                        WrapText(Tr("Query ID")+"  "+row.S("id")+"    ·    "+Tr("Calls")+"  "+Cell(row,"calls")+"    ·    "+
+                            Tr("Time spent")+"  "+Cell(row,"ms")+"    ·    "+Tr("Time share")+"  "+Cell(row,"share"),14,Ink),
+                        WrapText((row.S("relation")==""?"":row.S("relation")+"   ·   ")+Tr("Column.Query ID"),13,Muted));
+                    results.Children.Add(Card(facts));
+                }
+            }
+            var help=Tr("Query hint");
+            if(N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
+            results.Children.Add(Table(Tr(slowOnly?"Slow queries":"Queries"),help,labels,
+                new[]{3.6,1.1,1.25,1.15,1.42,1.05,1.12,1.4},values,tools:Line(previous,range,next),
+                sort:i=>{queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
+                sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint"));
+        }
+        void Filter(bool slow){slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
+        var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
+            T("    "+Tr("Search")+"   ",13,Muted)),search);
+        toolbar.ColumnDefinitions[0].Width=GridLength.Auto;
+        toolbar.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        toolbar.Margin=new Thickness(6);
+        search.TextChanged+=(s,e)=>{querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
+        Render();
+        return Stack(Columns(4,
+            Metric(Tr("Distinct queries"),V("qcount"),Tr("Over")+" "+Duration(N("qAge")),Violet),
+            Metric(Tr("Calls"),V("calls"),Tr("Cumulative statistics"),Blue),
+            Metric(Tr("Average time"),QueryTime(N("execMs")/N("calls")),Tr("Execution time only"),Teal),
+            Metric(Tr("Slow queries"),V("slowN"),Tr("Share of execution time")+" · "+Percent(N("slowShare")),Amber)),
+            toolbar,results);
+    }
     UIElement Services(){
         var containers=d.Rows("containers").OrderByDescending(x=>x.S("status")=="running").ThenByDescending(x=>x.N("mem")).ToList();
         return Stack(Columns(3,Facts(Tr("Services"),"Nginx",State(d.S("nginx")),"PostgreSQL",State(d.S("postgres")),Tr("Running containers"),d.ContainsKey("containers")?containers.Count(x=>x.S("status")=="running").ToString():"—"),

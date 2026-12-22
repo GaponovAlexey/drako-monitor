@@ -128,21 +128,44 @@ def table_sample():
     scan_state,scan_reset=new,result["resetAt"]
     return result
 
-queries_sql = """
-WITH q AS MATERIALIZED (
- SELECT queryid::text AS id,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows,
- temp_blks_written::numeric * current_setting('block_size')::int AS spill
- FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+queries_sql = r"""
+WITH raw AS MATERIALIZED (
+ SELECT queryid::text AS id,userid,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows,
+ temp_blks_written::numeric * current_setting('block_size')::int AS spill,
+ lower(left(ltrim(query),2048)) AS prefix
+ FROM pg_stat_statements(true) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
  AND queryid IS NOT NULL AND calls>0
+), named AS MATERIALIZED (
+ SELECT id,userid,calls,ms,avg,peak,rows,spill,prefix,
+ CASE WHEN position('pg_database_size(' in prefix)>0 AND position('pg_stat_activity' in prefix)>0 THEN 'dbstats'
+ WHEN position('pg_total_relation_size(' in prefix)>0 AND position('pg_stat_user_tables' in prefix)>0 THEN 'tablestats'
+ WHEN position('pg_stat_statements(' in prefix)>0 THEN 'querystats'
+ ELSE substring(prefix from '^(select|insert|update|delete|with|copy|vacuum|analyze|create|alter|drop|begin|commit|rollback|show|set|explain|call|merge|truncate)\M') END AS op
+ FROM raw
+), catalog_names AS (
+ SELECT relname::text AS label,false AS fn FROM pg_stat_user_tables
+ UNION SELECT schemaname||'.'||relname,false FROM pg_stat_user_tables
+ UNION SELECT relname::text,false FROM pg_class WHERE relnamespace='pg_catalog'::regnamespace
+ UNION SELECT proname::text,true FROM pg_proc WHERE pronamespace<>'pg_catalog'::regnamespace
+ UNION SELECT n.nspname||'.'||p.proname,true FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname<>'pg_catalog'
+), hints AS (
+ SELECT DISTINCT ON (id,userid) id,userid,label,fn
+ FROM (SELECT * FROM named ORDER BY ms DESC LIMIT 200) top_queries CROSS JOIN LATERAL regexp_matches(prefix,
+ '\m(?:from|join|into|update|copy|vacuum|analyze|select|call|truncate)\s+([a-z_][a-z_0-9$.]*)(\s*\()?', 'g')
+ WITH ORDINALITY AS m(parts,pos)
+ JOIN catalog_names ON label=parts[1] AND fn=(parts[2] IS NOT NULL)
+ WHERE op IN ('select','insert','update','delete','with','copy','vacuum','analyze','call','merge','truncate')
+ ORDER BY id,userid,pos
+), q AS MATERIALIZED (
+ SELECT id,userid,calls,ms,avg,peak,rows,spill,op,label AS relation,fn
+ FROM named LEFT JOIN hints USING(id,userid)
 )
-SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORDER BY ms DESC LIMIT 12) x),
- 'slow',(SELECT json_agg(x) FROM (SELECT * FROM q WHERE avg>=100 ORDER BY ms DESC LIMIT 12) x),
+SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORDER BY ms DESC LIMIT 5000) x),
  'slowN',count(*) FILTER(WHERE avg>=100),
  'slowMs',sum(ms) FILTER(WHERE avg>=100),
  'calls',sum(calls),'execMs',sum(ms),'qcount',count(*),
  'qAge',(SELECT extract(epoch FROM now()-stats_reset) FROM pg_stat_statements_info)) FROM q
 """
-
 def disk_parts(groups):
     # Only fixed, local directories. Never follow links or scan the whole volume.
     root=os.stat("/").st_dev
@@ -798,9 +821,9 @@ for request in control:
         try:
             if not ttl or key not in cache or now-cache[key][0]>=ttl:
                 cache[key]=(now,fn())
-            elif key=="tables":
-                data["reuseTables"]=True
-                data.update({k:v for k,v in cache[key][1].items() if k!="tables"})
+            elif key in ("tables","queries"):
+                data["reuseTables" if key=="tables" else "reuseQueries"]=True
+                data.update({k:v for k,v in cache[key][1].items() if k!=key})
                 continue
             data.update(cache[key][1])
         except Exception as e:

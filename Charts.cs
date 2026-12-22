@@ -89,7 +89,7 @@ partial class MonitorWindow {
     }
     static void ExplainColumn(FrameworkElement target,string key,string scope){
         var caption=Tr(key);
-        var id=key=="Rows"&&scope==Tr("Queries by total time")?"Query rows":
+        var id=key=="Rows"&&(scope==Tr("Queries")||scope==Tr("Slow queries"))?"Query rows":
             key=="Memory"&&scope==Tr("Containers")?"Container memory":key;
         var text=Tr("Column."+id);
         var tipBody=Stack(T(caption,14,Teal,true),WrapText(text,13,Ink));
@@ -104,7 +104,7 @@ partial class MonitorWindow {
         ToolTipService.SetShowDuration(target,30000);
         System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null){
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null,string actionHint="GroupHint"){
         var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools),WrapText(help,12));
         if(filters!=null)p.Children.Add(filters);
         Action<string[],bool,int> add=(values,head,no)=>{
@@ -146,6 +146,7 @@ partial class MonitorWindow {
                         Grid.SetColumn(item,i);grid.Children.Add(item);
                     }
                 }else{
+                    if(labels[i]=="Query type"){item.TextWrapping=TextWrapping.Wrap;item.TextTrimming=TextTrimming.None;}
                     if(labels[i]=="Growth"&&values[i].Length>0&&(values[i][0]=='+'||values[i][0]=='−')){
                         item.Foreground=Paint(values[i][0]=='+'?Amber:Teal);item.FontWeight=FontWeights.SemiBold;
                     }
@@ -160,7 +161,8 @@ partial class MonitorWindow {
                 var button=Btn("",action,false,false,true,6);
                 button.Content=grid;button.Height=double.NaN;button.MinHeight=38;button.Margin=new Thickness(0);
                 button.Padding=new Thickness(0);button.Background=Paint("#F5F8FB");
-                button.ToolTip=Tr("GroupHint");
+                button.ToolTip=Tr(actionHint);
+                if(actionHint=="Query hint"){button.Background=no%2==0?Paint("#F5F8FB"):Brushes.Transparent;button.ToolTip=values[0];}
                 System.Windows.Automation.AutomationProperties.SetName(button,string.Join(" ",values));
                 p.Children.Add(button);return;
             }
