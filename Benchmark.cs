@@ -4,55 +4,109 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 
 partial class MonitorWindow {
     readonly List<Row> benchSteps=new List<Row>();
     Row burstResult;
     string benchState="";
-    bool benchConfirm;
+    readonly List<Row> benchSamples=new List<Row>();
+    readonly List<Action> benchCharts=new List<Action>();
+    Action refreshBenchmark;
+    DateTime benchOrigin;
+    bool benchBurst;
     int benchClients;
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(){
-        benchSteps.Clear();burstResult=null;benchState="";benchConfirm=false;benchClients=0;
+        benchSteps.Clear();burstResult=null;benchState="";benchSamples.Clear();benchBurst=false;benchClients=0;
     }
     void BenchmarkEvent(Row stage){
         if(!BenchmarkActive)return;
         string state=stage.S("state");
-        if(state=="stage"){if(stage.S("burst")=="True")burstResult=stage;else benchSteps.Add(stage);}
-        else if(state=="running")benchClients=(int)stage.N("clients");
-        else benchState=state;
-        if(page==2)ShowPage(false);
+        if(state=="sample"){
+            var prev=benchSamples.LastOrDefault();
+            Calculate(stage,prev);
+            if(prev==null)benchOrigin=DateTime.UtcNow;
+            stage["timestamp"]=benchOrigin.AddSeconds(stage.N("time")-(prev==null?stage:benchSamples[0]).N("time"));
+            benchSamples.Add(stage);
+        }else if(state=="stage"){
+            if(stage.S("burst")=="True")burstResult=stage;else benchSteps.Add(stage);
+        }else if(state=="running"){
+            benchClients=(int)stage.N("clients");
+            benchBurst=stage.S("burst")=="True";
+        }else benchState=state;
+        if(page==9)refreshBenchmark?.Invoke();
+    }
+    bool BenchReady=>feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
+    string BenchStatus(){
+        if(!feed.Live||feed.Stopping||fresh||demo||archive!=null)return Tr("Bench.online");
+        if(!BenchReady)return Tr("Bench.missing");
+        if(benchState=="running"&&benchClients>0)return Tr("Bench.running")+"   ·   "+
+            (benchBurst?Tr("Bench.burst"):Tr("Bench.clients")+"  "+benchClients+"   /   16");
+        return benchState==""?"":Tr("Bench."+benchState);
     }
     UIElement BenchmarkPanel(){
-        bool live=feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok";
-        bool ready=live&&d.S("benchReady")=="True";
-        string status=!live?Tr("Bench.online"):!ready?Tr("Bench.missing"):
-            benchState==""?"":Tr("Bench."+benchState);
-        if(benchState=="running"&&benchClients>0)status+="  ·  "+Tr("Bench.clients")+"  "+benchClients;
-        var action=Btn(Tr(BenchmarkActive?"Cancel":benchConfirm?"Bench.start":"Stress test"),()=>{
-            if(!feed.Live||feed.Stopping)return;
-            if(BenchmarkActive){
-                benchState="stopping";feed.RunBenchmark(true);
-            }else if(!benchConfirm)benchConfirm=true;
-            else{
-                ResetBenchmark();benchState="running";feed.RunBenchmark(false);
-            }
-            ShowPage(false);
+        var status=T("",14,Teal,true);
+        var action=Btn(Tr("Bench.start"),()=>{
+            if(!BenchReady||BenchmarkActive)return;
+            ResetBenchmark();benchState="running";feed.RunBenchmark(false);
+            refreshBenchmark?.Invoke();
         },false,true);
-        action.IsEnabled=BenchmarkActive?live&&benchState!="stopping":ready;
-        UIElement tools=benchConfirm?Line(Btn(Tr("Cancel"),()=>{benchConfirm=false;ShowPage(false);}),action):action;
-        var header=Stack(Pair(Heading(Tr("Bench.title"),"transactions"),tools),
-            WrapText(Tr("Bench.mix"),13,Muted));
-        if(benchConfirm)header.Children.Add(WrapText(Tr("Bench.confirm"),13,Amber,true));
-        else if(status!="")header.Children.Add(WrapText(status,13,ready&&(BenchmarkActive||benchState=="done")?Teal:Amber,true));
-        if(benchSteps.Count>0){
-            var best=benchSteps.OrderByDescending(x=>x.N("aps")).First();
-            var summary=WrapText(Tr("Bench.best")+"   "+Num(best.N("aps")," "+Tr("Bench.aps"))+
-                "    ·    "+Tr("Bench.clients")+"  "+Num(best.N("clients"))+
-                "    ·    P95  "+QueryTime(best.N("p95")),14,Teal,true);
-            summary.Margin=new Thickness(0,8,0,0);header.Children.Add(summary);
-        }
+        var stop=Btn(Tr("Cancel"),()=>{
+            if(!BenchmarkActive||benchState=="stopping")return;
+            benchState="stopping";feed.RunBenchmark(true);refreshBenchmark?.Invoke();
+        });
+        stop.Foreground=Paint(Amber);
+        var bar=Pair(status,Line(action,stop));
+        var warning=WrapText(Tr("Bench.confirm"),12,Muted);
+        var top=Card(Stack(bar,warning));
+        var speed=T("—",23,Teal,true);
+        var latency=T("—",23,Violet,true);
+        var load=T("—",23,Blue,true);
+        var speedHint=T("",12,Muted);
+        var latencyHint=T("",12,Muted);
+        var loadHint=T("",12,Muted);
+        var metrics=Columns(3,Card(Stack(Heading(Tr("Bench.aps"),"transactions",13),speed,speedHint)),
+            Card(Stack(Heading("P95","transactions",13),latency,latencyHint)),
+            Card(Stack(Heading(Tr("CPU"),"cpu",13),load,loadHint)));
+        var plots=ChartGrid(
+            Plot(Tr("Bench.title"),"aps",Tr("Bench.aps"),Teal,n=>Num(n),"qps",Tr("Bench.qps"),Violet,samples:benchSamples),
+            Plot("P95","latency",Tr("Time"),Amber,QueryTime,samples:benchSamples),
+            Plot(Tr("CPU"),"cpu",Tr("Used"),Blue,Percent,"cpuWait",Tr("I/O wait"),Amber,100,benchSamples),
+            Plot(Tr("Memory"),"ramPct",Tr("Used"),Violet,Percent,cap:100,samples:benchSamples),
+            Plot(Tr("Disk I/O"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber,samples:benchSamples),
+            Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet,samples:benchSamples));
+        var tables=new Border();
+        Row last=null;
+        int completed=-1;
+        refreshBenchmark=()=>{
+            var row=benchSamples.LastOrDefault();
+            bool live=BenchmarkActive;
+            action.IsEnabled=BenchReady&&!live;
+            stop.IsEnabled=live&&benchState!="stopping";
+            string text=BenchStatus();
+            status.Text=text==""?Tr("Bench.preview"):text;
+            status.ToolTip=status.Text;
+            var best=benchSteps.OrderByDescending(x=>x.N("aps")).FirstOrDefault();
+            var peak=benchSamples.Select(x=>x.N("cpu")).Where(v=>!double.IsNaN(v)).DefaultIfEmpty(double.NaN).Max();
+            speed.Text=Num(live?row.N("aps"):best.N("aps"));
+            latency.Text=QueryTime(live?row.N("latency"):best.N("p95"));
+            load.Text=Percent(row==null?d.N("cpu"):live?row.N("cpu"):peak);
+            speedHint.Text=live?Tr("Bench.running"):Tr("Bench.best");
+            latencyHint.Text=Tr("Bench.clients")+"  "+Num(live?row.N("clients"):best.N("clients"));
+            loadHint.Text=row==null||live?Tr("Server"):Tr("Peak");
+            if(last!=row||row==null){
+                last=row;
+                foreach(var render in benchCharts)render();
+            }
+            int count=benchSteps.Count+(burstResult==null?0:1);
+            if(count!=completed){completed=count;tables.Child=BenchTables();}
+        };
+        refreshBenchmark();
+        return Stack(top,metrics,plots,tables);
+    }
+    UIElement BenchTables(){
         var rows=new[]{1,4,8,16}.Select(c=>{
             var step=benchSteps.FirstOrDefault(x=>x.N("clients")==c);
             return new[]{Num(c),Num(step.N("actions")),Num(step.N("aps")),Num(step.N("qps")),
@@ -60,7 +114,12 @@ partial class MonitorWindow {
         });
         var burst=burstResult;
         var burstRows=new[]{new[]{Num(1000),Num(8),Num(burst.N("aps")),QueryTime(burst.N("mean")),QueryTime(burst.N("p95")),QueryTime(burst.N("peak"))}};
-        return Stack(Card(header),Table(Tr("Bench.results"),Tr("Bench.help"),
+        var explanation=Tr("Bench.help");
+        if(benchSteps.Count==4){
+            double growth=Pct(benchSteps[3].N("aps")-benchSteps[2].N("aps"),benchSteps[2].N("aps"));
+            explanation+="   "+Tr("Bench.compare")+"   "+(growth>0?"+":"")+Percent(growth);
+        }
+        return Stack(Table(Tr("Bench.results"),explanation,
             new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time"},
             new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1},rows),
             Table(Tr("Bench.burst"),Tr("Bench.queue"),

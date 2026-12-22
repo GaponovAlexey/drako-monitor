@@ -1,6 +1,8 @@
 """Bounded local PostgreSQL benchmark. Runs as the SSH user, never against their database."""
-import json, os, shutil, subprocess, sys, tempfile, threading
+import time, json, os, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
+
+# @HOST_METRICS@
 
 bindir = Path(sys.argv[1])
 env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "PGUSER": "bench",
@@ -10,15 +12,24 @@ active = None
 
 def watch():
     global active
-    sys.stdin.buffer.read(1)
+    os.read(0,1)
     cancel.set()
-    if active is not None:
-        active.terminate()
+    job = active
+    if job is not None:
+        job.terminate()
 
 def emit(state, **values):
     print(json.dumps(dict(state=state, **values)), flush=True)
 
-def run(binary, *args, limit=10):
+def snapshot(**metrics):
+    for source in (host,io,network):
+        try:
+            metrics.update(source())
+        except (OSError,ValueError,IndexError,StopIteration,KeyError):
+            pass
+    emit("sample",time=time.monotonic(),**metrics)
+
+def run(binary, *args, limit=10, progress=None):
     global active
     if cancel.is_set():
         raise InterruptedError()
@@ -28,7 +39,20 @@ def run(binary, *args, limit=10):
         try:
             if cancel.is_set() and binary!="pg_ctl":
                 p.terminate()
-            if p.wait(timeout=limit):
+            deadline=time.monotonic()+limit
+            while True:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    raise subprocess.TimeoutExpired(binary,limit)
+                try:
+                    code=p.wait(timeout=min(.5,remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    if progress:
+                        progress()
+                    else:
+                        snapshot(clients=0)
+            if code:
                 raise RuntimeError()
         except subprocess.TimeoutExpired:
             p.kill()
@@ -56,7 +80,6 @@ COMMIT;""")
 ]
 
 def stage(clients, burst=False):
-    repeats=125 if burst else 400
     if shutil.disk_usage(".").free < 1024**3:
         raise RuntimeError()
     emit("running", clients=clients)
@@ -66,19 +89,40 @@ def stage(clients, burst=False):
         file.write_text("\\set uid random(1, 1000)\n"+sql+"\n")
         files.extend(["-f", str(file)+"@"+str(weight)])
     prefix = "burst_" if burst else "log%d_" % clients
-    run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
-        "-t", str(repeats), "-l", "--log-prefix="+prefix, *files, "postgres", limit=12)
+    positions={}
     times, queries, start, end = [], 0, None, 0
-    for file in Path(".").glob(prefix+"*"):
-        for line in file.read_text().splitlines():
-            _, _, elapsed, script, seconds, micros, *_ = line.split()
-            stamp = int(seconds)*1000000 + int(micros)
-            elapsed = int(elapsed)
-            times.append(stamp if burst else elapsed)
-            queries += 2 if int(script)==2 else 1
-            start = min(start if start is not None else stamp, stamp-elapsed)
-            end = max(end, stamp)
-    if len(times)!=clients*repeats or end<=start:
+    def collect():
+        nonlocal queries,start,end
+        first=len(times)
+        before=queries
+        window_start=None
+        for file in Path(".").glob(prefix+"*"):
+            with file.open("rb") as stream:
+                stream.seek(positions.get(file,0))
+                block=stream.read()
+                stop=block.rfind(b"\n")+1
+                positions[file]=positions.get(file,0)+stop
+            for line in block[:stop].splitlines():
+                _, _, elapsed, script, seconds, micros, *_ = line.split()
+                stamp=int(seconds)*1000000+int(micros)
+                elapsed=int(elapsed)
+                times.append(stamp if burst else elapsed)
+                queries+=2 if int(script)==2 else 1
+                window_start=min(window_start or stamp,stamp-elapsed)
+                start=min(start or stamp,stamp-elapsed)
+                end=max(end,stamp)
+        values=sorted(times[first:])
+        if values and end>window_start:
+            seconds=(end-window_start)/1000000
+            snapshot(clients=clients,burst=burst,aps=len(values)/seconds,qps=(queries-before)/seconds,
+                     latency=((values[(len(values)*95-1)//100]-start) if burst else values[(len(values)*95-1)//100])/1000)
+        elif not values and not times:
+            snapshot(clients=clients,burst=burst,aps=0,qps=0)
+    duration=["-t","125"] if burst else ["-T","3"]
+    run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
+        *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12,progress=collect)
+    collect()
+    if not times or (burst and len(times)!=1000) or end<=start:
         raise RuntimeError()
     if burst:
         times=[stamp-start for stamp in times]
@@ -90,6 +134,7 @@ def stage(clients, burst=False):
 def main():
     os.umask(0o077)
     os.nice(10)
+    snapshot(clients=0)
     threading.Thread(target=watch, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix="drako-bench-",dir="/tmp") as folder:
         os.chdir(folder)
@@ -104,6 +149,7 @@ def main():
             run("pg_ctl","-D","db","-l","server.log","-o",flags,"-w","-t","6","start")
             Path("seed.sql").write_text(schema)
             run("psql","-X","-w","-v","ON_ERROR_STOP=1","-f","seed.sql")
+            snapshot(clients=0,aps=0,qps=0)
             for count in (1,4,8,16):
                 stage(count)
             stage(8, burst=True)
@@ -115,6 +161,7 @@ def main():
 
 try:
     main()
+    snapshot(clients=0,aps=0,qps=0)
     emit("done")
 except Exception:
     emit("cancelled" if cancel.is_set() else "failed")

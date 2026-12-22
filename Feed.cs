@@ -128,7 +128,9 @@ sealed class Feed {
                 options=profile.CollectorOptions();
                 using var common=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("counters.py"));
                 using var bench=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bench.py"));
-                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(bench.ReadToEnd())).Replace("# @COUNTERS@",common.ReadToEnd()).Replace("\r","");
+                var counters=common.ReadToEnd();
+                var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters);
+                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("\r","");
                 Task.Run(()=>{
                     try{Write(p,"exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");}
                     catch{Dispatch(p,()=>Stop(Lost));}

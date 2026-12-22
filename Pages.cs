@@ -180,7 +180,7 @@ partial class MonitorWindow {
         Facts(Tr("Reads and writes"),Tr("Rows returned"),Rate(N("returnedRate")),Tr("Rows fetched"),Rate(N("fetchedRate")),
         Tr("Inserted"),Rate(N("insertedRate")),Tr("Updated"),Rate(N("updatedRate")),Tr("Blocks read"),Rate(N("readsRate")),Tr("Cached blocks"),Rate(N("hitsRate")),Tr("Temporary files"),V("files")),
         Facts(Tr("PostgreSQL cluster"),Tr("Version"),double.IsNaN(N("pgVersion"))?"—":Num(Math.Floor(N("pgVersion")/10000))+"."+Num(N("pgVersion")%10000),Tr("Uptime"),Duration(N("pgUp")),
-        Tr("Checkpoints"),V("checkpoints"),Tr("Requested"),V("forced"),Tr("Vacuum workers"),V("vacuum"),Tr("Lock waits"),V("locks"),Tr("Replicas"),V("replicas"))),BenchmarkPanel());
+        Tr("Checkpoints"),V("checkpoints"),Tr("Requested"),V("forced"),Tr("Vacuum workers"),V("vacuum"),Tr("Lock waits"),V("locks"),Tr("Replicas"),V("replicas"))));
     UIElement CacheDetails(){
         var items=Stack(Columns(2,
             Plot(Tr("Cache hits"),"intervalCache",Tr("PostgreSQL cache"),Teal,Percent,cap:100),

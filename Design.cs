@@ -114,7 +114,7 @@ partial class MonitorWindow {
             case "WAL and temporary files":case "Backups":case "Vacuum queue":return "archive";
             case "Network":case "Reads and writes":case "Database connections":return "network";
             case "Average time":case "Last interval":return "clock";
-            case "Transactions":case "Calls":return "transactions";
+            case "Stress test":case "Transactions":case "Calls":return "transactions";
             case "Modified rows":case "Largest tables":case "Live rows":case "Dead tuples":return "Tables";
             case "Cluster sessions":case "Database sessions":case "Successful logins":case "Recent SSH logins":return "users";
             case "Containers":return "box";

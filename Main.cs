@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.55.0.0")]
-[assembly:AssemblyFileVersion("1.55.0.0")]
+[assembly:AssemblyVersion("1.57.0.0")]
+[assembly:AssemblyFileVersion("1.57.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -41,9 +41,9 @@ partial class MonitorWindow : Window {
         Tr("Query overview"),
         Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
         Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately."),
-        Tr("Choose an exit server for this PC. SSH monitoring runs separately."),Tr("Server history")+"   ·   TLS   ·   pgBackRest   ·   API"
+        Tr("Choose an exit server for this PC. SSH monitoring runs separately."),Tr("Server history")+"   ·   TLS   ·   pgBackRest   ·   API",Tr("Bench.scope")
     };
-    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN",Tr("Reliability")};
+    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN",Tr("Reliability"),Tr("Stress test")};
     readonly TextBlock info=T("",13,Teal,true),message=T("",13,Amber,true);
     readonly WrapPanel nav=new WrapPanel();
     readonly StackPanel ranges=Line();
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.55";
+        StartAppearance();Title="Drako Monitor   ·   1.57";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -319,7 +319,7 @@ partial class MonitorWindow : Window {
         catch{warning=Tr("Cannot read local history. Check folder permissions.");}
         defense.Reset(); Menu();Offline(warning,false);
     }
-    bool DetailOnly=>page>=3&&page<=5||page==8;
+    bool DetailOnly=>page>=3&&page<=5||page==8||page==9;
     void ReturnToLive(){
         operationPage=eventPage=0;
         archiveDay=null;archive=null;period=profile.Period;
@@ -352,6 +352,11 @@ partial class MonitorWindow : Window {
         if(page==7){
             backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
             storeState.Text=demo?Tr("Demo data"):Tr("VPN stays on when you exit the monitor.");
+            return;
+        }
+        if(page==9){
+            backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
+            storeState.Text=Tr("Bench.mix");
             return;
         }
         cadence.Visibility=Visibility.Visible;
@@ -471,12 +476,15 @@ partial class MonitorWindow : Window {
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
-        if(IsVisible&&page!=7&&!(page==3&&reuse)&&!(page==4&&reuseQueries))ShowPage(false);
+        if(page==9&&refreshBenchmark!=null){refreshBenchmark?.Invoke();}
+        else if(IsVisible&&page!=7&&!(page==3&&reuse)&&!(page==4&&reuseQueries))ShowPage(false);
     }
     void ShowPage(bool top){
         LoadRange();
         Footer();
         if(!demo&&!feed.Stopping)toggle.Content=(feed.Live||retry.IsEnabled)?Tr("Disconnect SSH"):LoginLabel;
+        refreshBenchmark=null;
+        benchCharts.Clear();
         description.Text=descriptions[page];
         ranges.Visibility=page<=3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
@@ -484,6 +492,8 @@ partial class MonitorWindow : Window {
         bool offline=!demo&&(!feed.Live||feed.Stopping);
         if(page==7){
             panel.Children.Add(VpnPage());
+        }else if(page==9){
+            panel.Children.Add(BenchmarkPanel());
         }else if(d==null){
             string action=LoginLabel;
             string hint=profile.Host==""?Tr("Enter the Linux server address, username and SSH key."):Tr("Connect with your saved key. No server password required.");

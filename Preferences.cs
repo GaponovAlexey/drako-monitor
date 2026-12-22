@@ -14,11 +14,12 @@ partial class MonitorWindow {
     void ShortcutKey(object sender,KeyEventArgs e){
         if(blockPicker!=null||Keyboard.Modifiers!=ModifierKeys.Control||e.IsRepeat||!IsEnabled)return;
         int tab=(int)e.Key-(int)Key.D1;
-        if(tab>=0&&tab<tabs.Length)SelectPage(tab);
+        if(tab>=0&&tab<9)SelectPage(tab);
         else switch(e.Key){
             case Key.OemComma:Preferences();break;
             case Key.N:AddConnection();break;
             case Key.L:OpenPreferences(true);break;
+            case Key.B:SelectPage(9);break;
             case Key.D0:ReturnToLive();break;
             case Key.Q:QuitMonitor();break;
             case Key.T:Topmost=!Topmost;break;
@@ -240,7 +241,7 @@ partial class MonitorWindow {
         Hint("Settings","Ctrl + ,");
         if(!demo)Hint("Add connection","Ctrl + N");
         Hint("Language","Ctrl + L");Hint("Switch tabs","Ctrl + 1 … 9");
-        Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
+        Hint("Stress test","Ctrl + B");Hint("Current metrics","Ctrl + 0");Hint("Always on top","Ctrl + T");
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");
         }

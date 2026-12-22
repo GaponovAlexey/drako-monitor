@@ -224,13 +224,24 @@ partial class MonitorWindow {
     }
     Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null,StackPanel breakdown=null){
         bool disk=a=="diskUsed",database=a=="dbSize",space=disk||database;
-        var latest=(DateTime)(samples==null?d:samples.Last())["timestamp"];
+        bool bench=samples==benchSamples;
+        var latest=bench&&samples.Count==0?DateTime.UtcNow:(DateTime)(samples==null?d:samples.Last())["timestamp"];
         int period=samples==null?this.period:5;
         DateTime at(Row r)=>(DateTime)r["timestamp"];
         var data=WindowRows(latest,period,samples).ToList();
-        if(data.Count==0)data.Add(d);
-        double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
-        double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
+        if(samples==null&&archive==null&&benchSamples.Count>0&&(a=="cpu"||a=="ramPct"||a=="rdRate"||a=="rxRate")){
+            var from=at(benchSamples[0]);
+            var to=at(benchSamples.Last());
+            if(to>latest)latest=to;
+            if(to>=latest.AddMinutes(-period)){
+                data=data.Where(r=>at(r)<from||at(r)>to)
+                    .Concat(benchSamples.Where(r=>at(r)>=latest.AddMinutes(-period)&&!double.IsNaN(r.N(a))))
+                    .OrderBy(at).ToList();
+            }
+        }
+        if(data.Count==0)data.Add(bench?new Row{{"timestamp",latest}}:d);
+        double span=Math.Max(bench?1:60,(latest-at(data[0])).TotalSeconds);
+        double pos(Row r)=>bench?(at(r)-at(data[0])).TotalSeconds/span:1-(latest-at(r)).TotalSeconds/span;
         bool gap(int i)=>i==0||(data[i].ContainsKey("compact")?data[i].ContainsKey("gap"):History.Break(data[i-1],data[i]));
         double delta(int i)=>gap(i)?double.NaN:data[i].ContainsKey("compact")?data[i].N(a+"Change"):data[i].N(a)-data[i-1].N(a);
         double low=0,high=1,min=double.PositiveInfinity,max=0,biggest=0;
@@ -239,24 +250,31 @@ partial class MonitorWindow {
             if(double.IsNaN(value))return;
             min=Math.Min(value,min);max=Math.Max(value,max);
         }
-        for(int i=0;i<data.Count;i++){
-            Include(data[i].N(a));if(b!=null)Include(data[i].N(b));
-            if(!space)continue;
-            var change=Math.Abs(delta(i));
-            if(change>biggest){biggest=change;jump=i;}
+        double zoomLow=0,zoomHigh=1,capacity=0,fullHigh=1;
+        bool diskReference=false;
+        void Bounds(){
+            min=double.PositiveInfinity;max=0;
+            for(int i=0;i<data.Count;i++){
+                Include(data[i].N(a));if(b!=null)Include(data[i].N(b));
+                if(!space)continue;
+                var change=Math.Abs(delta(i));
+                if(change>biggest){biggest=change;jump=i;}
+            }
+            if(double.IsInfinity(min))min=0;
+            double floor=space?1048576:cap==100?.01:a=="clients"?1:.01;
+            double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
+            zoomLow=Math.Max(0,min-pad);zoomHigh=max+pad;
+            if(cap==100&&max<=100)zoomHigh=Math.Min(100,zoomHigh);
+            if(a=="clients"){zoomLow=Math.Floor(zoomLow);zoomHigh=Math.Ceiling(zoomHigh);}
+            string limit=space?"disk":a=="clients"?"limit":null;
+            capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
+            diskReference=database&&capacity>0&&max<=capacity;
+            fullHigh=database&&!diskReference?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.25:1;
         }
-        if(double.IsInfinity(min))min=0;
-        double floor=space?1048576:cap==100?.01:a=="clients"?1:.01;
-        double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
-        double zoomLow=Math.Max(0,min-pad),zoomHigh=max+pad;
-        if(cap==100&&max<=100)zoomHigh=Math.Min(100,zoomHigh);
-        if(a=="clients"){zoomLow=Math.Floor(zoomLow);zoomHigh=Math.Ceiling(zoomHigh);}
+        Bounds();
         var lastRow=data.Last();
-        string limit=space?"disk":a=="clients"?"limit":null;
-        double capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
-        bool diskReference=database&&capacity>0&&max<=capacity;
-        double fullHigh=database&&!diskReference?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.25:1;
-        bool full=!zoomed.Contains(a);
+        string scaleKey=bench?"test."+a:a;
+        bool full=!zoomed.Contains(scaleKey);
         bool curved=false;
         string axisValue(double n)=>cap==100&&!full?Num(n," %","0.###"):fmt(n);
         string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):
@@ -269,7 +287,7 @@ partial class MonitorWindow {
         }
         const double top=22,bottom=100;
         var cv=new Canvas{Height=122,Margin=new Thickness(0,4,0,0),Background=Brushes.Transparent,Cursor=Cursors.Cross};
-        string stamp=period>1440?"dd.MM.yy HH:mm":period>=360?"dd.MM  HH:mm":"HH:mm:ss";
+        string stamp=bench?"HH:mm:ss.f":period>1440?"dd.MM.yy HH:mm":period>=360?"dd.MM  HH:mm":"HH:mm:ss";
         var start=T(latest.AddSeconds(-span).ToLocalTime().ToString(stamp),11,Muted);
         var end=T(latest.ToLocalTime().ToString(stamp),11,Muted);
         double width=0;
@@ -298,7 +316,7 @@ partial class MonitorWindow {
         int hovered=-1;
         void inspect(double mouseX,double mouseY){
             hovered=-1;
-            if(width<1)return;
+            if(width<1||(bench&&samples.Count==0))return;
             int left=0,right=data.Count-1;
             while(left<right){
                 int mid=(left+right)/2;
@@ -309,7 +327,7 @@ partial class MonitorWindow {
             // Snap to the marked jump, including when several measurements share a pixel.
             bool onMark=jump>=0&&Math.Abs(mouseX-x(jump))<=5&&Math.Abs(mouseY-y(data[jump].N(a)))<=6;
             if(onMark)i=jump;
-            bool missing=Math.Abs(mouseX-x(i))>Math.Max(1,15*width/span)&&!onMark;
+            bool missing=Math.Abs(mouseX-x(i))>Math.Max(1,(bench?.75:15)*width/span)&&!onMark;
             var r=data[i];
             double px=missing?mouseX:x(i);
             guide.X1=guide.X2=px;
@@ -317,8 +335,9 @@ partial class MonitorWindow {
             point(first,px,missing?double.NaN:r.N(a));
             point(second,px,missing||b==null?double.NaN:r.N(b));
             if(!missing)hovered=i;
-            var when=missing?latest.AddSeconds((Math.Max(0,Math.Min(1,(px-3)/width))-1)*span):at(r);
-            clock.Text=when.ToLocalTime().ToString("dd.MM.yyyy   HH:mm:ss");
+            var when=missing&&bench?at(data[0]).AddSeconds(Math.Max(0,Math.Min(1,(px-3)/width))*span):missing?latest.AddSeconds((Math.Max(0,Math.Min(1,(px-3)/width))-1)*span):at(r);
+            clock.Text=when.ToLocalTime().ToString(bench?"HH:mm:ss.fff":"dd.MM.yyyy   HH:mm:ss");
+            if(bench&&!missing)clock.Text+="   ·   "+(r.S("burst")=="True"?Tr("Bench.burst"):Tr("Bench.clients")+"  "+Num(r.N("clients")));
             value1.Text=missing?Tr("No sample"):name+"   "+fmt(r.N(a))+(disk?"  ·  "+Percent(r.N("diskPct")):"");
             value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree"))+"\n"+Tr("Total")+"   "+SpaceValue(r.N("disk")):
                 database?Tr("Free on system disk")+"   "+Size(r.N("diskFree")):
@@ -395,13 +414,27 @@ partial class MonitorWindow {
                 }
                 draw();
             }
+            if(bench)for(int i=1;i<data.Count;i++){
+                if(data[i].N("clients")>0&&data[i].N("clients")!=data[i-1].N("clients"))
+                    cv.Children.Add(new Line{X1=x(i),X2=x(i),Y1=top,Y2=bottom,Stroke=Paint(Muted),Opacity=.35,StrokeDashArray=new DoubleCollection{3,4}});
+            }
             path(a,color);if(b!=null)path(b,color2);
             if(jump>=0){
                 double px=x(jump),py=y(data[jump].N(a));
                 add(new Polygon{Points=new PointCollection{new Point(5,0),new Point(10,5),new Point(5,10),new Point(0,5)},
                     Fill=Paint(Amber),Stroke=Paint(Surface),StrokeThickness=1},px-5,py-5);
             }
-            if(data.Count<2&&feed.Live&&!space)add(T(Tr("Rates appear after the second sample"),12,Muted),0,45);
+            if(data.Count<2&&feed.Live&&!space&&!bench)add(T(Tr("Rates appear after the second sample"),12,Muted),0,45);
+            if(bench&&!curved&&samples.Count>0){
+                double peak=data.Select(r=>r.N(a)).Where(n=>!double.IsNaN(n)).DefaultIfEmpty(double.NaN).Max();
+                double other=b==null?double.NaN:data.Select(r=>r.N(b)).Where(n=>!double.IsNaN(n)).DefaultIfEmpty(double.NaN).Max();
+                bool secondHigher=!double.IsNaN(other)&&(double.IsNaN(peak)||other>peak);
+                var label=T((b==null?Tr("Peak"):Tr("Peak")+" · "+(secondHigher?name2:name))+"  "+fmt(secondHigher?other:peak),12,secondHigher?color2:color);
+                label.Width=Math.Max(0,width-150);
+                label.TextAlignment=TextAlignment.Right;
+                label.ToolTip=label.Text;
+                add(label,150,0);
+            }
             cv.Children.Add(cursor);
             if(screenshots&&disk&&page==1&&jump>=0)inspect(x(jump),y(data[jump].N(a)));
             else if(cv.IsMouseOver)hover();
@@ -423,7 +456,7 @@ partial class MonitorWindow {
         Button scale=null;
         scale=Btn("",()=>{
             full=!full;
-            SaveScale(a,full);
+            SaveScale(scaleKey,full);
             ShowScale();
             Redraw();
         },selected:true,radius:4);
@@ -442,6 +475,7 @@ partial class MonitorWindow {
         ShowScale();
         if(samples==null)cv.MouseLeftButtonDown+=(s,e)=>{
             hover();if(hovered<0)return;
+            if(data[hovered].S("state")=="sample")return;
             this.inspect=data[hovered];
             Dispatcher.BeginInvoke(new Action(()=>ShowPage(true)));
         };
@@ -458,6 +492,29 @@ partial class MonitorWindow {
                 if(hovered<1||gap(hovered))return;
                 selectedChange=hovered==jump?(DateTime?)null:at(data[hovered]);ShowChange(hovered);
             };
+        }
+        if(bench){
+            legend.Height=38;
+            legend.Orientation=Orientation.Vertical;
+            benchCharts.Add(()=>{
+                data=samples.ToList();
+                if(data.Count==0){
+                    var empty=new Row{{"timestamp",DateTime.UtcNow}};
+                    if(!BenchmarkActive&&d!=null&&a!="aps"&&a!="latency"){
+                        empty[a]=d.N(a);if(b!=null)empty[b]=d.N(b);
+                    }
+                    data.Add(empty);
+                }
+                lastRow=data.Last();
+                latest=at(lastRow);
+                span=Math.Max(16,Math.Ceiling((latest-at(data[0])).TotalSeconds/4)*4);
+                Bounds();
+                ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(lastRow.N(a));
+                if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+name2+"   "+fmt(lastRow.N(b));
+                start.Text=samples.Count==0?"":at(data[0]).ToLocalTime().ToString(stamp);
+                end.Text=samples.Count==0?"":Duration(span);
+                Redraw();
+            });
         }
         var panel=Stack(Pair(heading,scale),legend,cv,foot);
         var description=Tr("Plot."+a);
