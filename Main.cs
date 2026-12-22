@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.45.0.0")]
-[assembly:AssemblyFileVersion("1.45.0.0")]
+[assembly:AssemblyVersion("1.46.0.0")]
+[assembly:AssemblyFileVersion("1.46.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.45";
+        StartAppearance();Title="Drako Monitor   ·   1.46";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -425,7 +425,7 @@ partial class MonitorWindow : Window {
         if(reuse)next["tables"]=latestRow["tables"];
         if(first){tableSearch="";tablePage=0;}
         if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
-        Calculate(next,first?null:latestRow);Signal(next,first);
+        Calculate(next,first?null:latestRow);
         fresh=false;
         var stamp=(DateTime)next["timestamp"];
         if(first||!(next.N("dt")>0&&next.N("dt")<26))next["gap"]=true;
@@ -460,14 +460,7 @@ partial class MonitorWindow : Window {
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"minutes",Tr("Server history")},{"indexes",Tr("Indexes without scans")},{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
         foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add((Tr("No data •")+" ")+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
-        if(next.N("diskPct")>=90)alerts.Add(Tr("Low disk space"));
-        if(next.N("ramPct")>=95)alerts.Add(Tr("Less than 5% memory available"));
-        if(next.N("connPct")>=85)alerts.Add(Tr("At least 85% of connections in use"));
-        if(next.N("waiting")>0)alerts.Add(Tr("Waiting for a lock"));
-        if(next.N("error")>0)alerts.Add((Tr("5xx errors this interval •")+" ")+next.S("error"));
-        if(next.N("archiveBad")==1)alerts.Add(Tr("WAL archive error"));
-        if(next.S("backupResult")!=""&&next.S("backupResult")!="success")alerts.Add(Tr("Check your backups"));
-        if(new[]{"nginx","postgres","backup"}.Any(k=>next.S(k)!=""&&next.S(k)!="active"))alerts.Add(Tr("Service stopped"));
+        Signal(next,first,alerts);
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));

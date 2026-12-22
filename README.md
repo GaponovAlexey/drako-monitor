@@ -95,7 +95,13 @@ On SSH connection, days arrive newest first, one per live sample. Leave the app 
 
 ### Reading the insights
 
-Select a chart point for the nearby metrics. Overview combines threshold warnings, an approximate disk runway after six hours of observations and recent events. Simultaneous events do not establish cause. Tray alerts require three consecutive samples and are limited to once per hour per profile and warning during a session. Other servers added with **Watch** have independent SSH sessions and numeric history. Watches last until removed, disconnected or the app exits.
+Select a chart point for the nearby metrics. Overview scores the selected server from 100 down to zero. Each finding shows its deduction and a suggested check. Missing CPU, memory or disk utilization hides the score. Optional metrics only contribute when available. A busy process is a lead, not proof of cause. Process CPU is per core.
+
+CPU, memory, disk wait, database connection usage and API latency use the median of at least 20 sampled minutes in the preceding hour, excluding the latest five minutes. Unusual increases must clear both a minimum threshold and five median absolute deviations. Fixed limits work during warm-up. The active window shows issues immediately. Background Windows alerts require three consecutive live samples and are limited to once per hour per profile and issue during a session.
+
+Disk estimates use up to 24 hours of history, at least 12 populated half-hour buckets spanning six hours, and the median growth rate between buckets at least three hours apart. The estimate assumes that growth continues. A flat or falling trend has no exhaustion date.
+
+Other servers added with **Watch** have independent SSH sessions and numeric history. Watches last until removed, disconnected or the app exits.
 
 **Reliability** compares local hourly averages using available samples, including partial days. Empty hours are unknown. APT uses the local package lists. TLS shows the earliest expiry of local Let's Encrypt full chains. Remembered ports are a comparison baseline for listeners, not a public reachability test. The schematic map uses approximate exit locations from the server's local GeoIP database. Backup information uses pgBackRest with a matching stanza. The reported database size is before compression. Repository status and WAL statistics cannot verify a restore.
 

@@ -50,50 +50,6 @@ partial class MonitorWindow {
         }
         return panel;
     }
-    static string WarningFor(Row r){
-        if(r.N("archiveBad")==1)return Tr("WAL archive error");
-        if(r.N("repoStatus")>0||r.N("copies")==0||UnixNow-r.N("copyAt")>172800)return Tr("Check your backups");
-        if(r.N("diskPct")>=90)return Tr("Low disk space");
-        if(r.N("ramPct")>=95)return Tr("Less than 5% memory available");
-        if(r.N("connPct")>=85)return Tr("At least 85% of connections in use");
-        if(r.N("cpu")>=90)return Tr("CPU above 90%");
-        if(r.N("error")>0)return "HTTP 5xx";
-        if(r.N("waiting")>0)return Tr("Waiting for a lock");
-        return "";
-    }
-    readonly Dictionary<string,DateTime> notified=new Dictionary<string,DateTime>();
-    string previousSignal="";
-    int repeats;
-    void Signal(Row r,bool first){
-        if(demo)return;
-        var msg=WarningFor(r);
-        repeats=first||previousSignal!=msg?1:repeats+1;previousSignal=msg;
-        if(msg==""||repeats!=3||!tray.Visible)return;
-        string id=profile.LocalId+"|"+msg;
-        if(notified.TryGetValue(id,out var last)&&DateTime.UtcNow-last<TimeSpan.FromHours(1))return;
-        notified[id]=DateTime.UtcNow;
-        tray.ShowBalloonTip(6000,"Drako Monitor · "+(profile.Label!=""?profile.Label:profile.Host),msg,System.Windows.Forms.ToolTipIcon.Warning);
-    }
-    UIElement SummaryLine(){
-        string msg=WarningFor(d);
-        var rows=archive??history;
-        var end=Stamp(d);
-        var past=rows.Where(x=>Stamp(x)>=end.AddMinutes(-60)&&Stamp(x)<end.AddMinutes(-5)).ToArray();
-        var avg=Mean(past,"cpu");
-        if(msg==""&&past.Length>=20&&N("cpu")>Math.Max(50,avg+30))msg="CPU  "+Percent(avg)+" → "+Percent(N("cpu"));
-        string advice=Tr("No threshold exceeded");
-        if(!d.ContainsKey("time")&&msg=="")advice=Tr("At this time")+"   "+end.ToLocalTime().ToString("dd.MM HH:mm");
-        if(msg!="")advice=msg+"   ·   "+(N("diskPct")>=90?Tr("Check disk operations"):msg.StartsWith("CPU")||N("cpu")>=90||N("ramPct")>=95?Tr("Review processes"):Tr("Review events"));
-        var start=rows.Where(x=>Stamp(x)<=end.AddHours(-6)&&x.N("diskUsed")>=0).Take(10).ToList();
-        string forecast="—";
-        if(start.Count>=3&&rows.Count>100){
-            double hours=(end-Stamp(start[0])).TotalHours;
-            double growth=(Mean(rows.Skip(Math.Max(0,rows.Count-10)),"diskUsed")-Mean(start,"diskUsed"))*24/hours;
-            if(growth>0&&N("diskFree")>0)forecast=SignedSize(growth)+" / "+Tr("d")+"  ·  ≈ "+Num(N("diskFree")/growth," "+Tr("d"),"N1");
-        }
-        return Card(Pair(WrapText(advice,15,msg==""?Teal:Amber,true),T(Tr("Disk trend")+"   "+forecast,14,Muted)));
-    }
-    static double Mean(IEnumerable<Row> rows,string k)=>rows.Select(r=>r.N(k)).Where(x=>!double.IsNaN(x)).DefaultIfEmpty(double.NaN).Average();
     Row inspect;
     UIElement Moment(){
         var p=Stack();var r=inspect;if(r==null)return p;
@@ -109,10 +65,11 @@ partial class MonitorWindow {
         if(cache!=null)foreach(var e in cache.Operations(begin,end))events.Add(Tuple.Create(e.Time.ToUniversalTime(),Tr(operationLabels[e.Kind])));
         foreach(var e in d.Rows("logins").Where(x=>x.N("at")>0&&x.N("at")<=UnixNow))
             events.Add(Tuple.Create(DateTimeOffset.FromUnixTimeSeconds((long)e.N("at")).UtcDateTime,"SSH · "+e.S("user")));
-        Row prev=null;
+        Row prev=null;string lastId=null;
         foreach(var r in archive??history){
-            var warning=WarningFor(r);
-            if(warning!=""&&(prev==null||WarningFor(prev)!=warning))events.Add(Tuple.Create(Stamp(r),warning));
+            var warning=Findings(r,null).FirstOrDefault();
+            if(warning!=null&&lastId!=warning.Id)events.Add(Tuple.Create(Stamp(r),warning.Title));
+            lastId=warning?.Id;
             if(prev!=null&&r.N("up")<prev.N("up"))events.Add(Tuple.Create(Stamp(r),Tr("Restart")));
             prev=r;
         }
