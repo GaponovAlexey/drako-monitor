@@ -32,10 +32,24 @@ partial class MonitorWindow {
         }
     }
     UIElement Capacity()=>Columns(4,
-        Gauge(Tr("CPU"),Percent(N("cpu")),Blue,N("cpu"),Tr("Logical cores"),V("cores"),Tr("Load, 1 min"),F("load1"),Tr("I/O wait"),Percent(N("cpuWait"))),
-        Gauge(Tr("Memory"),Percent(N("ramPct")),Violet,N("ramPct"),Tr("Total"),B("ram"),Tr("Used"),B("busyRam"),Tr("Available"),B("avail")),
-        Gauge(Tr("System disk"),Percent(N("diskPct")),Teal,N("diskPct"),Tr("Total"),B("disk"),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree")),
-        Gauge(Tr("PostgreSQL database"),B("dbSize"),Blue,N("connPct"),Tr("Tables"),V("tablesN"),Tr("Sessions / max"),V("clusterClients")+" / "+V("limit"),Tr("Active sessions"),V("active")));
+        Gauge(Tr("CPU"),Percent(N("cpu")),Blue,N("cpu"),0,null,Tr("Logical cores"),V("cores"),Tr("Load, 1 min"),F("load1"),Tr("I/O wait"),Percent(N("cpuWait"))),
+        Gauge(Tr("Memory"),Percent(N("ramPct")),Violet,N("ramPct"),0,null,Tr("Total"),B("ram"),Tr("Used"),B("busyRam"),Tr("Available"),B("avail")),
+        Gauge(Tr("System disk"),Percent(N("diskPct")),Teal,N("diskPct"),0,null,Tr("Total"),B("disk"),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree")),
+        DatabaseGauge());
+    Border DatabaseGauge(){
+        var first=WindowRows(Stamp(d),period).FirstOrDefault(r=>r.N("dbSize")>=0);
+        double change=N("dbSize")-first.N("dbSize");
+        Border badge=null;
+        if(!double.IsNaN(change)&&Stamp(first)<Stamp(d)){
+            var label=T("Δ  "+SignedSize(change),12,Violet,true);
+            label.MaxWidth=123;
+            badge=new Border{Child=label,Background=Paint("#F0EAFF"),CornerRadius=new CornerRadius(6),
+                Padding=new Thickness(7,3,7,3),VerticalAlignment=VerticalAlignment.Center,
+                ToolTip=Tr("Period change")+"   "+SignedSize(change)+"   ·   "+Duration((Stamp(d)-Stamp(first)).TotalSeconds)};
+        }
+        return Gauge(Tr("PostgreSQL database"),B("dbSize"),Violet,N("connPct"),3,badge,
+            Tr("Tables"),V("tablesN"),Tr("Active sessions"),V("active"),Tr("Sessions / max"),V("clusterClients")+" / "+V("limit"));
+    }
     Border Cpu()=>Plot((Tr("CPU   ·   cores")+"  ")+V("cores"),"cpu",Tr("Used"),Blue,Percent,"cpuWait",Tr("I/O wait"),Amber,100);
     Border Network()=>Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet);
     Border Space()=>Plot(Tr("Disk space"),"diskUsed",Tr("Used"),Teal,SpaceValue);

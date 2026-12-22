@@ -64,17 +64,19 @@ partial class MonitorWindow {
         var p=Stack(Heading(title,null,13),v,WrapText(sub,12));
         return Card(p);
     }
-    static Border Gauge(string title,string headline,string color,double pct,params string[] pairs){
-        var p=Stack(Heading(title,null,13),T(headline,24,color,true));
+    static Border Gauge(string title,string headline,string color,double pct,int railAfter,UIElement badge,params string[] pairs){
+        var valueText=T(headline,24,color,true);
+        var p=Stack(Heading(title,null,13),badge==null?(UIElement)valueText:Pair(valueText,badge));
         var rail=new Grid{Height=5,Margin=new Thickness(0,7,0,4)};
         double value=double.IsNaN(pct)?0:Math.Max(0,Math.Min(100,pct));
         rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(value,GridUnitType.Star)});
         rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(100-value,GridUnitType.Star)});
         var track=new Border{CornerRadius=new CornerRadius(3),Background=Paint("#EAF0F5")};Grid.SetColumnSpan(track,2);
         rail.Children.Add(track);rail.Children.Add(new Border{CornerRadius=new CornerRadius(3),Background=Paint(pct>=90?Amber:color)});
-        p.Children.Add(rail);
+        if(railAfter==0)p.Children.Add(rail);
         for(int i=0;i<pairs.Length;i+=2){
             var row=Pair(WrapText(pairs[i]+" ",12),T(pairs[i+1],12,Ink,true));row.Margin=new Thickness(0,3,0,0);p.Children.Add(row);
+            if(railAfter==i/2+1)p.Children.Add(rail);
         }
         return Card(p);
     }
@@ -198,13 +200,23 @@ partial class MonitorWindow {
         }catch(System.IO.IOException){Note(Tr("Could not save scale."));}
         catch(UnauthorizedAccessException){Note(Tr("Could not save scale."));}
     }
+    IEnumerable<Row> WindowRows(DateTime latest,int minutes,List<Row> samples=null){
+        var source=samples??(archive==null&&minutes>1440?older.Concat(history):archive??history);
+        var span=TimeSpan.FromMinutes(minutes);
+        return source.Where(r=>Stamp(r)<=latest&&latest-Stamp(r)<=span);
+    }
+    // A rounded axis with breathing room, independent of the host disk and any quota.
+    static double DatabaseAxis(double peak){
+        double target=Math.Max(1048576,peak*1.30);
+        double step=Math.Pow(2,Math.Floor(Math.Log(target,2))-2);
+        return Math.Ceiling(target/step)*step;
+    }
     Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null,StackPanel breakdown=null){
-        bool disk=a=="diskUsed",space=disk||a=="dbSize";
+        bool disk=a=="diskUsed",database=a=="dbSize",space=disk||database;
         var latest=(DateTime)(samples==null?d:samples.Last())["timestamp"];
         int period=samples==null?this.period:5;
         DateTime at(Row r)=>(DateTime)r["timestamp"];
-        var source=samples??(archive==null&&period>1440?older.Concat(history):archive??history);
-        var data=source.Where(r=>at(r)<=latest && latest-at(r)<=TimeSpan.FromMinutes(period)).ToList();
+        var data=WindowRows(latest,period,samples).ToList();
         if(data.Count==0)data.Add(d);
         double span=Math.Max(60,(latest-at(data[0])).TotalSeconds);
         double pos(Row r)=>1-(latest-at(r)).TotalSeconds/span;
@@ -229,7 +241,7 @@ partial class MonitorWindow {
         var lastRow=data.Last();
         string limit=disk?"disk":a=="clients"?"limit":null;
         double capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
-        double fullHigh=capacity>0?Math.Max(capacity,max):max>0?max*1.04:1;
+        double fullHigh=database?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.04:1;
         bool full=!zoomed.Contains(a);
         string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):"");
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
@@ -289,6 +301,7 @@ partial class MonitorWindow {
             clock.Text=when.ToLocalTime().ToString("dd.MM.yyyy   HH:mm:ss");
             value1.Text=missing?Tr("No sample"):name+"   "+fmt(r.N(a))+(disk?"  ·  "+Percent(r.N("diskPct")):"");
             value2.Text=missing?"":disk?Tr("Available")+"   "+SpaceValue(r.N("diskFree"))+"\n"+Tr("Total")+"   "+SpaceValue(r.N("disk")):
+                database?Tr("Free on system disk")+"   "+Size(r.N("diskFree")):
                 b!=null?name2+"   "+fmt(r.N(b)):a=="ramPct"?Tr("Used")+"   "+Size(r.N("busyRam")):"";
             value2.Visibility=value2.Text==""?Visibility.Collapsed:Visibility.Visible;
             double diff=space&&!missing?delta(i):double.NaN;
@@ -312,7 +325,18 @@ partial class MonitorWindow {
                 double lineY=top+(bottom-top)*i/2;
                 cv.Children.Add(new Line{X1=3,X2=width+3,Y1=lineY,Y2=lineY,Stroke=Paint("#E8EEF5"),StrokeThickness=1});
             }
-            add(T(entire&&space?Size(high):fmt(high),11,Muted),0,0);
+            if(database){
+                var axis=T(Tr("Chart scale")+"  "+(entire?Size(high):fmt(high)),11,Muted);
+                axis.ToolTip=Tr("Chart scale help");
+                axis.Measure(new Size(double.PositiveInfinity,22));
+                axis.Width=Math.Min(width,axis.DesiredSize.Width);
+                add(axis,0,0);
+                var available=T(Tr("Free on system disk")+"  "+Size(lastRow.N("diskFree")),11,Muted);
+                available.ToolTip=available.Text;
+                available.Width=Math.Max(0,width-axis.Width-8);
+                available.TextAlignment=TextAlignment.Right;
+                add(available,axis.Width+8,0);
+            }else add(T(entire&&space?Size(high):fmt(high),11,Muted),0,0);
             if(disk){
                 var free=T(Tr("Available")+"  "+Size(lastRow.N("diskFree"))+" "+Tr("of")+" "+Size(lastRow.N("disk")),11,Muted);
                 free.Width=Math.Max(0,width-115);free.TextAlignment=TextAlignment.Right;free.ToolTip=free.Text;
