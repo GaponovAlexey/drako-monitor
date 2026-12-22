@@ -110,7 +110,7 @@ partial class MonitorWindow {
             case "CPU":case "Processes":return "cpu";
             case "Physical memory":case "Memory":case "Memory and network":case "PostgreSQL cache":return "ram";
             case "Disk space":case "Disk I/O":case "Disk operations":case "System disk":case "Disk":return "disk";
-            case "PostgreSQL database":case "Database size":case "PostgreSQL cluster":case "PostgreSQL":return "PostgreSQL";
+            case "PostgreSQL database":case "Block reads":case "Database size":case "PostgreSQL cluster":case "PostgreSQL":return "PostgreSQL";
             case "WAL and temporary files":case "Backups":case "Vacuum queue":return "archive";
             case "Network":case "Reads and writes":case "Database connections":return "network";
             case "Average time":case "Last interval":return "clock";

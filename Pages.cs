@@ -184,7 +184,7 @@ partial class MonitorWindow {
     UIElement CacheDetails(){
         var items=Stack(Columns(2,
             Plot(Tr("Cache hits"),"intervalCache",Tr("PostgreSQL cache"),Teal,Percent,cap:100),
-            Plot(Tr("Reads and writes"),"hitsRate",Tr("Cached blocks"),Teal,Rate,"readsRate",Tr("Blocks read"),Amber)));
+            Plot(Tr("Block reads"),"hitsRate",Tr("Cached blocks"),Teal,Rate,"readsRate",Tr("Blocks read"),Amber)));
         bool sessions=!double.IsNaN(N("authChecks"));
         items.Children.Insert(0,Columns(3,
             Metric(Tr("Shared buffers"),B("buffers"),Tr("PostgreSQL cluster"),Blue),

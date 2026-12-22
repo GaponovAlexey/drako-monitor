@@ -245,15 +245,19 @@ partial class MonitorWindow {
             if(change>biggest){biggest=change;jump=i;}
         }
         if(double.IsInfinity(min))min=0;
-        double floor=space?1048576:cap==100?.1:.01;
+        double floor=space?1048576:cap==100?.01:a=="clients"?1:.01;
         double pad=Math.Max(floor,Math.Max((max-min)*.16,max*.00001));
         double zoomLow=Math.Max(0,min-pad),zoomHigh=max+pad;
+        if(cap==100&&max<=100)zoomHigh=Math.Min(100,zoomHigh);
+        if(a=="clients"){zoomLow=Math.Floor(zoomLow);zoomHigh=Math.Ceiling(zoomHigh);}
         var lastRow=data.Last();
         string limit=space?"disk":a=="clients"?"limit":null;
         double capacity=limit==null?cap:data.Select(r=>r.N(limit)).Where(v=>v>0).DefaultIfEmpty(0).Max();
         bool diskReference=database&&capacity>0&&max<=capacity;
         double fullHigh=database&&!diskReference?DatabaseAxis(max):capacity>0?Math.Max(capacity,max):max>0?max*1.25:1;
         bool full=!zoomed.Contains(a);
+        bool curved=false;
+        string axisValue(double n)=>cap==100&&!full?Num(n," %","0.###"):fmt(n);
         string legendText=fmt(lastRow.N(a))+(disk?"  ·  "+Percent(lastRow.N("diskPct")):
             diskReference?"  ·  "+Percent(Pct(lastRow.N(a),lastRow.N("disk"))):"");
         var legend=new WrapPanel{Children={T("●  "+name+"   "+legendText+"     ",12,color,true)}};
@@ -269,7 +273,10 @@ partial class MonitorWindow {
         var end=T(latest.ToLocalTime().ToString(stamp),11,Muted);
         double width=0;
         double x(int i)=>3+width*pos(data[i]);
-        double y(double n)=>bottom-Math.Max(0,Math.Min(1,(n-low)/(high-low)))*(bottom-top);
+        double y(double n){
+            var relative=Math.Max(0,Math.Min(1,(n-low)/(high-low)));
+            return bottom-(curved?Math.Sqrt(relative):relative)*(bottom-top);
+        }
         var guide=new Line{Y1=top-4,Y2=bottom+4,Stroke=Paint("#849BB1"),StrokeThickness=1,StrokeDashArray=new DoubleCollection{3,3}};
         var cursor=new Canvas{IsHitTestVisible=false,Visibility=Visibility.Hidden};
         cursor.Children.Add(guide);
@@ -329,6 +336,7 @@ partial class MonitorWindow {
             bool entire=full;
             low=entire?0:zoomLow;
             high=entire?fullHigh:zoomHigh;
+            curved=!entire&&low==0&&max>0&&!space&&cap==0&&a!="clients";
             cursor.Visibility=Visibility.Hidden;
             cv.Children.Clear();width=cv.ActualWidth-6;
             if(width<4)return;
@@ -348,13 +356,24 @@ partial class MonitorWindow {
                 available.Width=Math.Max(0,width-axis.Width-8);
                 available.TextAlignment=TextAlignment.Right;
                 add(available,axis.Width+8,0);
-            }else add(T((capacity<=0?Tr("Chart scale")+"  ":"")+(entire&&space?Size(high):fmt(high)),11,Muted),0,0);
+            }else{
+                var upper=T((capacity<=0?Tr("Chart scale")+"  ":"")+(entire&&space?Size(high):axisValue(high)),11,Muted);
+                add(upper,0,0);
+                if(curved){
+                    upper.Measure(new Size(double.PositiveInfinity,22));
+                    var label=T(Tr("Root scale"),12,Teal);
+                    label.Width=Math.Max(0,width-upper.DesiredSize.Width-6);
+                    label.TextAlignment=TextAlignment.Right;
+                    label.ToolTip=Tr("Range help");
+                    add(label,upper.DesiredSize.Width+6,0);
+                }
+            }
             if(disk){
                 var free=T(Tr("Available")+"  "+Size(lastRow.N("diskFree"))+" "+Tr("of")+" "+Size(lastRow.N("disk")),11,Muted);
                 free.Width=Math.Max(0,width-115);free.TextAlignment=TextAlignment.Right;free.ToolTip=free.Text;
                 add(free,115,0);
             }
-            if(space||low>0)add(T(entire?"0":fmt(low),11,Muted),0,bottom+2);
+            add(T(low==0?"0":axisValue(low),11,Muted),0,bottom+2);
             void path(string key,string col){
                 var points=new PointCollection();
                 void draw(){
@@ -414,7 +433,9 @@ partial class MonitorWindow {
         void ShowScale(){
             zero.Visibility=full?Visibility.Visible:Visibility.Hidden;
             auto.Visibility=full?Visibility.Hidden:Visibility.Visible;
-            scale.ToolTip=full?Tr("Zoom in on changes"):Tr("Start scale at zero");
+            scale.ToolTip=(full?Tr("Zoom in on changes"):Tr("Start scale at zero"))+"\n"+Tr("Range help");
+            ToolTipService.SetInitialShowDelay(scale,300);
+            scale.Background=Paint(full?"#F5F8FB":"#D9F4ED");
             System.Windows.Automation.AutomationProperties.SetName(scale,(full?zero:auto).Text+" · "+title);
         }
         ShowScale();
@@ -437,6 +458,13 @@ partial class MonitorWindow {
                 selectedChange=hovered==jump?(DateTime?)null:at(data[hovered]);ShowChange(hovered);
             };
         }
-        return Card(Stack(Pair(heading,scale),legend,cv,foot));
+        var panel=Stack(Pair(heading,scale),legend,cv,foot);
+        var description=Tr("Plot."+a);
+        if(description!="Plot."+a){
+            var explanation=WrapText(description,12,Muted);
+            explanation.Margin=new Thickness(0,7,0,0);
+            panel.Children.Add(explanation);
+        }
+        return Card(panel);
     }
 }
