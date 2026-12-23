@@ -877,3 +877,5 @@ Ops.timeout	Request timed out. Refresh to check current state.	Время ожи
 Ops.limit	Showing the first 500 containers	Показаны первые 500 контейнеров	Показано перші 500 контейнерів	Pierwsze 500 kontenerów	Primeros 500 contenedores	Erste 500 Container	500 premiers conteneurs	Primeiros 500 contêineres	Primi 500 container	显示前 500 个容器
 Ops.errors	Errors	Ошибки	Помилки	Błędy	Errores	Fehler	Erreurs	Erros	Errori	错误
 Ops.warnings	Warnings	Предупреждения	Попередження	Ostrzeżenia	Avisos	Warnungen	Avertissements	Avisos	Avvisi	警告
+Ops.scheme	Terminal colors	Цвета терминала	Кольори термінала	Kolory terminala	Colores del terminal	Terminalfarben	Couleurs du terminal	Cores do terminal	Colori del terminale	终端配色
+Ops.saveFail	Could not save terminal settings	Не удалось сохранить настройки терминала	Не вдалося зберегти налаштування термінала	Nie zapisano ustawień terminala	No se pudo guardar la configuración	Terminaleinstellungen nicht gespeichert	Échec de l’enregistrement	Erro ao salvar as configurações	Impossibile salvare le impostazioni	无法保存终端设置

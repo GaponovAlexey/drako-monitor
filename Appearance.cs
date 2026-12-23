@@ -105,6 +105,7 @@ partial class MonitorWindow {
             }catch(InvalidOperationException){}catch(ArgumentException){}catch(OutOfMemoryException){}
         }
         active=skins[id];
+        UpdateConsole();
         foreach(var pair in tones.ToArray())pair.Value.Color=Tone(active.Resolve(pair.Key));
     }
     static readonly string[] modes={"Fixed theme","Follow Windows","Schedule"};

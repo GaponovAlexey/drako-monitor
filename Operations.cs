@@ -20,38 +20,20 @@ partial class MonitorWindow {
     Row[] machines,journal;
     Process shell;
     string commandMarker,commandDraft="",shellStatus="";
-    TextBox shellView,logView;
+    RichTextBox shellView,logView;
     readonly StringBuilder shellBuffer=new StringBuilder(),logBuffer=new StringBuilder();
     bool OpsReady=>!demo&&feed.Live&&!feed.Stopping&&!fresh;
     void ResetOperations(){
         opsSession++;opsBusy=false;showContainers=false;
         feed?.Unfollow();CloseShell();
         machines=null;journal=null;operation=target=logName=opsError=logSearch=containerSearch=commandDraft=shellStatus="";
-        shellView=logView=null;shellBuffer.Clear();logBuffer.Clear();
+        shellView=logView=null;consoleInput=null;schemeButton=null;schemePopup=null;shellBuffer.Clear();logBuffer.Clear();
     }
     void RedrawOps(){
         if(page>=10&&IsVisible)ShowPage(false);
     }
-    static TextBox ConsoleBox(string text,double height){
-        var field=new TextBox{Text=text,IsReadOnly=true,IsUndoEnabled=false,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,
-            FontFamily=new FontFamily("Cascadia Mono, Consolas"),FontSize=15,Foreground=Paint(Ink),Background=Brushes.Transparent,
-            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
-            BorderThickness=new Thickness(0),Height=height,Padding=new Thickness(0)};
-
-        return field;
-    }
     static Border Screen(UIElement content)=>new Border{Background=Paint(Bg),CornerRadius=new CornerRadius(10),
         Margin=new Thickness(0,12,0,10),Padding=new Thickness(14,12,12,12),Child=content};
-    static void AppendOutput(StringBuilder buffer,TextBox view,string text){
-        text=text.Replace("\0","").Replace("\u001b","").Replace("\r\n","\n").Replace('\r','\n');
-        buffer.Append(text);
-        bool trim=buffer.Length>128000;
-        if(trim)buffer.Remove(0,buffer.Length-96000);
-        if(view==null||!view.IsVisible)return;
-        bool atEnd=view.VerticalOffset+view.ViewportHeight>=view.ExtentHeight-3;
-        if(trim)view.Text=buffer.ToString();else view.AppendText(text);
-        if(atEnd)view.ScrollToEnd();
-    }
     void CloseShell(){
         var old=shell;shell=null;commandMarker=null;
         if(old==null)return;
@@ -123,9 +105,10 @@ partial class MonitorWindow {
     }
     UIElement TerminalPanel(){
         bool busy=commandMarker!=null;
-        var field=Entry(new TextBox{Text=commandDraft,MaxLength=8192,IsUndoEnabled=false,IsEnabled=OpsReady&&!busy,
+        var field=consoleInput=Entry(new TextBox{Text=commandDraft,MaxLength=8192,IsUndoEnabled=false,IsEnabled=OpsReady&&!busy,
             FontFamily=new FontFamily("Cascadia Mono, Consolas"),ToolTip=Tr("Ops.enter")});
         System.Windows.Automation.AutomationProperties.SetName(field,Tr("Ops.enter"));
+        field.FontSize=consoleSize;field.PreviewMouseWheel+=ConsoleWheel;
         var run=Btn(Tr("Ops.run"),RunShell,true,true);
         run.IsEnabled=field.IsEnabled&&!string.IsNullOrWhiteSpace(commandDraft);
         field.TextChanged+=(s,e)=>{commandDraft=field.Text;run.IsEnabled=field.IsEnabled&&!string.IsNullOrWhiteSpace(commandDraft);};
@@ -133,9 +116,11 @@ partial class MonitorWindow {
         var stop=Btn(Tr("Ops.end"),()=>{CloseShell();shellStatus=Tr("Ops.closed");RedrawOps();});
         stop.IsEnabled=shell!=null;
         var full=Btn(Tr("Ops.full"),InteractiveShell);full.IsEnabled=OpsReady;
-        var clear=Btn(Tr("Ops.clear"),()=>{shellBuffer.Clear();shellView.Clear();});
+        var clear=Btn(Tr("Ops.clear"),()=>{shellBuffer.Clear();WriteConsole(shellView,"",true);});
         var logs=Btn(Tr("Ops.logs"),()=>{showContainers=!showContainers;if(showContainers)ReadMachines();RedrawOps();},showContainers);
-        var head=Pair(Heading("SSH   ·   "+(demo?"atlas.example":profile.Host),"Ops.shell",16),Line(logs,full,clear,stop));
+        var title=Heading("SSH   ·   "+(demo?"atlas.example":profile.Host),"Ops.shell",16);
+        var actions=Line(SchemePicker(),logs,full,clear,stop);
+        UIElement head=ActualWidth<1160?Stack(title,actions):Pair(title,actions);
         var panel=Stack(head);
         if(showContainers){
             var choices=new WrapPanel{Margin=new Thickness(0,10,0,0)};
@@ -154,7 +139,7 @@ partial class MonitorWindow {
             tip.IsEnabled=!busy&&OpsReady;tips.Children.Add(tip);
         }
         shellView=ConsoleBox(shellBuffer.Length>0?shellBuffer.ToString():demo?"$ uptime\n 14:30:00 up 3 days,  4:22,  load average: 0.41, 0.32, 0.28\n\n$ df -h /\nFilesystem    Size   Used   Avail   Use%   Mounted on\n/dev/vda1     160G    52G    106G    33%   /":"",Math.Max(210,ActualHeight-490));
-        shellView.Loaded+=(s,e)=>((TextBox)s).ScrollToEnd();
+        UpdateConsole();
         panel.Children.Add(tips);
         panel.Children.Add(Screen(Stack(T(shellStatus==""?Tr("Ops.enter"):shellStatus,13,busy?Amber:Teal,true),shellView)));
         if(!busy&&shell!=null&&IsActive)field.Loaded+=(s,e)=>{if(IsActive&&page==10&&field.IsVisible)field.Focus();};
@@ -209,8 +194,9 @@ partial class MonitorWindow {
     UIElement LogScreen(){
         var end=Btn(Tr("Ops.stopLogs"),()=>{StopLogs();RedrawOps();},true);
         logView=ConsoleBox(logBuffer.ToString(),Math.Max(220,ActualHeight-445));
-        logView.Loaded+=(s,e)=>((TextBox)s).ScrollToEnd();
-        return Screen(Stack(Pair(Heading(logName+"   ·   "+Tr("Ops.tail"),"Docker",14),end),logView));
+        UIElement controls=page==12?Line(SchemePicker(),end):end;
+        UpdateConsole();
+        return Screen(Stack(Pair(Heading(logName+"   ·   "+Tr("Ops.tail"),"Docker",14),controls),logView));
     }
     static TextBox SearchField(string value,Action<string> changed){
         var field=Entry(new TextBox{Text=value,Width=240,MaxLength=120,ToolTip=Tr("Search")});

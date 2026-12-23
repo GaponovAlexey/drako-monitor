@@ -22,6 +22,7 @@ partial class MonitorWindow {
         Menu();ShowPage(true);
     }
     void ShortcutKey(object sender,KeyEventArgs e){
+        if(ConsoleKey(e)){e.Handled=true;return;}
         if(blockPicker!=null||Keyboard.Modifiers!=ModifierKeys.Control||e.IsRepeat||!IsEnabled)return;
         int tab=(int)e.Key-(int)Key.D1;
         if(tab>=0&&tab<9)SelectPage(tab);

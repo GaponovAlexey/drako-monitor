@@ -234,11 +234,12 @@ On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
 
-## Server tools (1.78 preview)
+## Server tools (1.79 preview)
 
 Three tabs follow Stress test in the development build. The stable 1.74 download does not include them.
 
 - **Terminal** — Choose the container logs button and select a running container. The viewer loads its last 100 lines and follows new output. Stop viewing or switch tabs to end the stream. The container keeps running. For commands, type a line and press Enter. The first command opens a separate SSH shell that keeps the working directory between commands. End the session to close it. Use interactive SSH for prompts and full-screen programs. That console opens separately.
+  The palette menu above the terminal offers three schemes per app theme. It also colors Docker output. Monitor remembers each theme’s choice locally. Use Ctrl with +, − or the mouse wheel to change text size, and Ctrl+0 to reset it. The separate SSH window uses its own settings.
 - **Error log** — Select one hour, one day or seven days. Search the latest 200 visible system journal entries at warning severity or higher, filter by severity and refresh on demand. Times are UTC. Each message is limited to 2,048 characters.
 - **Docker** — Search by name or image, filter running containers and open their logs. Start, stop and restart require confirmation for the selected container and host. Stopping or restarting a service interrupts its users.
 
