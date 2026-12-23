@@ -841,8 +841,8 @@ def benchmark(command):
     if bench_proc is not None and bench_proc.poll() is None:
         send_packet({"bench":{"state":"busy"}})
         return
-    match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?)",command)
-    if not match or sum(map(int,match.groups()[1:]))!=100:
+    match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?) (12|20|40|60|120)",command)
+    if not match or sum(map(int,match.groups()[1:4]))!=100:
         send_packet({"bench":{"state":"failed"}})
         return
     folder=bench_tools()

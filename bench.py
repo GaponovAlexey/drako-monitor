@@ -65,7 +65,7 @@ def run(binary, *args, limit=10, progress=None):
                         tick=time.monotonic()+.1
             if code or cancel.is_set():
                 raise RuntimeError()
-        except subprocess.TimeoutExpired:
+        except BaseException:
             p.kill()
             p.wait()
             raise
@@ -82,6 +82,7 @@ ANALYZE task;
 """
 burst_size=int(sys.argv[2])
 weights=tuple(map(int,sys.argv[3:6]))
+stage_seconds=int(sys.argv[6])//4
 scripts = [
     "SELECT id,title,done FROM task WHERE owner_id=:uid ORDER BY touched DESC LIMIT 20;",
     "SELECT id,title FROM task WHERE owner_id=:uid AND title ILIKE '%ab%' LIMIT 10;",
@@ -107,6 +108,8 @@ def stage(clients, burst=False):
     def collect():
         nonlocal queries,start,end
         # Chart execution time consistently. Only the burst report includes queueing.
+        if shutil.disk_usage(".").free < 1024**3:
+            raise RuntimeError("Insufficient free space")
         values=[]
         before=queries
         window_start=None
@@ -133,9 +136,9 @@ def stage(clients, burst=False):
                      latency=values[(len(values)*95-1)//100]/1000)
         elif not values:
             snapshot(clients=clients,burst=burst,aps=0,qps=0)
-    duration=["-t",str(burst_size//clients)] if burst else ["-T","3"]
+    duration=["-t",str(burst_size//clients)] if burst else ["-T",str(stage_seconds)]
     run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
-        *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12,progress=collect)
+        *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12 if burst else stage_seconds+9,progress=collect)
     if cancel.is_set():
         raise InterruptedError()
     collect()
@@ -144,6 +147,9 @@ def stage(clients, burst=False):
     if burst:
         times=[stamp-start for stamp in times]
     times.sort()
+    # pgbench has exited. Release only this stage's private logs.
+    for file in positions:
+        file.unlink()
     span = (end-start)/1000000
     emit("stage", burst=burst, clients=clients, actions=len(times), aps=len(times)/span, qps=queries/span,
          mean=sum(times)/len(times)/1000, p95=times[(len(times)*95-1)//100]/1000, peak=times[-1]/1000)

@@ -162,9 +162,9 @@ sealed class Feed {
         },TaskScheduler.Default);
     }
     public event Action<Row> Benchmark;
-    public void RunBenchmark(int count=0,int[] weights=null){
+    public void RunBenchmark(int count=0,int[] weights=null,int seconds=12){
         if(!Live||Stopping)return;
-        SendCommand(count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+"\n");
+        SendCommand(count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+" "+seconds+"\n");
     }
     void Request(){
         if(!Live)return;

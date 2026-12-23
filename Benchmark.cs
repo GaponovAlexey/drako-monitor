@@ -14,6 +14,7 @@ partial class MonitorWindow {
     static readonly int[] burstSizes={100,500,1000,2000,3000,5000,10000};
     static readonly string[] mixes={"Bench.mixed","Read","Search","Write"};
     static readonly int[][] mixWeights={new[]{60,25,15},new[]{90,5,5},new[]{15,80,5},new[]{30,10,60}};
+    int chosenSeconds=12,runSeconds=12;
     int chosenSize=1000,chosenMix,runSize=1000,runMix;
     readonly List<Row> burstHistory=new List<Row>();
     static string BurstTitle(int n)=>Tr("Bench.burst")+"  ·  "+Num(n);
@@ -27,14 +28,15 @@ partial class MonitorWindow {
     readonly List<Action> benchCharts=new List<Action>();
     Action refreshBenchmark;
     bool graphPending;
-    double benchPeakCpu=double.NaN,benchLastCpu=double.NaN;
+    static readonly string[] dialKeys={"cpu","ramPct","ioBusy"};
+    readonly double[] dialPeaks={double.NaN,double.NaN,double.NaN};
     DateTime benchOrigin;
     bool benchBurst;
     int benchClients;
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(bool newRun=false){
         if(!newRun)burstHistory.Clear();
-        benchPeakCpu=benchLastCpu=double.NaN;
+        for(int i=0;i<dialPeaks.Length;i++)dialPeaks[i]=double.NaN;
         benchSteps.Clear();burstResult=null;benchState="";benchSamples.Clear();benchBurst=false;benchClients=0;
     }
     void BenchmarkEvent(Row stage){
@@ -46,10 +48,9 @@ partial class MonitorWindow {
             Calculate(stage,prev);
             if(prev==null)benchOrigin=DateTime.UtcNow;
             stage["timestamp"]=benchOrigin.AddSeconds(stage.N("time")-(prev==null?stage:benchSamples[0]).N("time"));
-            var cpu=stage.N("cpu");
-            if(!double.IsNaN(cpu)){
-                benchLastCpu=cpu;
-                if(double.IsNaN(benchPeakCpu)||cpu>benchPeakCpu)benchPeakCpu=cpu;
+            for(int i=0;i<dialKeys.Length;i++){
+                double n=stage.N(dialKeys[i]);
+                if(n>=0&&n<=100&&!(dialPeaks[i]>=n))dialPeaks[i]=n;
             }
             benchSamples.Add(stage);
         }else if(state=="stage"){
@@ -80,45 +81,73 @@ partial class MonitorWindow {
         return values.Count>=5?values.Average():double.NaN;
     }
     List<Row> HighStage()=>benchSamples.Where(x=>x.N("clients")==16&&x.N("aps")>0).ToList();
-    static UIElement ResourceDial(string label,string icon,double mean,double peak,string spare){
-        var color=mean>=90?Amber:mean>=75?Blue:Teal;
-        var dial=new Canvas{Width=124,Height=79,HorizontalAlignment=HorizontalAlignment.Center,
-            VerticalAlignment=VerticalAlignment.Center};
-        Point At(double pct,double radius){
-            double angle=Math.PI*(1.08-1.16*pct/100);
-            return new Point(62+radius*Math.Cos(angle),61-radius*Math.Sin(angle));
+    sealed class LoadDial : Grid {
+        readonly Canvas face=new Canvas{Width=136,Height=92};
+        readonly System.Windows.Shapes.Path fill=new System.Windows.Shapes.Path();
+        readonly System.Windows.Shapes.Line marker=new System.Windows.Shapes.Line{Stroke=Paint(Ink),StrokeThickness=3,
+            StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
+        readonly TextBlock value=T("",19,Ink,true),peak=T("",12,Muted),available=T("",12,Ink,true);
+        readonly string spare;
+        static Point At(double pct,double radius){
+            double angle=Math.PI*(1.12-1.24*pct/100);
+            return new Point(68+radius*Math.Cos(angle),66-radius*Math.Sin(angle));
         }
-        void Arc(double pct,string brush){
-            if(!(pct>0))return;
+        static Geometry Arc(double pct){
+            if(!(pct>0))return Geometry.Empty;
             var path=new StreamGeometry();
             using(var g=path.Open()){
-                g.BeginFigure(At(0,53),false,false);
-                g.ArcTo(At(pct,53),new Size(53,53),0,pct>100/1.16,SweepDirection.Clockwise,true,false);
+                g.BeginFigure(At(0,56),false,false);
+                g.ArcTo(At(pct,56),new Size(56,56),0,pct>100/1.24,SweepDirection.Clockwise,true,false);
             }
             path.Freeze();
-            dial.Children.Add(new System.Windows.Shapes.Path{Data=path,Stroke=Paint(brush),StrokeThickness=9,
-                StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
+            return path;
         }
-        Arc(100,"#EAF0F5");
-        Arc(mean,color);
-        if(peak>=0){
-            var a=At(peak,46);var b=At(peak,60);
-            dial.Children.Add(new System.Windows.Shapes.Line{X1=a.X,Y1=a.Y,X2=b.X,Y2=b.Y,
-                Stroke=Paint(Ink),StrokeThickness=3,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
+        public LoadDial(string label,string icon,string free){
+            spare=Tr(free);
+            Margin=new Thickness(5,6,5,6);
+            ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(.93,GridUnitType.Star),MaxWidth=144});
+            ColumnDefinitions.Add(new ColumnDefinition{MinWidth=136});
+            var track=new System.Windows.Shapes.Path{Data=Arc(100),Stroke=Paint("#EAF0F5")};
+            foreach(var arc in new[]{track,fill}){
+                arc.StrokeThickness=9;arc.StrokeStartLineCap=arc.StrokeEndLineCap=PenLineCap.Round;
+                face.Children.Add(arc);
+            }
+            for(int i=0;i<=20;i++){
+                var a=At(i*5,47);var b=At(i*5,i%5==0?40:44);
+                face.Children.Add(new System.Windows.Shapes.Line{X1=a.X,Y1=a.Y,X2=b.X,Y2=b.Y,
+                    Stroke=Paint(Muted),Opacity=i%5==0?.8:.45,StrokeThickness=i%5==0?1.8:1});
+            }
+            face.Children.Add(marker);
+            value.Width=106;value.TextAlignment=TextAlignment.Center;
+            Canvas.SetLeft(value,15);Canvas.SetTop(value,46);face.Children.Add(value);
+            Children.Add(new Viewbox{Child=face,StretchDirection=StretchDirection.DownOnly,Height=92});
+            var info=Stack(Heading(label,icon,13),peak,available);
+            available.Margin=new Thickness(0,3,0,0);
+            info.VerticalAlignment=VerticalAlignment.Center;info.Margin=new Thickness(6,0,0,0);
+            Grid.SetColumn(info,1);Children.Add(info);
         }
-        var value=T(Percent(mean),18,color,true);
-        value.Width=100;value.TextAlignment=TextAlignment.Center;
-        Canvas.SetLeft(value,12);Canvas.SetTop(value,35);dial.Children.Add(value);
-        var box=new Grid{Margin=new Thickness(8,12,8,12)};
-        box.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(.73,GridUnitType.Star),MaxWidth=124});
-        box.ColumnDefinitions.Add(new ColumnDefinition());
-        box.Children.Add(new Viewbox{Child=dial,StretchDirection=StretchDirection.DownOnly});
-        var info=Stack(Heading(label,icon,14),WrapText(Tr("Peak time")+"   "+Percent(peak),13),
-            WrapText(Tr(spare)+"  "+Percent(100-mean).Replace(" %","\u00a0%"),13,Ink,true));
-        info.VerticalAlignment=VerticalAlignment.Center;
-        info.Margin=new Thickness(6,0,0,0);
-        Grid.SetColumn(info,1);box.Children.Add(info);
-        return new Border{Child=box,Background=Paint(Bg),CornerRadius=new CornerRadius(10),Margin=new Thickness(4,0,4,0)};
+        public void ShowReading(double n,double max){
+            if(!(n>=0&&n<=100))n=double.NaN;
+            string text=Percent(n);
+            if(value.Text!=text){
+                value.Text=text;
+                fill.Data=Arc(n);
+                fill.Stroke=value.Foreground=Paint(n>=90?Amber:n>=75?Blue:Teal);
+                available.Text=spare+"  "+Percent(100-n);
+                available.ToolTip=available.Text;
+            }
+            peak.Text=Tr("Peak time")+"  "+Percent(max);
+            marker.Visibility=max>=0?Visibility.Visible:Visibility.Hidden;
+            if(max>=0){
+                var a=At(max,49);var b=At(max,63);
+                marker.X1=a.X;marker.Y1=a.Y;marker.X2=b.X;marker.Y2=b.Y;
+            }
+        }
+    }
+    static UIElement ResourceDial(string label,string icon,double mean,double peak,string spare){
+        var dial=new LoadDial(label,icon,spare);
+        dial.ShowReading(mean,peak);
+        return new Border{Child=dial,Background=Paint(Bg),CornerRadius=new CornerRadius(10),Margin=new Thickness(4,0,4,0)};
     }
     UIElement BenchSummary(int count,bool complete){
         var steps=Columns(5);
@@ -175,7 +204,8 @@ partial class MonitorWindow {
         var action=Btn(Tr("Bench.start"),()=>{
             if(!BenchReady||BenchmarkActive)return;
             ResetBenchmark(true);runSize=chosenSize;runMix=chosenMix;
-            benchState="running";feed.RunBenchmark(runSize,mixWeights[runMix]);
+            runSeconds=chosenSeconds;
+            benchState="running";feed.RunBenchmark(runSize,mixWeights[runMix],runSeconds);
             body.ScrollToTop();
             refreshBenchmark?.Invoke();
         },false,true);
@@ -219,26 +249,37 @@ partial class MonitorWindow {
         var controls=Columns(2,
             Choices("Bench.profile",mixes.Select(x=>Tr(x)).ToArray(),i=>chosenMix=i,i=>chosenMix==i,mixInfo),
             Choices("Bench.burst",burstSizes.Select(n=>Num(n)).ToArray(),i=>chosenSize=burstSizes[i],i=>chosenSize==burstSizes[i],queueInfo));
-        var bar=Pair(status,Line(stop,action));
+        var times=Line(T(Tr("Bench.duration")+"  ",12,Muted,true));
+        times.Margin=new Thickness(8,0,10,0);
+        times.VerticalAlignment=VerticalAlignment.Center;
+        foreach(int seconds in new[]{12,20,40,60,120}){
+            var choice=Btn(Duration(seconds),()=>{if(!BenchmarkActive){chosenSeconds=seconds;Selected();if(benchState=="")refreshBenchmark?.Invoke();}},radius:6);
+            choice.Padding=new Thickness(7,0,7,0);choice.Height=34;choice.FontSize=14;
+            choice.ToolTip=string.Format(Tr("Bench.durationHelp"),Duration(seconds/4));
+            times.Children.Add(choice);
+            options.Add(Tuple.Create(choice,(Func<bool>)(()=>chosenSeconds==seconds)));
+        }
+        var bar=Pair(status,Line(times,stop,action));
         bar.Margin=new Thickness(12,7,10,0);
         var top=Card(Stack(controls,bar));
         top.Padding=new Thickness(6,12,6,9);
         benchToolbar.Child=top;
         Selected();
         bool previousActive=BenchmarkActive;
-        var speed=T("—",23,Teal,true);
-        var latency=T("—",23,Violet,true);
-        var load=T("—",23,Blue,true);
-        var speedHint=T("",12,Muted);
-        var latencyHint=T("",12,Muted);
-        var loadHint=T("",12,Muted);
-        var fill=new System.Windows.Media.ScaleTransform(0,1);
-        var barFill=new Border{CornerRadius=new CornerRadius(3),Background=Paint(Blue),RenderTransform=fill};
-        var cpuTrack=new Border{Height=6,Margin=new Thickness(0,5,0,0),Background=Paint("#EAF0F5"),
-            CornerRadius=new CornerRadius(3),Child=barFill};
-        var metrics=Columns(3,Card(Stack(Heading(Tr("Bench.aps"),"transactions",13),speed,speedHint)),
-            Card(Stack(Heading(Tr("Bench.execution"),"clock",13),latency,latencyHint)),
-            Card(Stack(Heading(Tr("CPU"),"cpu",13),load,loadHint,cpuTrack)));
+        var speed=T("—",18,Teal,true);
+        var latency=T("—",18,Violet,true);
+        var perf=Card(Stack(T(Tr("Bench.aps"),12,Muted,true),speed,T("P95",12,Muted,true),latency));
+        perf.Padding=new Thickness(12,8,10,8);
+        var gauges=new[]{new LoadDial(Tr("CPU"),"cpu","Bench.idle"),new LoadDial(Tr("Memory"),"ram","Available"),
+            new LoadDial(Tr("Bench.diskTime"),"disk","Bench.idle")};
+        var meters=Columns(3);
+        foreach(var gauge in gauges){
+            var card=Card(gauge);card.Padding=new Thickness(3,0,3,0);meters.Children.Add(card);
+        }
+        var metrics=new Grid();
+        metrics.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(160)});
+        metrics.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(meters,1);metrics.Children.Add(perf);metrics.Children.Add(meters);
         var plots=ChartGrid(
             Plot(Tr("Bench.title"),"aps",Tr("Bench.aps"),Teal,n=>Num(n),"qps",Tr("Bench.qps"),Violet,samples:benchSamples),
             Plot(Tr("Bench.execution"),"latency",Tr("Bench.within"),Amber,QueryTime,samples:benchSamples),
@@ -261,29 +302,19 @@ partial class MonitorWindow {
             stop.IsEnabled=live&&benchState!="stopping";
             string text=BenchStatus();
             status.Text=text==""?Tr("Bench.preview"):text;
-            if(benchState!=""&&!live)status.Text+="   ·   "+Tr(mixes[runMix])+"   ·   "+BurstTitle(runSize);
+            if(benchState!=""&&!live)status.Text+="   ·   "+Tr(mixes[runMix])+"   ·   "+Duration(runSeconds)+"   ·   "+BurstTitle(runSize);
             bool complete=benchState=="done"&&benchSteps.Count==4&&burstResult.N("actions")==runSize;
             int stages=complete?5:Math.Min(4,benchSteps.Count);
             if(live)status.Text=Percent(stages*20)+"   ·   "+status.Text;
             status.ToolTip=status.Text;
             var best=benchSteps.OrderByDescending(x=>x.N("aps")).FirstOrDefault();
-            var peak=benchPeakCpu;
             speed.Text=Num(live?row.N("aps"):best.N("aps"));
             latency.Text=QueryTime(live?row.N("latency"):best.N("p95"));
-            double cpu=complete?StageMean(HighStage(),"cpu"):row==null?d.N("cpu"):live?benchLastCpu:peak;
-            load.Text=Percent(cpu);
-            double target=double.IsNaN(cpu)?0:Math.Min(1,Math.Max(0,cpu/100));
-            barFill.Background=Paint(target>=.9?Amber:Blue);
-            if(live&&SystemParameters.ClientAreaAnimation){
-                fill.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty,
-                    new System.Windows.Media.Animation.DoubleAnimation(fill.ScaleX,target,TimeSpan.FromMilliseconds(75)));
-            }else{
-                fill.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty,null);
-                fill.ScaleX=target;
+            perf.ToolTip=live?Tr("Bench.running"):Tr("Bench.best")+"   ·   "+Tr("Bench.clients")+"  "+Num(best.N("clients"));
+            for(int i=0;i<gauges.Length;i++){
+                var current=(live?row:d).N(dialKeys[i]);
+                gauges[i].ShowReading(current,dialPeaks[i]);
             }
-            speedHint.Text=live?Tr("Bench."+benchState):Tr("Bench.best");
-            latencyHint.Text=Tr("Bench.clients")+"  "+Num(live?row.N("clients"):best.N("clients"));
-            loadHint.Text=complete?Tr("Bench.mean16"):live?Tr("Peak")+"   "+Percent(peak):row==null?Tr("Server"):Tr("Peak");
             if(last!=row||row==null||ended){
                 last=row;
                 if(!live||row==null){
@@ -296,7 +327,7 @@ partial class MonitorWindow {
                     }));
                 }
             }
-            int count=benchSteps.Count+(burstResult==null?0:1)+(benchState==""?10:0);
+            int count=benchSteps.Count+(burstResult==null?0:1)+(benchState==""?chosenSeconds:0);
             if(count!=completed||summaryState!=status.Text){
                 summaryState=status.Text;
                 summary.Child=BenchSummary(stages,complete);
@@ -314,7 +345,7 @@ partial class MonitorWindow {
         });
         var burstRows=burstHistory.Select(r=>new[]{Tr(mixes[(int)r.N("mix")]),Num(r.N("actions")),Num(r.N("clients")),
             Num(r.N("aps")),QueryTime(r.N("mean")),QueryTime(r.N("p95")),QueryTime(r.N("peak"))});
-        var explanation=Tr("Bench.help");
+        var explanation=string.Format(Tr("Bench.durationHelp"),Duration((benchState==""?chosenSeconds:runSeconds)/4))+"  "+Tr("Bench.help");
         return Stack(Table(Tr("Bench.results")+(benchState==""?"":"   ·   "+Tr(mixes[runMix])),explanation,
             new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time"},
             new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1},rows),

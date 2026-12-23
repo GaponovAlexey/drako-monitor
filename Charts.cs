@@ -302,7 +302,7 @@ partial class MonitorWindow {
             marker.ToolTip=Tr("Largest change between samples");legend.Children.Add(marker);
         }
         const double top=22,bottom=100;
-        var cv=new Canvas{Height=122,Margin=new Thickness(0,4,0,0),Background=Brushes.Transparent,Cursor=Cursors.Cross};
+        var cv=new Canvas{Height=bench?105:122,Margin=new Thickness(0,4,0,0),Background=Brushes.Transparent,Cursor=Cursors.Cross};
         string stamp=bench?"HH:mm:ss.f":period>1440?"dd.MM.yy HH:mm":period>=360?"dd.MM  HH:mm":"HH:mm:ss";
         var start=T(latest.AddSeconds(-span).ToLocalTime().ToString(stamp),11,Muted);
         var end=T(latest.ToLocalTime().ToString(stamp),11,Muted);
@@ -410,7 +410,7 @@ partial class MonitorWindow {
                 free.Width=Math.Max(0,width-115);free.TextAlignment=TextAlignment.Right;free.ToolTip=free.Text;
                 add(free,115,0);
             }
-            add(T(low==0?"0":axisValue(low),11,Muted),0,bottom+2);
+            if(!bench)add(T(low==0?"0":axisValue(low),11,Muted),0,bottom+2);
             void path(string key,string col){
                 var points=new PointCollection();
                 void draw(){
@@ -476,6 +476,7 @@ partial class MonitorWindow {
         cv.MouseMove+=(s,e)=>hover();
         cv.MouseLeave+=(s,e)=>cursor.Visibility=Visibility.Hidden;
         var foot=Pair(start,end);
+        if(bench)foot.Visibility=Visibility.Collapsed;
         var heading=Heading(title);
         var caption=(TextBlock)heading.Children[1];
         caption.TextWrapping=TextWrapping.NoWrap;
@@ -545,7 +546,7 @@ partial class MonitorWindow {
                 }
                 lastRow=data.Last();
                 latest=at(lastRow);
-                span=Math.Max(16,Math.Ceiling((latest-at(data[0])).TotalSeconds/4)*4);
+                span=Math.Max(runSeconds+4,Math.Ceiling((latest-at(data[0])).TotalSeconds/4)*4);
                 Bounds();
                 if(cap==0&&max>0){
                     double step=Math.Pow(2,Math.Floor(Math.Log(max,2))-1);
@@ -555,8 +556,6 @@ partial class MonitorWindow {
                     data.LastOrDefault(r=>r.N(a)>=0):lastRow;
                 ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(shown.N(a));
                 if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+name2+"   "+fmt(lastRow.N(b));
-                start.Text=samples.Count==0?"":at(data[0]).ToLocalTime().ToString(stamp);
-                end.Text=samples.Count==0?"":Duration(span);
                 Redraw();
                 animateTail=false;
             });
