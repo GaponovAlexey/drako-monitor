@@ -161,9 +161,11 @@ sealed class Feed {
             catch{Dispatch(p,()=>Stop(Lost));}
         },TaskScheduler.Default);
     }
+    bool testing;
     public event Action<Row> Benchmark;
     public void RunBenchmark(int count=0,int[] weights=null,int seconds=12){
         if(!Live||Stopping)return;
+        if(count>0)testing=true;
         SendCommand(count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+" "+seconds+"\n");
     }
     void Request(){
@@ -172,6 +174,7 @@ sealed class Feed {
             if((DateTime.UtcNow-started).TotalSeconds>24)Stop(Timeout);
             return;
         }
+        if(testing)return;
         busy=true;started=DateTime.UtcNow;SendCommand("sample\n");
     }
     void OnLine(string line){
@@ -184,7 +187,14 @@ sealed class Feed {
         if(!line.StartsWith("{"))return;
         try{
             var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
-            if(data.TryGetValue("bench",out var result)&&result is Row stage){Benchmark?.Invoke(stage);return;}
+            if(data.TryGetValue("bench",out var result)&&result is Row stage){
+                var state=stage.S("state");
+                bool terminal=state!="sample"&&state!="running"&&state!="stage";
+                if(terminal)testing=false;
+                Benchmark?.Invoke(stage);
+                if(terminal&&Live&&!Stopping){timer.Stop();Request();if(Live)timer.Start();}
+                return;
+            }
             busy=false;
             if(!data.ContainsKey("time"))throw new FormatException();
             receive(data);
@@ -193,7 +203,7 @@ sealed class Feed {
     public void Stop(string message=null){
         if(Stopping)return;
         timer.Stop();
-        var p=proc;proc=null;busy=false;
+        var p=proc;proc=null;busy=testing=false;
         if(p==null){if(message!=null)report(message);return;}
         Stopping=true;
         try{p.StandardInput.BaseStream.Close();}catch{}

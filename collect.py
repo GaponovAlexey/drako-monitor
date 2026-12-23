@@ -18,7 +18,7 @@ def sql(q,db=None):
     SET LOCAL statement_timeout='2200ms';
     SET LOCAL lock_timeout='300ms';
     SET LOCAL search_path=pg_catalog,extensions,public;
-    """ + q + "; COMMIT;"
+    """ + "/*drako-monitor*/ " + q + "; COMMIT;"
     return json.loads(run(*psql,"-d",db or database,data=statement))
 
 def discover():
@@ -64,6 +64,15 @@ WITH a AS (
     AND backend_type='client backend' AND pid<>pg_backend_pid()
 )
 SELECT json_build_object(
+ 'activity',(SELECT coalesce(json_agg(x),'[]'::json) FROM (
+    SELECT pid,query_id::text AS id,state='active' AS active,
+      CASE WHEN state='active' THEN extract(epoch FROM now()-query_start)*1000 END AS duration,
+      extract(epoch FROM now()-xact_start)*1000 AS transaction,
+      CASE WHEN wait_event_type='Lock' THEN pg_blocking_pids(pid) ELSE '{}'::integer[] END AS blockers
+    FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+      AND backend_type='client backend' AND (state='active' OR xact_start IS NOT NULL)
+    ORDER BY xact_start NULLS LAST
+ ) x),
  'clients',clients,'active',active,'idle',idle,'idleTx',idle_tx,'waiting',waiting,
  'oldest',oldest,'longest',longest,'limit',current_setting('max_connections')::int,
  'clusterClients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
@@ -128,44 +137,90 @@ def table_sample():
     scan_state,scan_reset=new,result["resetAt"]
     return result
 
-queries_sql = r"""
-WITH raw AS MATERIALIZED (
- SELECT queryid::text AS id,userid,calls,total_exec_time AS ms,mean_exec_time AS avg,max_exec_time AS peak,rows,
- temp_blks_written::numeric * current_setting('block_size')::int AS spill,
- lower(left(ltrim(query),2048)) AS prefix
- FROM pg_stat_statements(true) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+queries_sql = """
+SELECT json_build_object('epoch',(SELECT extract(epoch FROM stats_reset) FROM pg_stat_statements_info),
+ 'block',current_setting('block_size')::int,
+ 'items',json_agg(json_build_array(queryid::text,userid,calls,total_exec_time,max_exec_time,rows,temp_blks_written)))
+ FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
  AND queryid IS NOT NULL AND calls>0
-), named AS MATERIALIZED (
- SELECT id,userid,calls,ms,avg,peak,rows,spill,prefix,
- CASE WHEN position('pg_database_size(' in prefix)>0 AND position('pg_stat_activity' in prefix)>0 THEN 'dbstats'
- WHEN position('pg_total_relation_size(' in prefix)>0 AND position('pg_stat_user_tables' in prefix)>0 THEN 'tablestats'
- WHEN position('pg_stat_statements(' in prefix)>0 THEN 'querystats'
- ELSE substring(prefix from '^(select|insert|update|delete|with|copy|vacuum|analyze|create|alter|drop|begin|commit|rollback|show|set|explain|call|merge|truncate)\M') END AS op
- FROM raw
-), catalog_names AS (
+"""
+catalog_sql = """SELECT json_agg(json_build_array(label,fn)) FROM (
  SELECT relname::text AS label,false AS fn FROM pg_stat_user_tables
  UNION SELECT schemaname||'.'||relname,false FROM pg_stat_user_tables
  UNION SELECT relname::text,false FROM pg_class WHERE relnamespace='pg_catalog'::regnamespace
  UNION SELECT proname::text,true FROM pg_proc WHERE pronamespace<>'pg_catalog'::regnamespace
  UNION SELECT n.nspname||'.'||p.proname,true FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname<>'pg_catalog'
-), hints AS (
- SELECT DISTINCT ON (id,userid) id,userid,label,fn
- FROM (SELECT * FROM named ORDER BY ms DESC LIMIT 200) top_queries CROSS JOIN LATERAL regexp_matches(prefix,
- '\m(?:from|join|into|update|copy|vacuum|analyze|select|call|truncate)\s+([a-z_][a-z_0-9$.]*)(\s*\()?', 'g')
- WITH ORDINALITY AS m(parts,pos)
- JOIN catalog_names ON label=parts[1] AND fn=(parts[2] IS NOT NULL)
- WHERE op IN ('select','insert','update','delete','with','copy','vacuum','analyze','call','merge','truncate')
- ORDER BY id,userid,pos
-), q AS MATERIALIZED (
- SELECT id,userid,calls,ms,avg,peak,rows,spill,op,label AS relation,fn
- FROM named LEFT JOIN hints USING(id,userid)
-)
-SELECT json_build_object('queries',(SELECT json_agg(x) FROM (SELECT * FROM q ORDER BY ms DESC LIMIT 5000) x),
- 'slowN',count(*) FILTER(WHERE avg>=100),
- 'slowMs',sum(ms) FILTER(WHERE avg>=100),
- 'calls',sum(calls),'execMs',sum(ms),'qcount',count(*),
- 'qAge',(SELECT extract(epoch FROM now()-stats_reset) FROM pg_stat_statements_info)) FROM q
-"""
+) c"""
+# Never forward literal text, comments, quoted identifiers, or arbitrary tokens.
+keywords=set("select from where as and not or in is null join inner outer left right on group order by limit offset having distinct union all asc desc with recursive update set insert into values returning delete conflict do nothing exists case when then else end filter over partition between like any cross lateral".split())
+tokens=re.compile(r"""--[^\n]*|/\*|\$[a-zA-Z_0-9]*\$|\$\d+|[a-zA-Z_][a-zA-Z_0-9$]*|'(?:''|[^'])*'|"(?:""|[^"])*"|\d+(?:\.\d+)?|::|[(),.*=<>+/%-]|\s+|.""")
+def shape(text):
+    if len(text)>65536 or "\\" in text or "/*" in text or not text.isascii():
+        return None
+    out=[]
+    for m in tokens.finditer(text):
+        t=m[0].lower()
+        if t.isspace() or t.startswith("--"): continue
+        if t.endswith("$") or t in ("'",'"') or t.startswith("$$"): return None
+        if t in keywords or t in ("::","(",")",",",".","*","=","<",">","+","/","%","-"): out.append(t.upper())
+        elif t[0].isalpha() or t[0]=="_": out.append("id")
+        else: out.append("?")
+    return " ".join(out) if out and out[0] in ("SELECT","WITH","INSERT","UPDATE","DELETE") else None
+
+query_meta={}
+meta_at=float("-inf")
+meta_epoch=None
+def query_sample():
+    global meta_at,meta_epoch
+    snap=sql(queries_sql)
+    items=sorted(snap["items"] or [],key=lambda x:-x[3])
+    ids={x[0] for x in items[:5000]}
+    if meta_epoch!=snap["epoch"]:
+        query_meta.clear()
+        meta_epoch=snap["epoch"]
+        meta_at=float("-inf")
+    for k in query_meta.keys()-ids: del query_meta[k]
+    refresh=time.monotonic()-meta_at>=600
+    missing=ids-query_meta.keys()
+    shapes={}
+    budget=3500000
+    if (refresh and missing) or any(x[0] in missing for x in items[:200]):
+        try:
+            names={tuple(x) for x in sql(catalog_sql)}
+            texts=sql("""SELECT json_agg(json_build_array(queryid::text,left(query,65537))) FROM pg_stat_statements(true)
+             WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND queryid IS NOT NULL AND calls>0""")
+            for k,text in texts or []:
+                if k not in missing or k in query_meta or not text: continue
+                prefix=text[:2048].strip().lower()
+                own=prefix.startswith("/*drako-monitor*/")
+                if own: prefix=prefix[17:].lstrip()
+                op=prefix.split(None,1)[0] if prefix else ""
+                if op not in "select insert update delete with copy vacuum analyze create alter drop begin commit rollback show set explain call merge truncate".split(): op=None
+                if "pg_database_size(" in text.lower() and "pg_stat_activity" in prefix: op="dbstats"
+                elif "pg_total_relation_size(" in prefix and "pg_stat_user_tables" in prefix: op="tablestats"
+                elif "pg_stat_statements(" in prefix: op="querystats"
+                label,fn=None,None
+                for m in re.finditer(r"\b(?:from|join|into|update|copy|vacuum|analyze|select|call|truncate)\s+([a-z_][a-z_0-9$.]*)(\s*\()?",prefix):
+                    pair=(m[1],bool(m[2]))
+                    if pair in names:
+                        label,fn=pair
+                        break
+                query_meta[k]=dict(op=op,relation=label,fn=fn,monitor=own or op in ("dbstats","tablestats","querystats"))
+                safe=shape(text[17:] if own else text)
+                if safe and len(safe)<=budget:
+                    shapes[k]=safe
+                    budget-=len(safe)
+            meta_at=time.monotonic()
+        except Exception:
+            meta_at=time.monotonic() # keep numeric counters available on metadata timeout
+    rows=[]
+    for k,u,c,t,p,n,w in items:
+        rows.append(dict(id=k,userid=u,calls=c,ms=t,avg=t/c,peak=p,rows=n,spill=w*snap["block"],**query_meta.get(k,{})))
+    slow=[x for x in rows if x["avg"]>=100]
+    return dict(queries=rows[:5000],shapes=shapes,qEpoch=snap["epoch"],qcount=len(rows),slowN=len(slow),
+                slowMs=sum(x["ms"] for x in slow),calls=sum(x["calls"] for x in rows),
+                execMs=sum(x["ms"] for x in rows),qAge=time.time()-snap["epoch"])
+
 def disk_parts(groups):
     # Only fixed, local directories. Never follow links or scan the whole volume.
     root=os.stat("/").st_dev
@@ -854,9 +909,22 @@ def benchmark(command):
         if mem<768*1024 or shutil.disk_usage("/tmp").free<1024**3 or os.getloadavg()[0]>=len(os.sched_getaffinity(0)):
             send_packet({"bench":{"state":"busy"}})
             return
+        import fcntl
+        before=host()
+        time.sleep(0.3)
+        after=host()
+        if after["rest"]-before["rest"]<=0.2*(after["ticks"]-before["ticks"]):
+            send_packet({"bench":{"state":"busy"}})
+            return
+        lease=open(Path(folder)/"pgbench","rb")
+        try:
+            fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            send_packet({"bench":{"state":"busy"}})
+            return
         bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder,*match.groups()],
             cwd="/tmp",stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-            text=True,start_new_session=True)
+            text=True,start_new_session=True,pass_fds=(lease.fileno(),))
         threading.Thread(target=relay_benchmark,args=(bench_proc,),daemon=True).start()
     except Exception:
         send_packet({"bench":{"state":"failed"}})
@@ -868,24 +936,29 @@ def read_commands():
         for request in control:
             command=request.strip()
             if command=="sample":
-                samples_requested.put(True)
+                samples_requested.put(command)
             elif command.startswith("bench ") or command=="cancel-bench":
-                benchmark(command)
+                samples_requested.put(command)
             else:
                 break
     finally:
-        benchmark("cancel-bench")
+        samples_requested.put("cancel-bench")
         samples_requested.put(False)
 
 print("READY",flush=True)
 threading.Thread(target=read_commands,daemon=True).start()
-while samples_requested.get():
+while True:
+    request=samples_requested.get()
+    if not request: break
+    if request!="sample":
+        benchmark(request)
+        continue
     now=time.monotonic()
     data={"benchReady":bool(bench_tools()),"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
                        ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:sql(queries_sql),60)]:
+                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",query_sample,60)]:
         if key in ("db","queries","tables","indexes") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):
@@ -897,7 +970,7 @@ while samples_requested.get():
                 cache[key]=(now,fn())
             elif key in ("tables","queries"):
                 data["reuseTables" if key=="tables" else "reuseQueries"]=True
-                data.update({k:v for k,v in cache[key][1].items() if k!=key})
+                data.update({k:v for k,v in cache[key][1].items() if k!=key and k!="shapes"})
                 continue
             data.update(cache[key][1])
         except Exception as e:

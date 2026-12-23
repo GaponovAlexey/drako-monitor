@@ -51,6 +51,19 @@ partial class MonitorWindow {
         if(state=="sample"){
             var prev=benchSamples.LastOrDefault();
             Calculate(stage,prev);
+            // Smooth scheduler ticks over ~0.5 s within the current stage only.
+            int i0=benchSamples.Count;
+            while(i0>0 && benchSamples[i0-1].N("clients")==stage.N("clients") &&
+                benchSamples[i0-1].S("burst")==stage.S("burst")){
+                i0--;
+                if(stage.N("time")-benchSamples[i0].N("time")>=0.48)break;
+            }
+            if(i0<benchSamples.Count){
+                var start=benchSamples[i0];
+                double ticks=stage.N("ticks")-start.N("ticks");
+                stage["cpu"]=Pct(ticks-stage.N("rest")+start.N("rest"),ticks);
+                stage["cpuWait"]=Pct(stage.N("iow")-start.N("iow"),ticks);
+            }
             if(prev==null)benchOrigin=DateTime.UtcNow;
             stage["timestamp"]=benchOrigin.AddSeconds(stage.N("time")-(prev==null?stage:benchSamples[0]).N("time"));
             if(stage.N("clients")>0&&stage.S("burst")!="True"){
@@ -61,6 +74,7 @@ partial class MonitorWindow {
                     if(n>=0&&n<=100&&!(dialPeaks[i]>=n))dialPeaks[i]=n;
                 }
             }
+            RecordTestHost(stage);
             benchSamples.Add(stage);
         }else if(state=="stage"){
             if(stage.S("burst")=="True"){

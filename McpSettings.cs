@@ -33,7 +33,7 @@ partial class MonitorWindow {
         string id=GrantName();
         if(id==mcpProfile)return;
         mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
-        mcpProfile=id;reports.Clear();
+        mcpProfile=id;reports.Clear();reportStats.Clear();
         if(profile.Host=="")return;
         try{
             using var registry=Registry.CurrentUser.OpenSubKey(McpRegistry);
@@ -57,7 +57,7 @@ partial class MonitorWindow {
         using var registry=Registry.CurrentUser.CreateSubKey(McpRegistry);
         if(!enabled){
             registry.DeleteValue(mcpProfile,false);
-            reports.Clear();
+            reports.Clear();reportStats.Clear();
             mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
         }else{
             var data=new byte[33];
@@ -169,12 +169,13 @@ partial class MonitorWindow {
         return content;
     }
     void RememberReport(){
-        var info=new{runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
+        var info=new{snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
             actions=runSize,seconds=runSeconds,complete=BenchmarkComplete,byAgent=agentRun};
         // Materialize in the background so the archive retains only the compact report text.
         _=reportSource.Value;
         reports.Insert(0,(runId,info,reportSource));
-        if(reports.Count>20)reports.RemoveAt(20);
+        reportStats[runId]=ReportStats();
+        if(reports.Count>20){reportStats.Remove(reports[20].id);reports.RemoveAt(20);}
     }
     async Task<string> McpCall(Row call,string scope,string key){
         bool Allowed()=>!quitting&&mcpHost!=null&&key==mcpKey&&scope==mcpProfile&&scope==GrantName();
@@ -189,7 +190,7 @@ partial class MonitorWindow {
                 bool connected=feed.Live&&!fresh&&!feed.Stopping;
                 var row=BenchmarkActive?benchSamples.LastOrDefault():connected?latestRow:null;
                 object Metric(string k)=>double.IsNaN(row.N(k))?null:(object)row.N(k);
-                return json.Serialize(new{connected,allowTests=mcpLoad,ready=BenchReady&&!BenchmarkActive&&mcpLoad&&DateTime.UtcNow>=nextAgentRun,
+                return json.Serialize(new{snapshotUtc=StampUtc(row),stale=Stale(row),connected,allowTests=mcpLoad,ready=SafeLoad&&BenchReady&&!BenchmarkActive&&mcpLoad&&DateTime.UtcNow>=nextAgentRun,
                     state=benchState==""?"idle":benchState,runId,byAgent=agentRun,completedStages=benchSteps.Count+(burstResult!=null?1:0),
                     sampleUtc=row!=null&&row.TryGetValue("timestamp",out var t)&&t is DateTime dt?dt.ToString("O"):null,
                     cpuPct=Metric("cpu"),memoryPct=Metric("ramPct"),diskUsedPct=Metric("diskPct"),diskBusyPct=Metric("ioBusy"),
@@ -202,22 +203,23 @@ partial class MonitorWindow {
                 if(report.source==null)return "Error: Unknown report. Use monitor_reports.";
                 int offset=Number("offset",0);
                 string text=await report.source.Value;
-                if(!Allowed())return "Error: Access revoked.";
+                if(!Allowed()||!reportStats.ContainsKey(report.id))return "Error: Access revoked.";
                 if(offset<0||offset>=text.Length)return "Error: Invalid offset.";
                 int end=Math.Min(text.Length,offset+16000);
                 if(end<text.Length){int line=text.LastIndexOf('\n',end-1,end-offset);if(line>=offset)end=line+1;}
-                return json.Serialize(new{offset,nextOffset=end<text.Length?(int?)end:null,text=text.Substring(offset,end-offset)});
+                return json.Serialize(new{snapshotUtc=reportStats[report.id]["snapshotUtc"],stale=false,offset,nextOffset=end<text.Length?(int?)end:null,text=text.Substring(offset,end-offset)});
             case "monitor_start" when Only("scenario","actions","seconds"):
                 if(!mcpLoad)return "Error: Test permission is disabled.";
                 if(DateTime.UtcNow<nextAgentRun)return "Error: Cooldown until "+nextAgentRun.ToString("O");
+                if(!SafeLoad)return "Error: Missing, stale or busy server metrics.";
                 int mix=Array.IndexOf(MonitorMcp.Profiles,args.S("scenario"));
                 if(!StartBenchmark(mix,Number("actions"),Number("seconds"),true))return "Error: Check scenario, actions, seconds and monitor_status. Only one test can run.";
                 nextAgentRun=DateTime.UtcNow.AddMinutes(5);
-                return json.Serialize(new{runId,state=benchState});
+                return json.Serialize(new{snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,state=benchState});
             case "monitor_cancel" when Only("runId"):
                 if(!mcpLoad||!BenchmarkActive||!agentRun||args.S("runId")!=runId)return "Error: No matching MCP test.";
-                StopBenchmark();return json.Serialize(new{runId,state=benchState});
-            default:return "Error: Unsupported tool or arguments.";
+                StopBenchmark();return json.Serialize(new{snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,state=benchState});
+            default:return DiagnosticCall(call.S("name"),args,json);
         }
     }
 }

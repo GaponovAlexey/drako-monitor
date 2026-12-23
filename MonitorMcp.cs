@@ -61,12 +61,12 @@ sealed class MonitorMcp:IDisposable {
                 catch{result=null;}
                 if(!closed&&!timeout.IsCancellationRequested){
                     await output.WriteLineAsync(new JavaScriptSerializer().Serialize(new{result}));
-                    await Read(input); // Client closes after consuming the response.
+                    await Read(input); // Wait for acknowledgement or an older client closing.
                 }
             }catch(IOException){}catch(ArgumentException){}catch(InvalidOperationException){}
             catch(FormatException){}catch(OverflowException){}
             catch(Exception){if(!closed){Dispose();failed(this);}}
-            finally{try{if(!closed&&server.IsConnected)server.Disconnect();}catch{}}
+            finally{try{if(!closed)server.Disconnect();}catch{}}
         }
     }
     static async Task<string> Read(StreamReader reader){
@@ -104,6 +104,7 @@ sealed class MonitorMcp:IDisposable {
         await writer.WriteLineAsync(message);
         var response=await reader.ReadLineAsync();
         if(response==null)return null;
+        await writer.WriteLineAsync("");
         var reply=json.Deserialize<Row>(response);
         return reply!=null&&reply.TryGetValue("result",out var result)?result as string:null;
     }
@@ -114,7 +115,20 @@ sealed class MonitorMcp:IDisposable {
     public static readonly string[] Profiles={"mixed","read","search","write"};
     public static readonly int[] Sizes={100,500,1000,2000,3000,5000,10000};
     public static readonly int[] Seconds={12,20,40,60,120};
+    static readonly object periodArg=new{type="integer",@enum=new[]{5,60,1440},@default=60};
+    static readonly object utcArg=new{type="string",description="UTC ISO 8601 timestamp ending in Z"};
+    static readonly object idArg=new{type="string"};
+    static readonly object offsetArg=new{type="integer",minimum=0};
     static object[] Tools()=>new[]{
+        Tool("monitor_queries","Session counter deltas, complete minute intervals only. Pin endUtc for paging. maxMs null when only cumulative peak known.",
+            new{periodMinutes=periodArg,endUtc=utcArg,offset=offsetArg,sort=new{type="string",@enum=new[]{"totalMs","meanMs","calls"}}},new string[0]),
+        Tool("monitor_query","Redacted SQL structure and minute deltas by signed query ID. textOffset pages text independently.",
+            new{queryId=idArg,periodMinutes=periodArg,endUtc=utcArg,offset=offsetArg,textOffset=offsetArg},new[]{"queryId"}),
+        Tool("monitor_history","Host, DB and API bucket means and peaks. Missing values are null.",
+            new{periodMinutes=periodArg,endUtc=utcArg,stepSeconds=new{type="integer",minimum=10,maximum=3600},offset=offsetArg},new string[0]),
+        Tool("monitor_activity","Latest sampled active queries, transaction ages and blocking PIDs.",new{offset=offsetArg},new string[0]),
+        Tool("monitor_compare","Adjacent periods by default. Supply beforeEndUtc and afterEndUtc or both session report IDs.",
+            new{periodMinutes=periodArg,beforeEndUtc=utcArg,afterEndUtc=utcArg,beforeRunId=idArg,afterRunId=idArg},new string[0]),
         Tool("monitor_status","Current connected server metrics, stress test progress and permissions.",new{},new string[0]),
         Tool("monitor_reports","List up to 20 recent stress reports from this monitor session, newest first.",new{},new string[0]),
         Tool("monitor_report","Read a report page. Follow nextOffset until null. Monitored queries are cumulative, separate from synthetic actions.",
@@ -162,7 +176,8 @@ sealed class MonitorMcp:IDisposable {
                     string text=null;
                     try{text=Call(key,param).GetAwaiter().GetResult();}catch(IOException){text="Error: Monitor connection lost. Check status before retrying.";}catch(TimeoutException){}catch(UnauthorizedAccessException){text="Error: Monitor access denied.";}catch(OperationCanceledException){text="Error: Monitor request cancelled. Check status before retrying.";}catch(ObjectDisposedException){text="Error: Monitor timeout. Check status before retrying.";}
                     bool error=text==null||text.StartsWith("Error: ",StringComparison.Ordinal);
-                    result=new{isError=error,content=new[]{new{type="text",text=text??"Open Drako Monitor on this PC and check MCP access and pairing. If a start timed out, check status before retrying."}}};
+                    var meta=!error&&text.StartsWith("{")?json.Deserialize<Row>(text):null;
+                    result=new{isError=error,_meta=new{snapshotUtc=meta==null?DateTime.UtcNow.ToString("O"):meta.S("snapshotUtc"),stale=error||meta.S("stale")=="True"},content=new[]{new{type="text",text=text??"Open Drako Monitor on this PC and check MCP access and pairing. If a start timed out, check status before retrying."}}};
                 }else{Error(-32601,"Method not found");continue;}
                 output.WriteLine(json.Serialize(new{jsonrpc="2.0",id,result}));
             }catch(DecoderFallbackException){Error(-32700,"Invalid UTF-8");return;}
