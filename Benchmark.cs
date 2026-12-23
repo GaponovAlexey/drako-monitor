@@ -74,22 +74,22 @@ partial class MonitorWindow {
     }
     double BenchGain()=>Pct(benchSteps[3].N("aps")-benchSteps[2].N("aps"),benchSteps[2].N("aps"));
     UIElement BenchSummary(int count,bool complete,Row best){
-        var panel=Stack(Pair(Heading(Tr("Bench.summary"),"transactions"),
-            T(count+" / 5    ·    "+Percent(count*20),14,Teal,true)));
-        void Note(string message,string color=Muted){
-            var label=WrapText(message,13,color);
-            label.Margin=new Thickness(0,6,0,0);
-            panel.Children.Add(label);
-        }
-        Note(Tr("Bench.scopeNote"));
-        if(!complete){
-            if(benchState!="")Note(benchState=="done"?Tr("Bench.failed"):BenchStatus(),BenchmarkActive?Teal:Amber);
-            return Card(panel);
-        }
-        Note(string.Format(Tr("Bench.cleared"),Num(runSize),QueryTime(burstResult.N("p95")),QueryTime(burstResult.N("peak"))),Teal);
-        Note(string.Format(Tr("Bench.steady"),Num(best.N("clients")),Num(best.N("aps")),QueryTime(best.N("p95"))),Ink);
+        var steps=Columns(5);
+        for(int i=0;i<5;i++)steps.Children.Add(new Border{
+            Height=5,Width=18,Margin=new Thickness(2,0,2,0),CornerRadius=new CornerRadius(2),
+            Background=Paint(i<count?Teal:"#EAF0F5")});
+        var progress=Line(steps,T("   "+count+" / 5    "+Percent(count*20),13,complete?Teal:Muted,true));
+        progress.VerticalAlignment=VerticalAlignment.Center;
+        var title=complete?string.Format(Tr("Bench.cleared"),Num(runSize),QueryTime(burstResult.N("peak"))):Tr("Bench.summary");
+        var heading=Heading(title,"transactions",17);
+        heading.Margin=new Thickness(0,0,14,0);
+        var panel=Stack(Pair(heading,progress));
+        var context=WrapText(complete?Tr(mixes[runMix])+"   ·   "+Tr("Bench.scopeNote"):benchState==""?Tr("Bench.scopeNote"):
+            benchState=="done"?Tr("Bench.failed"):BenchStatus());
+        context.Margin=new Thickness(0,6,0,0);
+        panel.Children.Add(context);
+        if(!complete)return Card(panel);
         double gain=BenchGain();
-        Note(Tr("Bench.compare")+"   "+(gain>0?"+":"")+Percent(gain)+"   ·   "+Tr(gain<10?"Bench.flat":"Bench.rising"));
         var busy=benchSamples.Where(x=>x.N("clients")==16&&x.N("aps")>0).ToList();
         double AverageOf(string key){
             var values=busy.Select(x=>x.N(key)).Where(n=>n>=0).ToList();
@@ -97,11 +97,39 @@ partial class MonitorWindow {
         }
         double cpu=AverageOf("cpu"),wait=AverageOf("cpuWait");
         double ram=benchSamples.Select(x=>x.N("ramPct")).Where(n=>n>=0).DefaultIfEmpty(double.NaN).Max();
-        Note(Tr("Peak")+"   ·   "+Tr("CPU")+"  "+Percent(benchPeakCpu)+"     ·     "+Tr("Memory")+"  "+Percent(ram));
-        if(cpu>=90)Note(string.Format(Tr("Bench.hot"),Percent(cpu)),Amber);
-        if(wait>=10)Note(string.Format(Tr("Bench.io"),Percent(wait)),Amber);
-        if(ram>=90)Note(Tr("Bench.ramHigh"),Amber);
-        else if(ram>=0&&ram<75)Note(Tr("Bench.spare"));
+        UIElement Metric(string name,string value,string detail,string color){
+            var number=WrapText(value,19,color,true);
+            number.Margin=new Thickness(0,4,0,3);
+            var cell=Stack(WrapText(name,13,Ink,true),number,WrapText(detail,12));
+            cell.Margin=new Thickness(14,12,10,12);
+            return cell;
+        }
+        var strip=Columns(4,
+            Metric(Tr("Bench.queueTime"),QueryTime(burstResult.N("p95")),Tr("Bench.waitIncluded"),Teal),
+            Metric(Tr("Bench.aps"),Num(best.N("aps")),Tr("Bench.clients")+"  "+Num(best.N("clients"))+"   ·   P95  "+QueryTime(best.N("p95")),Ink),
+            Metric(Tr("CPU"),Percent(benchPeakCpu),Tr("Peak"),Ink),
+            Metric(Tr("Memory"),Percent(ram),Tr("Peak"),Ink));
+        panel.Children.Add(new Border{Background=Paint(Bg),CornerRadius=new CornerRadius(9),
+            Margin=new Thickness(0,14,0,13),Child=strip});
+        var change=WrapText(Tr("Bench.compare")+"    "+(gain>0?"+":"")+Percent(gain),13,Ink,true);
+        panel.Children.Add(change);
+        void Insight(string icon,string message,bool caution){
+            var mark=Symbol(icon,18,caution?Amber:Teal);
+            mark.VerticalAlignment=VerticalAlignment.Top;
+            mark.Margin=new Thickness(0,2,9,0);
+            var note=WrapText(message,14,Ink);
+            note.LineHeight=23;
+            var line=new Grid{Margin=new Thickness(0,6,0,0)};
+            line.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(note,1);
+            line.Children.Add(mark);line.Children.Add(note);
+            panel.Children.Add(line);
+        }
+        if(cpu>=90)Insight("cpu",string.Format(Tr("Bench.hot"),Percent(cpu)),true);
+        if(wait>=10)Insight("disk",string.Format(Tr("Bench.io"),Percent(wait)),true);
+        if(ram>=90)Insight("ram",Tr("Bench.ramHigh"),true);
+        if(!(cpu>=90||wait>=10||ram>=90))Insight("transactions",Tr(gain<10?"Bench.flat":"Bench.rising"),false);
         return Card(panel);
     }
     UIElement BenchmarkPanel(){
@@ -249,10 +277,6 @@ partial class MonitorWindow {
         var burstRows=burstHistory.Select(r=>new[]{Tr(mixes[(int)r.N("mix")]),Num(r.N("actions")),Num(r.N("clients")),
             Num(r.N("aps")),QueryTime(r.N("mean")),QueryTime(r.N("p95")),QueryTime(r.N("peak"))});
         var explanation=Tr("Bench.help");
-        if(benchSteps.Count==4){
-            double growth=BenchGain();
-            explanation+="   "+Tr("Bench.compare")+"   "+(growth>0?"+":"")+Percent(growth);
-        }
         return Stack(Table(Tr("Bench.results")+(benchState==""?"":"   ·   "+Tr(mixes[runMix])),explanation,
             new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time"},
             new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1},rows),
