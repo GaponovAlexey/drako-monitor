@@ -67,25 +67,27 @@ partial class MonitorWindow {
     }
     readonly Grid windowStage=new Grid();
     Grid settingsStage;
+    static readonly object WaveTag=new object();
     static void Reveal(Grid stage){
         if(stage==null||!stage.IsVisible||stage.ActualWidth<1||stage.ActualHeight<1)return;
 
-        var visual=stage.Children[0] as FrameworkElement;
-        if(visual==null||!visual.IsArrangeValid)return;
+        if(!stage.IsArrangeValid)return;
         double w=stage.ActualWidth,h=stage.ActualHeight;
-        var dpi=VisualTreeHelper.GetDpi(visual);
+        var dpi=VisualTreeHelper.GetDpi(stage);
         double scale=Math.Min(Math.Max(dpi.DpiScaleX,dpi.DpiScaleY),Math.Sqrt(4000000/(w*h)));
         var old=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w*scale),(int)Math.Ceiling(h*scale),96*scale,96*scale,PixelFormats.Pbgra32);
         // Capture the visible blend as well when another palette is chosen mid-transition.
         old.Render(stage);old.Freeze();
-        if(stage.Children.Count>1)stage.Children.RemoveAt(1);
+        for(int i=stage.Children.Count-1;i>=0;i--)
+            if(stage.Children[i] is Image prior&&ReferenceEquals(prior.Tag,WaveTag))stage.Children.RemoveAt(i);
         var mask=new LinearGradientBrush{StartPoint=new Point(0,1),EndPoint=new Point(1,0)};
         // Move a broad, feathered edge along the diagonal. Both corners fully settle.
         var slide=new TranslateTransform();
         mask.RelativeTransform=slide;
         foreach(var stop in new[]{(0.0,0),(.08,18),(.20,128),(.32,237),(.40,255)})
             mask.GradientStops.Add(new GradientStop(Color.FromArgb((byte)stop.Item2,0,0,0),stop.Item1));
-        var wave=new Image{Source=old,Stretch=Stretch.Fill,OpacityMask=mask,IsHitTestVisible=false};
+        var wave=new Image{Tag=WaveTag,Source=old,Stretch=Stretch.Fill,OpacityMask=mask,IsHitTestVisible=false};
+        Panel.SetZIndex(wave,int.MaxValue);
         stage.Children.Add(wave);
         DoubleAnimation Move(double sign)=>new DoubleAnimation(-.4*sign,sign,TimeSpan.FromMilliseconds(920)){
             EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}};

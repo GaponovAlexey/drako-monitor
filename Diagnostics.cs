@@ -110,9 +110,15 @@ partial class MonitorWindow {
         result["nextOffset"]=page.Length>20?(object)(offset+20):null;
     }
     Row baseline;
-    void ResetDiagnostics(){lastComparison=null;comparingQueries=false;comparisonGeneration++;serverFrames.Clear();archivedChanges=0;loadingFrames=false;ownQueries.Clear();intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
+    void ResetDiagnostics(){ResetQueryRange();lastComparison=null;comparingQueries=false;comparisonGeneration++;serverFrames.Clear();archivedChanges=0;loadingFrames=false;ownQueries.Clear();intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
     void RecordCounters(Row now){
-        if(baseline!=null&&(baseline.N("qEpoch")!=now.N("qEpoch")||baseline.S("database")!=now.S("database"))){intervals.Clear();structures.Clear();baseline=null;}
+        if(baseline!=null&&(!baseline.N("qEpoch").Equals(now.N("qEpoch"))||baseline.S("database")!=now.S("database"))){
+            // Invalidate both the display and an outstanding archive response.
+            queryRevision++;querySummary=null;lastComparison=null;comparisonGeneration++;
+            selectedQuery="";queryPage=0;intervals.Clear();structures.Clear();ownQueries.Clear();
+            if(baseline.S("database")!=now.S("database")){serverFrames.Clear();archivedChanges=0;loadingFrames=false;}
+            baseline=null;
+        }
         foreach(var q in now.Rows("queries"))if(q.S("monitor")=="True")ownQueries.Add(q.S("id"));
         if(now.TryGetValue("shapes",out var obj)&&obj is Row shapes)
             foreach(var pair in shapes)structures[pair.Key]=pair.Value as string;

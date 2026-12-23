@@ -88,7 +88,7 @@ sealed class History {
     }
     public static bool Break(Row a,Row b){
         bool minute=a.ContainsKey("minute")||b.ContainsKey("minute");
-        return (!minute&&b.ContainsKey("gap"))||((DateTime)b["timestamp"]-(DateTime)a["timestamp"]).TotalSeconds>(minute?91:25);
+        return (DateTime)b["timestamp"]<=(DateTime)a["timestamp"]||(!minute&&b.ContainsKey("gap"))||((DateTime)b["timestamp"]-(DateTime)a["timestamp"]).TotalSeconds>(minute?91:25);
     }
     public void Append(Row r){
         var utc=(DateTime)r["timestamp"];
@@ -223,8 +223,50 @@ sealed class History {
             keep.Clear();Array.Clear(min,0,min.Length);Array.Clear(max,0,max.Length);
             Array.Clear(delta,0,2);Array.Clear(pair,0,4);
         }
-        foreach(var day in days.Where(t=>t>=from.Date&&t<=before.Date))
-        foreach(var name in Files(day)){
+        void Include(Row row){
+            var at=(DateTime)row["timestamp"];
+            long ticks=at.Ticks;
+            row["compact"]=true;
+            long next=(ticks-from.Ticks)/stride;
+            if(next!=bin){Flush();bin=next;}
+
+            bool gap=previous==null||Break(previous,row);
+            if(gap){
+                row["gap"]=true;keep.Add(row);
+                if(previous!=null&&rows.LastOrDefault()!=previous)keep.Add(previous);
+            }
+            foreach(int i in plotted){
+                string key=fields[i];
+                if(!row.TryGetValue(key,out var val))continue;
+                double v=(double)val;
+                if(min[i]==null||v<(double)min[i][key])min[i]=row;
+                if(max[i]==null||v>(double)max[i][key])max[i]=row;
+            }
+            if(!gap)for(int k=0;k<2;k++){
+                string key=k==0?"diskUsed":"dbSize";
+                if(!row.TryGetValue(key,out var curr)||!previous.TryGetValue(key,out var last))continue;
+                double diff=(double)curr-(double)last;
+                row[key+"Change"]=diff;row["interval"]=(at-(DateTime)previous["timestamp"]).TotalSeconds;
+                if(Math.Abs(diff)>delta[k]){
+                    delta[k]=Math.Abs(diff);pair[k*2]=previous;pair[k*2+1]=row;
+                }
+            }
+            previous=row;
+        }
+        foreach(var day in days.Where(t=>t>=from.Date&&t<=before.Date)){
+            var files=Files(day).ToArray();
+            if(files.Length>1){
+                // Backfilled minutes in a newer schema can precede the older file.
+                var mixed=new List<Row>();
+                foreach(var file in files){stop.ThrowIfCancellationRequested();ReadFile(day,file,mixed);}
+                foreach(var row in mixed.OrderBy(x=>(DateTime)x["timestamp"]).ThenBy(x=>x.ContainsKey("minute"))){
+                    var stamp=(DateTime)row["timestamp"];
+                    if(stamp>=from&&stamp<before&&(previous==null||stamp>(DateTime)previous["timestamp"]))Include(row);
+                }
+                continue;
+            }
+            if(files.Length==0)continue;
+            string name=files[0];
             int count=Schema(name).Length,record=9+4*count;
             stop.ThrowIfCancellationRequested();
             using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
@@ -241,39 +283,15 @@ sealed class History {
                         long ticks=BitConverter.ToInt64(buf,pos);
                         if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks||ticks<from.Ticks||ticks>=before.Ticks)continue;
                         var at=new DateTime(ticks,DateTimeKind.Utc);
-                        long next=(ticks-from.Ticks)/stride;
-                        if(next!=bin){Flush();bin=next;}
-                        
                         var row=new Row(24){{"timestamp",at},{"compact",true}};
                         if(buf[pos+8]==2)row["minute"]=true;
                         if(buf[pos+8]==1)row["gap"]=true;
-                        bool gap=previous==null||Break(previous,row);
-                        if(gap){
-                            row["gap"]=true;keep.Add(row);
-                            if(previous!=null&&rows.LastOrDefault()!=previous)keep.Add(previous);
-                        }
                         foreach(int i in values){
                             if(i>=count)continue;
                             float v=BitConverter.ToSingle(buf,pos+9+4*i);
                             if(!float.IsNaN(v)&&!float.IsInfinity(v))row[fields[i]]=(double)v;
                         }
-                        foreach(int i in plotted){
-                            string key=fields[i];
-                            if(!row.TryGetValue(key,out var val))continue;
-                            double v=(double)val;
-                            if(min[i]==null||v<(double)min[i][key])min[i]=row;
-                            if(max[i]==null||v>(double)max[i][key])max[i]=row;
-                        }
-                        if(!gap)for(int k=0;k<2;k++){
-                            string key=k==0?"diskUsed":"dbSize";
-                            if(!row.TryGetValue(key,out var curr)||!previous.TryGetValue(key,out var last))continue;
-                            double diff=(double)curr-(double)last;
-                            row[key+"Change"]=diff;row["interval"]=(at-(DateTime)previous["timestamp"]).TotalSeconds;
-                            if(Math.Abs(diff)>delta[k]){
-                                delta[k]=Math.Abs(diff);pair[k*2]=previous;pair[k*2+1]=row;
-                            }
-                        }
-                        previous=row;
+                        Include(row);
                     }
                 }
             }

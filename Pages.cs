@@ -343,7 +343,7 @@ partial class MonitorWindow {
     int querySort=TotalTimeColumn,queryPage;
     bool fromBenchmark,openTopQuery;
     void OpenBenchQueries(bool writes){
-        querySort=writes?TempWritesColumn:TotalTimeColumn;
+        ResetQueryRange();querySort=writes?TempWritesColumn:TotalTimeColumn;
         queryPage=0;queryDescending=true;slowOnly=false;
         selectedQuery=querySearch="";
         fromBenchmark=openTopQuery=true;
@@ -375,11 +375,17 @@ partial class MonitorWindow {
     }
     UIElement Queries(){
         if(comparingQueries)return PeriodView();
-        var records=d.Rows("queries").ToList();
+        bool limited=queryRange!=Profile.AllTime;
+        if(limited&&querySummary==null){
+            RefreshQueryRange();
+            return Card(T(Tr("Queries")+" …",15,Muted));
+        }
+        Row summary=limited?querySummary:d;
+        var records=summary.Rows("queries").ToList();
         string Key(Row row)=>row.S("userid")+"/"+row.S("id");
         var fields=new[]{"op","calls","avg","peak","ms","share","rows","spill"};
         var labels=new[]{"Query type","Calls","Mean time","Peak time","Time spent","Time share","Rows","Temporary writes"};
-        double Value(Row row,string field)=>field=="share"?Pct(row.N("ms"),N("execMs")):row.N(field);
+        double Value(Row row,string field)=>field=="share"?Pct(row.N("ms"),summary.N("execMs")):row.N(field);
         string Cell(Row row,string field){
             double n=Value(row,field);
             switch(field){
@@ -393,6 +399,45 @@ partial class MonitorWindow {
         var results=Stack();
         var search=Entry(new TextBox{Text=querySearch,MaxLength=100,MinWidth=120,ToolTip=Tr("Search")});
         System.Windows.Automation.AutomationProperties.SetName(search,Tr("Search"));
+        Border QueryExport(List<Row> scope,bool single){
+            DateTime at=limited&&summary.TryGetValue("until",out var boundary)?(DateTime)boundary:
+                d.TryGetValue("queryStamp",out var stamp)?(DateTime)stamp:AtUtc(d);
+            double observed=summary.N("qAge"),total=summary.N("execMs");
+            bool partial=limited?summary.S("partial")=="True":summary.N("qcount")>records.Count;
+            int length=queryRange;
+            string Build(){
+                var buf=new System.Text.StringBuilder();
+                string F(double x)=>double.IsNaN(x)||double.IsInfinity(x)?"NA":x.ToString("0.###",System.Globalization.CultureInfo.InvariantCulture);
+                buf.AppendLine("Drako Monitor | PostgreSQL | "+Iso(at));
+                buf.AppendLine("Window: "+(limited?length+" min":"since statistics reset")+" | observed_s="+F(observed)+
+                    " | partial="+partial+" | matching_rows="+scope.Count+" | database_ms="+F(total));
+                buf.AppendLine("Check latency, total cost and temporary writes. These are leads, not proven causes. NA = unavailable.");
+                var picks=new List<Row>();
+                void Pick(Row row){if(row!=null&&!picks.Contains(row)&&picks.Count<5)picks.Add(row);}
+                var ranked=scope.OrderByDescending(x=>x.N("ms")).ToArray();
+                Pick(ranked.FirstOrDefault());
+                Pick(scope.Where(x=>x.N("avg")>=100).OrderByDescending(x=>x.N("avg")).FirstOrDefault());
+                Pick(scope.Where(x=>x.N("spill")>0).OrderByDescending(x=>x.N("spill")).FirstOrDefault());
+                foreach(var row in ranked.Take(5))Pick(row);
+                foreach(var r in picks){
+                    string id=r.S("id");
+                    if(!long.TryParse(id,out _))continue;
+                    var reasons=new List<string>();
+                    if(ranked.Take(3).Contains(r))reasons.Add("top total time");
+                    if(r.N("avg")>=100)reasons.Add("mean >=100 ms");
+                    if(r.N("spill")>0)reasons.Add("temp writes");
+                    if(reasons.Count==0)reasons.Add("top 5 total time");
+                    buf.AppendLine("ID "+id+" | "+(single?"selected":string.Join(", ",reasons))+" | monitor="+ownQueries.Contains(id));
+                    buf.AppendLine("calls="+F(r.N("calls"))+" mean_ms="+F(r.N("avg"))+" peak_ms="+F(r.N("peak"))+
+                        " total_ms="+F(r.N("ms"))+" share_pct="+F(Pct(r.N("ms"),total))+" rows="+F(r.N("rows"))+" temp_bytes="+F(r.N("spill")));
+                    if(structures.TryGetValue(id,out var pattern)&&!string.IsNullOrEmpty(pattern))
+                        buf.AppendLine("Pattern: "+(pattern.Length>360?pattern.Substring(0,360)+"...":pattern));
+                }
+                return buf.ToString();
+            }
+            return ExportActions(new Lazy<System.Threading.Tasks.Task<string>>(()=>System.Threading.Tasks.Task.FromResult(Build())),
+                "Drako-Queries-"+at.ToString("yyyyMMdd-HHmmss")+"-UTC.txt",false,true);
+        }
         void Render(){
             var filtered=records.Where(r=>(!slowOnly||r.N("avg")>=100)&&
                 (QueryLabel(r)+" "+r.S("relation")+" "+r.S("op")+" "+r.S("id")).IndexOf(querySearch.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
@@ -478,17 +523,39 @@ partial class MonitorWindow {
             UIElement Detail(string[] cells){
                 var row=data[cells];
                 if(selectedQuery!=Key(row))return null;
-                var facts=Stack(WrapText(Tr("Query ID")+"   "+row.S("id")+"     "+row.S("relation"),13,Ink,true),
-                    WrapText(Tr("Column.Query ID")+"  "+Tr("Query hint"),12,Muted));
+                string id=row.S("id");
+                var facts=Stack(WrapText(Tr("Query ID")+"   "+id+"     "+row.S("relation"),14,Ink,true));
+                bool available=structures.TryGetValue(id,out var sql)&&!string.IsNullOrWhiteSpace(sql);
+                var pattern=WrapText(available?sql:Tr("SQL.missing"),14,available?Teal:Muted);
+                if(available)pattern.FontFamily=new System.Windows.Media.FontFamily("Consolas");
+                pattern.Margin=new Thickness(0,5,0,6);
+                facts.Children.Add(T(Tr("SQL.pattern"),13,Muted,true));
+                facts.Children.Add(pattern);
+                var until=limited&&summary.TryGetValue("until",out var boundary)?(DateTime)boundary:DateTime.UtcNow;
+                var since=limited?until.AddMinutes(-queryRange):DateTime.MinValue;
+                var recent=Window(since,until).Reverse()
+                    .Select(f=>(frame:f,changes:f.values.Where(v=>v.id==id).ToArray()))
+                    .Where(x=>x.changes.Length>0).Take(5).Select(x=>{
+                        var v=MergeDelta(x.changes);
+                        return new[]{x.frame.from.ToLocalTime().ToString("dd.MM HH:mm:ss")+" → "+x.frame.to.ToLocalTime().ToString("HH:mm:ss")+(x.frame.incomplete?" *":""),
+                            Num(v.calls),QueryTime(v.ms/v.calls),QueryTime(v.peak),QueryTime(v.ms),Num(v.rows),Size(v.bytes)};
+                    }).ToArray();
+                if(recent.Length>0)
+                    facts.Children.Add(Table(Tr("SQL.intervals"),recent.Any(entry=>entry[0].EndsWith(" *",StringComparison.Ordinal))?Tr("Period.gaps"):"",
+                        new[]{"Time","Calls","Mean time","Peak time","Time spent","Rows","Temporary writes"},
+                        new[]{2.7,1,1.2,1.2,1.2,1,1.2},recent));
+                else facts.Children.Add(WrapText(Tr("SQL.intervals")+" · "+Tr("No sample")));
+                facts.Children.Add(QueryExport(new List<Row>{row},true));
                 facts.Margin=new Thickness(34,6,20,13);
                 return facts;
             }
-            var help="";
-            if(N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
+            var help=limited?(!(summary.N("qAge")>0)?Tr("Period.missing"):summary.S("partial")=="True"?Tr("Period.gaps"):""):"";
+            if(!limited&&N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
             results.Children.Add(Table(Tr(slowOnly?"Slow queries":"Queries"),help,labels,
                 new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:Line(previous,range,next),
                 sort:i=>{openTopQuery=false;queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
                 sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));
+            if(list.Count>0)results.Children.Add(Pair(Heading(Tr("SQL.report"),"saved",14),QueryExport(list,false)));
         }
         void Filter(bool slow){openTopQuery=false;slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
         var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
@@ -498,11 +565,12 @@ partial class MonitorWindow {
         toolbar.Margin=new Thickness(6);
         search.TextChanged+=(s,e)=>{openTopQuery=false;querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
         Render();
+        string coverage=limited?QueryCoverage():Tr("Cumulative statistics");
         return Stack(Columns(4,
-            Metric(Tr("Distinct queries"),V("qcount"),Tr("Over")+" "+Duration(N("qAge")),Violet),
-            Metric(Tr("Calls"),V("calls"),Tr("Cumulative statistics"),Blue),
-            Metric(Tr("Average time"),QueryTime(N("execMs")/N("calls")),Tr("Execution time only"),Teal),
-            Metric(Tr("Slow queries"),V("slowN"),Tr("Share of execution time")+" · "+Percent(N("slowShare")),Amber)),
+            Metric(Tr("Distinct queries"),Num(summary.N("qcount")),Tr("Over")+" "+Duration(summary.N("qAge")),Violet),
+            Metric(Tr("Calls"),Num(summary.N("calls")),coverage,Blue),
+            Metric(Tr("Average time"),QueryTime(summary.N("execMs")/summary.N("calls")),Tr("Execution time only"),Teal),
+            Metric(Tr("Slow queries"),Num(summary.N("slowN")),Tr("Share of execution time")+" · "+Percent(summary.N("slowShare")),Amber)),
             toolbar,results);
     }
     UIElement Services(){

@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.74.0.0")]
-[assembly:AssemblyFileVersion("1.74.0.0")]
+[assembly:AssemblyVersion("1.75.0.0")]
+[assembly:AssemblyFileVersion("1.75.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -198,11 +198,11 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.74";
+        StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.75";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
-        MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=screenshots?WindowStartupLocation.Manual:WindowStartupLocation.CenterScreen;
         Typography(this);Background=Paint(Bg);
         feed=new Feed(Dispatcher,Sample,Report);
         feed.Benchmark+=BenchmarkEvent;
@@ -382,6 +382,7 @@ partial class MonitorWindow : Window {
         }
         foreach(int n in Profile.Periods)
             ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
+                if(page==4){SelectQueryRange(n);return;}
                 if(n>1440){archiveDay=null;archive=null;}
                 if(n<=1440)ResetRange();
                 tablePage=operationPage=eventPage=0;selectedChange=null;period=n;
@@ -389,8 +390,8 @@ partial class MonitorWindow : Window {
                     try{profile.Period=n;if(!saveAfterLogin)profile.Save();}catch{Note(Tr("The time range will reset when you close the window."));}
                 }
                 Menu();ShowPage(false);
-            },period==n));
-        ranges.Visibility=page<=3?Visibility.Visible:Visibility.Collapsed;
+            },(page==4?queryRange:period)==n));
+        ranges.Visibility=ShowRanges?Visibility.Visible:Visibility.Collapsed;
     }
     void Note(string text){
         message.Text=text;
@@ -402,7 +403,7 @@ partial class MonitorWindow : Window {
         description.Height=fixedLine?22:double.NaN;
         description.TextWrapping=fixedLine?TextWrapping.NoWrap:TextWrapping.Wrap;
         description.TextTrimming=fixedLine?TextTrimming.CharacterEllipsis:TextTrimming.None;
-        description.Text=fixedLine&&alert?message.Text:descriptions[page];
+        description.Text=fixedLine&&alert?message.Text:page==4&&queryRange!=Profile.AllTime?Tr("Period.local"):descriptions[page];
         description.Foreground=Paint(fixedLine&&alert?Amber:Muted);
         description.ToolTip=fixedLine?description.Text:null;
     }
@@ -447,10 +448,11 @@ partial class MonitorWindow : Window {
         if(reuse)foreach(var k in new[]{"tables","tableStamp","tableDbSize"})if(latestRow.ContainsKey(k))next[k]=latestRow[k];
         bool reuseQueries=!first&&next.ContainsKey("reuseQueries")&&latestRow!=null&&latestRow.ContainsKey("queries")&&next.S("database")==latestRow.S("database");
         if(reuseQueries)next["queries"]=latestRow["queries"];
-        if(first){selectedQuery=querySearch=tableSearch="";tablePage=queryPage=0;}
+        if(first){ResetQueryRange();selectedQuery=querySearch=tableSearch="";tablePage=queryPage=0;}
         if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
         Calculate(next,first?null:latestRow);
         if(!reuseQueries&&next.ContainsKey("queries"))RecordCounters(next);
+        bool framesFinished=loadingFrames&&next.ContainsKey("queryFrames")&&next.S("queryLoading")!="True";
         if(next.ContainsKey("queryFrames"))ImportQueryFrames(next);
         if(next.ContainsKey("queries"))next["queryStamp"]=reuseQueries&&latestRow.TryGetValue("queryStamp",out var received)?received:next["timestamp"];
         if(!reuse&&next.ContainsKey("tables")){next["tableStamp"]=next["timestamp"];next["tableDbSize"]=next.N("dbSize");}
@@ -489,6 +491,7 @@ partial class MonitorWindow : Window {
         if(next.S("dbState")=="old")alerts.Add(Tr("Detailed statistics require PostgreSQL 14 or later."));
         var names=new Dictionary<string,string>{{"minutes",Tr("Server history")},{"indexes",Tr("Indexes without scans")},{"firewall",Tr("UFW firewall")},{"logins",Tr("SSH log")},{"processes",Tr("processes")},{"db","PostgreSQL"},{"tables",Tr("tables")},{"authCache",Tr("Session cache")},{"queries",Tr("queries")},{"host",Tr("server")},{"system",Tr("services")},{"web","Nginx"},{"io",Tr("disk")},{"network",Tr("network")},{"services",Tr("containers")}};
         foreach(var v in (System.Collections.IEnumerable)next["errors"])alerts.Add((Tr("No data •")+" ")+(names.ContainsKey(v.ToString())?names[v.ToString()]:v.ToString()));
+        if(page==4&&!comparingQueries&&(!reuseQueries||framesFinished)&&queryRange!=Profile.AllTime&&IsVisible)RefreshQueryRange();
         Signal(next,first,alerts);
         if(first&&alerts.Count==0)alerts.Add(Tr("Connected. Rates will appear in 10 seconds."));
         Note(string.Join("      ·      ",alerts));
@@ -504,7 +507,7 @@ partial class MonitorWindow : Window {
         refreshBenchmark=null;
         benchCharts.Clear();
         UpdateContextLine();
-        ranges.Visibility=page<=3&&d!=null?Visibility.Visible:Visibility.Collapsed;
+        ranges.Visibility=ShowRanges&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
         double pos=top?0:body.VerticalOffset;
         bool offline=!demo&&(!feed.Live||feed.Stopping);

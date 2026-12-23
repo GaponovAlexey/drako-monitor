@@ -15,7 +15,7 @@ partial class MonitorWindow {
         toggle.Visibility=clear.Visibility=Visibility.Collapsed;
         server.Text="atlas.example  /  PostgreSQL 16";
         info.Text=Loc.Tr("Demo data");info.Foreground=Paint(Teal);
-        var end=new DateTime(2026,6,8,14,30,0,DateTimeKind.Local).ToUniversalTime();
+        var end=DateTime.UtcNow.AddSeconds(-10);
         var rng=new Random(128);
         const double gb=1073741824,mb=1048576;
         for(int i=0;i<=90;i++){
@@ -30,7 +30,7 @@ partial class MonitorWindow {
                 {"wrRate",mb*(traffic+Math.Pow(Math.Cos(i*.19),12)+(i==38?112:0))},{"clients",15+Math.Round(12*traffic)},{"active",2+Math.Round(4*wave)},
                 {"clusterClients",31},{"limit",100},{"connPct",31},{"dbSize",(8.62+i*.00065+(i>=58?.0215:0))*gb},{"tablesN",84},{"cache",99.4},{"waiting",0},
                 {"commitsRate",58+traffic*44},{"rollsRate",rng.NextDouble()},{"tps",58+traffic*44},{"writeRows",traffic*100},{"deletedRate",wave*12},
-                {"walRate",traffic*mb},{"tempRate",wave*156000},{"rps",51},{"http",510},{"bad",1},{"error",0},{"took",74},
+                {"walRate",traffic*mb},{"tempRate",wave*156000},{"rps",50+traffic*38},{"intervalCache",99.4-wave*1.2},{"hitsRate",320+traffic*870},{"readsRate",8+wave*30},{"apiAvg",34+traffic*26},{"apiPeak",80+wave*145},{"apiTimingVersion",1},{"apiSlow",0},{"ioBusy",12+15*traffic},{"http",510},{"bad",1},{"error",0},{"took",74},
                 {"live",2741013},{"dead",7215},{"qcount",392},{"calls",172942},{"execMs",421919},{"qAge",78210},
                 {"nginx","active"},{"postgres","active"},{"backup","active"},{"backupResult","success"},{"archiveAge",735},
                 {"idle",12},{"idleTx",0},{"pgVersion",160004},{"pgUp",259800},{"accepted",3},{"failed",1}
@@ -58,16 +58,92 @@ partial class MonitorWindow {
             {"at",new DateTimeOffset(end.AddMinutes(-16-i*53)).ToUnixTimeSeconds()},{"address",ip},
             {"user",i==1?"deploy":"ops"},{"method","publickey"},{"current",i==0?1:0},
             {"device",i==1?"MacBook Pro":"—"},{"region",new[]{"Toronto, ON, CA","London, GB","—"}[i]}}).ToArray();
+        var now=new DateTimeOffset(end).ToUnixTimeSeconds();
+        latestRow["copyAt"]=now-3220;latestRow["certUntil"]=now+64*86400;
+        latestRow["minuteAt"]=now-40;latestRow["minutePg"]=1;latestRow["updates"]=3;
+        latestRow["securityUpdates"]=0;latestRow["copies"]=7;latestRow["copySize"]=5.3*gb;
+        latestRow["repoStatus"]=0;latestRow["archiveBad"]=0;latestRow["healthMs"]=37;
+        for(int j=0;j<320;j++){
+            var hour=DateTime.Today.AddHours(DateTime.Now.Hour-j);
+            double busy=Math.Pow(Math.Sin(hour.Hour*.105),4)*(.68+.32*rng.NextDouble());
+            buckets[hour]=new[]{8+busy*74,31+busy*34,12+busy*85,mb*(.3+busy*7)};
+        }
+        int k=0;
+        foreach(var source in (Row[])latestRow["fwSources"]){
+            int city=k++%4;
+            source["lat"]=new[]{52.2,52.5,40.7,43.6}[city];
+            source["lon"]=new[]{21,13.4,-74,-79.4}[city];
+        }
+        var login=((Row[])latestRow["logins"])[1];login["lat"]=51.5;login["lon"]=-.12;
+        var queries=(Row[])latestRow["queries"];
+        for(int i=0;i<queries.Length;i++){
+            var q=queries[i];q["relation"]=tables[i]["name"];
+            q["op"]=new[]{"select","insert","update","with"}[i%4];
+            double avg=new[]{124.3,36.2,8.7,5.8,142.5,61.4,4.8,14.2}[i];
+            structures[(string)q["id"]]=new[]{"SELECT ? FROM ? WHERE ? = ?","INSERT INTO ? (?) VALUES (?)","UPDATE ? SET ? = ? WHERE ? = ?","WITH ? AS (SELECT ? FROM ?) SELECT ? FROM ?"}[i%4];
+            q["avg"]=avg;q["peak"]=avg*3.4;q["calls"]=(int)((double)(int)q["ms"]/avg)+1;
+            q["ms"]=(int)q["calls"]*avg;q["spill"]=i==3?8*mb:0;
+        }
+        latestRow["processes"]=new[]{"postgres","api","nginx"}.Select((name,i)=>new Row{
+            {"name",name},{"count",8-i*3},{"mem",mb*680/(i+1)},{"cpu",34.8/(i+1)}}).ToArray();
+        latestRow["unused"]=new[]{new Row{{"relation","public.events"},{"name","events_region_idx"},{"bytes",18*mb}}};
+        latestRow["statsSince"]=now-78210;
+        foreach(var item in new Row{{"buffers",4*gb},{"imageBytes",3.2*gb},{"buildBytes",403*mb},{"steal",.2},
+            {"swapUsed",0},{"swap",2*gb},{"rx",23*gb},{"tx",31*gb},{"wr",44*gb},{"drops",0},{"checkpoints",86},
+            {"forced",2},{"vacuum",1},{"locks",0},{"replicas",1},{"returnedRate",2470},{"fetchedRate",335},
+            {"insertedRate",18},{"updatedRate",35},{"files",4},{"oldest",2},{"longest",1},{"deadlocks",0},{"sessionsLost",0}})latestRow[item.Key]=item.Value;
+        latestRow["qcount"]=queries.Length;latestRow["calls"]=queries.Sum(x=>(int)x["calls"]);
+        double total=queries.Sum(x=>(double)x["ms"]);
+        latestRow["execMs"]=total;latestRow["slowN"]=2;
+        latestRow["slowShare"]=100*queries.Where(x=>(double)x["avg"]>=100).Sum(x=>(double)x["ms"])/total;
+        for(int i=15;i>0;i--){
+            var start=end.AddMinutes(-i);
+            intervals.Add(new Interval{from=start,to=start.AddMinutes(1),values=queries.Select((q,k)=>{
+                double calls=1+(k*11+i*3)%31,avg=(double)q["avg"];
+                return new Delta{id=(string)q["id"],calls=calls,ms=calls*avg,rows=calls*2,peak=avg*2,upper=avg*2};
+            }).ToArray()});
+        }
+        if(screenshots)DemoBenchmark(end,rng,mb);
+        period=15;
         Menu();Note("");ShowPage(true);
         if(screenshots)Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(ExportDemo));
+    }
+    void DemoBenchmark(DateTime end,Random rng,double mb){
+        benchState="done";benchOrigin=end.AddSeconds(-12);
+        for(int j=0;j<4;j++){
+            int clients=new[]{1,4,8,16}[j],speed=new[]{5240,14800,19200,24160}[j];
+            double delay=new[]{.44,.82,1.36,2.12}[j];
+            benchSteps.Add(new Row{{"clients",clients},{"span",3},{"actions",speed*3},{"aps",speed},
+                {"qps",speed*1.15},{"mean",clients*1000.0/speed},{"p95",delay},{"peak",delay*5}});
+            for(int i=0;i<30;i++){
+                double t=j*3+i*.1,noise=rng.NextDouble(),aps=speed*(.92+noise*.16);
+                var point=new Row{{"time",t},{"timestamp",benchOrigin.AddSeconds(t)},{"clients",clients},
+                    {"aps",aps},{"qps",aps*1.15},{"latency",delay*(1.18-noise*.36)},
+                    {"cpu",new[]{20,54,71,92}[j]+noise*7},{"cpuWait",noise*2},{"ramPct",39+t*.6},
+                    {"ioBusy",13+j*6+noise*8},{"rdRate",noise*mb},{"wrRate",mb*(j+noise*4+(i==6?22:0))},
+                    {"rxRate",noise*28000},{"txRate",(noise+j)*45000}};
+                loadSamples.Add(point);benchSamples.Add(point);
+            }
+        }
+        burstResult=new Row{{"actions",1000},{"clients",8},{"span",.08},{"mean",39.1},{"p95",72.5},{"peak",80},{"aps",12500},{"mix",0}};
+        burstHistory.Add(burstResult);
     }
     void ExportDemo(){
         var folder=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screenshots");
         Directory.CreateDirectory(folder);
         if(Directory.GetFiles(folder,"*.png").Length>0){MessageBox.Show("Choose an empty screenshots folder before exporting.","Drako Monitor");Close();return;}
-        string[] names={"overview","server","postgresql","tables","queries","services","security","vpn"};
-        foreach(int i in new[]{0,1,2,3,4,5,6,7}){
+        string[] names={"overview","server","postgresql","tables","queries","services","security","vpn","reliability","stress-test"};
+        var surface=new System.Windows.Controls.Canvas();
+        windowStage.Children.Remove(root);
+        windowStage.Children.Add(surface);
+        surface.Children.Add(root);root.Width=1480;
+        for(int i=0;i<names.Length;i++){
+            root.Height=1000;
             page=i;Menu();ShowPage(true);root.UpdateLayout();
+            double height=Math.Ceiling(root.ActualHeight+body.ExtentHeight-body.ViewportHeight);
+            root.Height=height;
+
+            root.UpdateLayout();
             var image=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
             image.Render(root);
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));

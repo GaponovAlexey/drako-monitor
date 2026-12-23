@@ -89,8 +89,9 @@ partial class MonitorWindow {
     }
 
     Border ReportActions(bool partial){
-        var source=reportSource;
-        string name="Drako-Monitor-"+benchOrigin.ToString("yyyyMMdd-HHmmss",CultureInfo.InvariantCulture)+"-UTC.txt";
+        return ExportActions(reportSource,"Drako-Monitor-"+benchOrigin.ToString("yyyyMMdd-HHmmss",CultureInfo.InvariantCulture)+"-UTC.txt",partial);
+    }
+    Border ExportActions(Lazy<Task<string>> source,string name,bool partial,bool compact=false){
         var title=Heading(Tr("Bench.report"),"saved",14);
         Button copy=null,save=null;
         copy=Btn("",()=>Export(false),true);
@@ -101,6 +102,7 @@ partial class MonitorWindow {
             b.ToolTip=caption;
             System.Windows.Automation.AutomationProperties.SetName(b,caption);
             if(!ok){
+                if(compact&&!error){b.Content=Line(Symbol(file?"report-save":"report-copy",18,Teal),T("  "+caption,14,Teal,true));return;}
                 b.Content=Symbol(error?"blocked":file?"report-save":"report-copy",22,error?Amber:Teal);
                 return;
             }
@@ -119,7 +121,7 @@ partial class MonitorWindow {
             tick.BeginAnimation(OpacityProperty,fade);
         }
         foreach(var b in new[]{copy,save}){
-            b.Height=40;b.Width=54;b.Padding=new Thickness(0);b.Margin=new Thickness(0);
+            b.Height=40;b.Width=compact?double.NaN:54;b.Padding=compact?new Thickness(12,0,12,0):new Thickness(0);b.Margin=new Thickness(0);
             ToolTipService.SetInitialShowDelay(b,300);
             Label(b);
         }
@@ -143,6 +145,7 @@ partial class MonitorWindow {
                 Label(target,error:true);
             }finally{copy.IsEnabled=save.IsEnabled=true;}
         }
+        if(compact)return new Border{Child=Line(copy,save),HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,6,0,0)};
         return new Border{Child=Stack(title,Line(copy,save)),Width=144,Background=Paint(Bg),CornerRadius=new CornerRadius(10),
             Padding=new Thickness(14,10,14,10),
             HorizontalAlignment=HorizontalAlignment.Right,Margin=partial?new Thickness(0,8,0,0):new Thickness(10,0,0,0)};

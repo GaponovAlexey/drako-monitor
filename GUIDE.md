@@ -234,6 +234,12 @@ On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
 
+## Query periods and compact reports (1.75 preview)
+
+Use the range selector above Queries to update the four summary cards and the sortable list together. All uses cumulative PostgreSQL counters since reset. Shorter ranges use available changes, grouped by query ID across roles. A star indicates incomplete coverage. The optional collector provides up to 30 days. The table never substitutes lifetime totals for a missing range.
+
+Expand a row for the redacted SQL pattern when available and up to five recent active intervals in the local cache. This is aggregated activity across roles. Individual calls and parameter values cannot be reconstructed. Copy or save a single query under its details, or use the footer for up to five entries across all filtered pages. The compact report includes the time window, coverage, IDs, costs and a short redacted pattern. Review it before sharing. Neither action sends data to an AI service.
+
 ## Cache and slow queries
 
 PostgreSQL charts show hits between samples and shared buffer hits versus reads per second. The memory figure is the configured cluster buffer pool, not current per-database occupancy. Reads can also be served by the operating system. Older recordings have gaps for new metrics.

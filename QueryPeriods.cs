@@ -94,6 +94,86 @@ partial class MonitorWindow {
                 return new{queryId=k,monitor=ownQueries.Contains(k),before=x,after=y,diff=x==null||y==null?null:Differences(x,y)};
             }).ToArray()});
     }
+    bool ShowRanges=>page<=3||page==4&&!comparingQueries;
+    int queryRange=Profile.AllTime,queryRevision;
+    bool readingRange;
+    Row querySummary;
+    void ResetQueryRange(){
+        queryRevision++;
+        queryRange=Profile.AllTime;
+        querySummary=null;
+    }
+    void SelectQueryRange(int minutes){
+        ResetQueryRange();
+        queryRange=minutes;
+        fromBenchmark=openTopQuery=false;
+        queryPage=0;selectedQuery="";
+        Menu();ShowPage(false);
+    }
+    string QueryCoverage(){
+        if(!(querySummary.N("qAge")>0))return Tr("No sample");
+        return Num(querySummary.N("qAge")/60)+" / "+Num(queryRange)+" "+Tr("min")+
+            (querySummary.S("partial")=="True"?" *":"");
+    }
+    // Share the comparison archive. Request just one extra minute for the unused window.
+    // Coalesce rapid selections and never render a response from an older connection.
+    async void RefreshQueryRange(){
+        if(readingRange||queryRange==Profile.AllTime)return;
+        readingRange=true;
+        int revision=queryRevision;
+        int minutes=queryRange;
+        long end=Minute(DateTime.UtcNow);
+        Row result=new Row();
+        try{
+            await Task.Yield();
+            if(revision!=queryRevision)return;
+            ArchiveResult archiveData=null;
+            if(!demo&&!BenchmarkActive&&feed.Live&&!feed.Stopping&&(minutes>1440||loadingFrames||serverFrames.Count==0||serverFrames.First().Value.from>MinuteUtc(end-minutes))){
+                try{archiveData=await ReadPeriods(new[]{end-1,end,end-minutes,end});}
+                catch(Exception){archiveData=null;}
+            }
+            if(revision!=queryRevision)return;
+            var rows=new List<Row>();
+            var names=d.Rows("queries").GroupBy(x=>x.S("id")).ToDictionary(g=>g.Key,g=>g.First());
+            void Add(string id,double calls,double ms,double peak,double count,double bytes){
+                if(!(calls>0))return;
+                var row=new Row{{"id",id},{"calls",calls},{"ms",ms},{"avg",ms/calls},{"peak",peak},{"rows",count},{"spill",bytes}};
+                if(names.TryGetValue(id,out var name))
+                    foreach(string key in new[]{"op","relation","fn"})if(name.ContainsKey(key))row[key]=name[key];
+                rows.Add(row);
+            }
+            if(archiveData!=null&&archiveData.minutes[1]>0){
+                foreach(var entry in archiveData.stats[1]){
+                    var r=entry.Value;
+                    Add(entry.Key,r.N("calls"),r.N("totalMs"),r.N("maxMs"),r.N("rows"),r.N("tempBytes"));
+                }
+                result["until"]=MinuteUtc(end);
+                result["qAge"]=archiveData.minutes[1]*60;
+                result["partial"]=archiveData.partial[1];
+            }else{
+                DateTime until=QueryStamp!=DateTime.MinValue&&Math.Abs(end-Minute(QueryStamp))<=1?QueryStamp:DateTime.UtcNow;
+                var frames=Window(until.AddMinutes(-minutes),until);
+                if(frames.Length==0)return;
+                var merged=await Task.Run(()=>frames.SelectMany(f=>f.values).GroupBy(v=>v.id).Select(MergeDelta).ToArray());
+                foreach(var v in merged)Add(v.id,v.calls,v.ms,v.peak,v.rows,v.bytes);
+                result["until"]=until;
+                result["qAge"]=frames.Sum(f=>(f.to-f.from).TotalSeconds);
+                result["partial"]=Incomplete(frames,until.AddMinutes(-minutes),until);
+            }
+            double total=rows.Sum(x=>x.N("ms"));
+            var slow=rows.Where(x=>x.N("avg")>=100).ToArray();
+            result["queries"]=rows.ToArray();result["qcount"]=rows.Count;result["calls"]=rows.Sum(x=>x.N("calls"));
+            result["execMs"]=total;result["slowN"]=slow.Length;result["slowShare"]=Pct(slow.Sum(x=>x.N("ms")),total);
+        }catch(Exception){result=new Row();}
+        finally{
+            readingRange=false;
+            if(revision==queryRevision)querySummary=result;
+            if(page==4&&!comparingQueries&&queryRange!=Profile.AllTime){
+                if(revision!=queryRevision)RefreshQueryRange();
+                else ShowPage(false);
+            }
+        }
+    }
     bool comparingQueries;
     UIElement PeriodView(){
         const string format="yyyy-MM-dd HH:mm";
