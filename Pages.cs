@@ -373,6 +373,57 @@ partial class MonitorWindow {
         if(ms>=60000)return Num(Math.Floor(ms/60000))+" "+Tr("min")+" "+Num(Math.Floor(ms/1000)%60)+" "+Tr("s");
         return ms>=1000?Num(ms/1000," "+Tr("s"),"0.##"):Num(ms," "+Tr("ms"),"0.##");
     }
+    UIElement QueryTimeline((Interval frame,Delta v)[] recent){
+        var panel=Stack();
+        panel.Margin=new Thickness(0,16,0,0);
+        if(recent.Length==0){
+            panel.Children.Add(WrapText(Tr("SQL.intervals")+"   ·   "+Tr("No sample"),13,Muted));
+            return panel;
+        }
+        double Mean(Delta v)=>v.calls>0?v.ms/v.calls:double.NaN;
+        double first=Mean(recent.Last().v),last=Mean(recent[0].v);
+        double change=Pct(last-first,first);
+        var trend=T("",13,Teal,true);
+        if(recent.Length>1&&!double.IsNaN(last)&&!double.IsNaN(first)){
+            trend.Text=QueryTime(first)+"   →   "+QueryTime(last);
+            if(!double.IsNaN(change))trend.Text+="     "+Num(change," %","+#,0.##;-#,0.##;0");
+            trend.Foreground=Paint(change>0?Amber:change<0?Teal:Muted);
+            trend.ToolTip=Tr("SQL.trend");
+        }
+        var caption=Pair(WrapText(Tr("SQL.intervals"),13,Ink,true),trend);
+        caption.Margin=new Thickness(0,0,0,8);panel.Children.Add(caption);
+        var max=recent.Max(x=>Mean(x.v));
+        Grid LineOf(string[] text,bool heading,double average=0){
+            var grid=new Grid{Margin=new Thickness(0,3,0,3)};
+            double[] widths={2.6,1,2.55,1.15,1.1,1,1.3};
+            for(int c=0;c<widths.Length;c++){
+                grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(widths[c],GridUnitType.Star)});
+                var label=T(text[c],12,heading||c==0?Muted:c==2?Teal:Ink,!heading&&c==2);
+                label.TextAlignment=c==0?TextAlignment.Left:TextAlignment.Right;
+                label.ToolTip=text[c];
+                FrameworkElement item=label;
+                if(c==2&&!heading&&average>=0&&max>0){
+                    var rail=new Grid{Height=6,Margin=new Thickness(16,0,10,0),Background=Paint("#EAF0F5")};
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(average/max,GridUnitType.Star)});
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1-average/max,GridUnitType.Star)});
+                    rail.Children.Add(new Border{Background=Paint(Teal),CornerRadius=new CornerRadius(3)});
+                    label.MinWidth=86;
+                    item=Pair(rail,label);
+                }
+                Grid.SetColumn(item,c);grid.Children.Add(item);
+            }
+            return grid;
+        }
+        panel.Children.Add(LineOf(new[]{"Time","Calls","Mean time","Peak time","Time spent","Rows","Temporary writes"}.Select(Tr).ToArray(),true));
+        foreach(var x in recent){
+            var a=x.frame.from.ToLocalTime();var b=x.frame.to.ToLocalTime();
+            string time=a.ToString("dd.MM  HH:mm")+" → "+b.ToString(a.Date==b.Date?"HH:mm":"dd.MM HH:mm")+(x.frame.incomplete?" *":"");
+            var v=x.v;
+            panel.Children.Add(LineOf(new[]{time,Num(v.calls),QueryTime(Mean(v)),QueryTime(v.peak),QueryTime(v.ms),Num(v.rows),Size(v.bytes)},false,Mean(v)));
+        }
+        if(recent.Any(x=>x.frame.incomplete))panel.Children.Add(WrapText(Tr("Period.gaps"),12,Muted));
+        return panel;
+    }
     UIElement Queries(){
         if(comparingQueries)return PeriodView();
         bool limited=queryRange!=Profile.AllTime;
@@ -524,30 +575,30 @@ partial class MonitorWindow {
                 var row=data[cells];
                 if(selectedQuery!=Key(row))return null;
                 string id=row.S("id");
-                var facts=Stack(WrapText(Tr("Query ID")+"   "+id+"     "+row.S("relation"),14,Ink,true));
-                bool available=structures.TryGetValue(id,out var sql)&&!string.IsNullOrWhiteSpace(sql);
-                var pattern=WrapText(available?sql:Tr("SQL.missing"),14,available?Teal:Muted);
-                if(available)pattern.FontFamily=new System.Windows.Media.FontFamily("Consolas");
-                pattern.Margin=new Thickness(0,5,0,6);
-                facts.Children.Add(T(Tr("SQL.pattern"),13,Muted,true));
-                facts.Children.Add(pattern);
+                string op=row.S("op");
+                string title=op=="tablestats"?Tr("SQL.tables"):op=="dbstats"?Tr("SQL.database"):
+                    op=="querystats"?Tr("SQL.queries"):QueryAction(row);
+                if(row.S("relation")!="")title+="   ·   "+row.S("relation");
+                var identity=Heading(title,"Queries",15);
+                identity.ToolTip=Tr("Query ID")+"   "+id;
+                double share=Value(row,"share");
+                string insight=double.IsNaN(share)?Tr("Query ID")+"   "+id:
+                    string.Format(Tr("SQL.share"),Num(share," %","0.##"),Num(row.N("calls")));
+                if(row.N("spill")>0)insight+="   ·   "+Tr("Temporary writes")+"  "+Size(row.N("spill"));
+                var header=Pair(Stack(identity,WrapText(insight,13,Muted)),QueryExport(new List<Row>{row},true));
+                var facts=Stack(header);
                 var until=limited&&summary.TryGetValue("until",out var boundary)?(DateTime)boundary:DateTime.UtcNow;
                 var since=limited?until.AddMinutes(-queryRange):DateTime.MinValue;
                 var recent=Window(since,until).Reverse()
                     .Select(f=>(frame:f,changes:f.values.Where(v=>v.id==id).ToArray()))
-                    .Where(x=>x.changes.Length>0).Take(5).Select(x=>{
-                        var v=MergeDelta(x.changes);
-                        return new[]{x.frame.from.ToLocalTime().ToString("dd.MM HH:mm:ss")+" → "+x.frame.to.ToLocalTime().ToString("HH:mm:ss")+(x.frame.incomplete?" *":""),
-                            Num(v.calls),QueryTime(v.ms/v.calls),QueryTime(v.peak),QueryTime(v.ms),Num(v.rows),Size(v.bytes)};
-                    }).ToArray();
-                if(recent.Length>0)
-                    facts.Children.Add(Table(Tr("SQL.intervals"),recent.Any(entry=>entry[0].EndsWith(" *",StringComparison.Ordinal))?Tr("Period.gaps"):"",
-                        new[]{"Time","Calls","Mean time","Peak time","Time spent","Rows","Temporary writes"},
-                        new[]{2.7,1,1.2,1.2,1.2,1,1.2},recent));
-                else facts.Children.Add(WrapText(Tr("SQL.intervals")+" · "+Tr("No sample")));
-                facts.Children.Add(QueryExport(new List<Row>{row},true));
-                facts.Margin=new Thickness(34,6,20,13);
-                return facts;
+                    .Where(x=>x.changes.Length>0).Take(5)
+                    .Select(x=>(x.frame,v:MergeDelta(x.changes))).ToArray();
+                facts.Children.Add(QueryTimeline(recent));
+                var number=T(Tr("Query ID")+"   "+id,12,Muted);
+                number.Margin=new Thickness(0,9,0,0);
+                facts.Children.Add(number);
+                return new Border{Child=facts,Background=Paint(Bg),CornerRadius=new CornerRadius(10),
+                    Padding=new Thickness(18,14,18,12),Margin=new Thickness(0,1,0,10)};
             }
             var help=limited?(!(summary.N("qAge")>0)?Tr("Period.missing"):summary.S("partial")=="True"?Tr("Period.gaps"):""):"";
             if(!limited&&N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
