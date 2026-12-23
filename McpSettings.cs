@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Microsoft.Win32;
+using static Loc;
+using static Stats;
+using Row=System.Collections.Generic.Dictionary<string,object>;
+
+partial class MonitorWindow {
+    MonitorMcp mcpHost;
+    Action mcpFailed;
+    string mcpProfile="",mcpKey="",runId="";
+    bool agentRun,mcpLoad;
+    DateTime nextAgentRun;
+    const string McpRegistry=@"Software\DrakoMonitor\MCP";
+    readonly List<(string id,object info,Lazy<Task<string>> source)> reports=new List<(string,object,Lazy<Task<string>>)>();
+    string GrantName(){
+        using var hash=SHA256.Create();
+        var fields=new[]{profile.CachePath(),profile.LocalId,profile.Key,profile.Client};
+        return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n",fields)))).Replace("-","");
+    }
+    void BindMcpProfile(){
+        if(demo||Profile.FirstRun)return;
+        string id=GrantName();
+        if(id==mcpProfile)return;
+        mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
+        mcpProfile=id;reports.Clear();
+        if(profile.Host=="")return;
+        try{
+            using var registry=Registry.CurrentUser.OpenSubKey(McpRegistry);
+            if(registry?.GetValue(id) is byte[] data){
+                var saved=ProtectedData.Unprotect(data,Encoding.UTF8.GetBytes(id),DataProtectionScope.CurrentUser);
+                if(saved.Length==33)StartMcp(Convert.ToBase64String(saved,1,32),saved[0]==1);
+            }
+        }catch(Exception){Note(Tr("Mcp.error"));}
+    }
+    void StartMcp(string key,bool load){
+        var scope=mcpProfile;
+        mcpHost=new MonitorMcp(key,(call,token)=>Dispatcher.InvokeAsync(()=>McpCall(call,scope,key),
+            System.Windows.Threading.DispatcherPriority.Normal,token).Task.Unwrap(),host=>Dispatcher.BeginInvoke(new Action(()=>{
+                if(mcpHost!=host)return;
+                mcpHost=null;mcpKey="";mcpLoad=false;
+                mcpFailed?.Invoke();Note(Tr("Mcp.error"));
+            })));
+        mcpKey=key;mcpLoad=load;
+    }
+    void SetMcp(bool enabled,bool load){
+        using var registry=Registry.CurrentUser.CreateSubKey(McpRegistry);
+        if(!enabled){
+            registry.DeleteValue(mcpProfile,false);
+            reports.Clear();
+            mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
+        }else{
+            var data=new byte[33];
+            if(mcpHost==null){using var rng=RandomNumberGenerator.Create();rng.GetBytes(data);}
+            else Convert.FromBase64String(mcpKey).CopyTo(data,1);
+            data[0]=(byte)(load?1:0);
+            var blob=ProtectedData.Protect(data,Encoding.UTF8.GetBytes(mcpProfile),DataProtectionScope.CurrentUser);
+            bool created=mcpHost==null;
+            if(created)StartMcp(Convert.ToBase64String(data,1,32),load);
+            try{registry.SetValue(mcpProfile,blob,RegistryValueKind.Binary);mcpLoad=load;}
+            catch{if(created){mcpHost.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;}throw;}
+        }
+        if(!mcpLoad&&agentRun&&BenchmarkActive)StopBenchmark();
+    }
+    static void PairingButton(Button button,bool power,bool ignite,bool copied=false){
+        bool animate=SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast;
+        bool color=power&&!SystemParameters.HighContrast;
+        var box=new Grid{Height=48,ClipToBounds=true,IsHitTestVisible=false};
+        box.SizeChanged+=(s,e)=>box.Clip=new RectangleGeometry(new Rect(e.NewSize),11,11);
+        button.Height=48;button.Padding=new Thickness(0);
+        button.Background=Paint("#D9F4ED");
+        if(color){
+            var gradient=new LinearGradientBrush{StartPoint=new Point(0,.2),EndPoint=new Point(1,.8)};
+            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(90,228,202),0));
+            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(137,232,235),.39));
+            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(172,208,255),.69));
+            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(192,164,255),1));
+            var surface=new Border{Background=gradient,CornerRadius=new CornerRadius(11)};
+            box.Children.Add(surface);
+            if(ignite&&animate)surface.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(440)));
+            foreach(bool left in new[]{true,false}){
+                var waves=new Grid{Width=152,HorizontalAlignment=left?HorizontalAlignment.Left:HorizontalAlignment.Right};
+                var mask=new LinearGradientBrush(Colors.White,Colors.Transparent,0);
+                mask.GradientStops.Insert(1,new GradientStop(Colors.White,.38));
+                waves.OpacityMask=mask;
+                var shift=new TranslateTransform();
+                waves.RenderTransformOrigin=new Point(.5,.5);
+                waves.RenderTransform=new TransformGroup{Children={new ScaleTransform(left?1:-1,left?1:-1),shift}};
+                var curve=Geometry.Parse("M-10 36 C28 46 43 -13 85 14 S124 57 168 21");
+                curve.Freeze();
+                for(int i=0;i<6;i++){
+                    var path=new System.Windows.Shapes.Path{Data=curve,Stroke=Brushes.White,Opacity=.57-.055*i,
+                        StrokeThickness=i==0?1.8:1,RenderTransform=new TranslateTransform(0,i*5-7)};
+                    waves.Children.Add(path);
+                }
+                box.SizeChanged+=(s,e)=>waves.Visibility=e.NewSize.Width>=500?Visibility.Visible:Visibility.Collapsed;
+                box.Children.Add(waves);
+                if(ignite&&animate){
+                    var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
+                    shift.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(left?86:-86,0,TimeSpan.FromMilliseconds(1120)){EasingFunction=ease});
+                    waves.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(760)));
+                }
+            }
+        }
+        string ink=color?"#12253E":Teal;
+        var center=Line();center.HorizontalAlignment=HorizontalAlignment.Center;
+        var mark=Symbol(copied?"mcp-ok":"report-copy",21,ink);
+        mark.Margin=new Thickness(0,0,10,0);
+        center.Children.Add(mark);
+        center.Children.Add(T(Tr(copied?"Bench.copied":"Mcp.copy"),14,ink,true));
+        box.Children.Add(center);
+        button.Content=box;
+        System.Windows.Automation.AutomationProperties.SetName(button,Tr("Mcp.copy"));
+        if(copied){
+            var restore=new DoubleAnimation(1,1,TimeSpan.FromMilliseconds(1350));
+            restore.Completed+=(s,e)=>{if(button.Content==box)PairingButton(button,power,false);};
+            box.BeginAnimation(OpacityProperty,restore);
+        }
+    }
+    UIElement McpSettings(){
+        if(profile.Host=="")return WrapText(Tr("Set up SSH"),14);
+        var access=Switch(Tr("Mcp.read"),mcpHost!=null,Tr("Mcp.scope"));
+        var load=Switch(Tr("Mcp.load"),mcpLoad,Tr("Mcp.warning"));
+        var status=WrapText("",14,Teal,true);
+        Button copy=null;
+        copy=Btn("",()=>{
+            try{
+                if(mcpHost==null)return;
+                var config=new{mcpServers=new{drako_monitor=new{command=Assembly.GetExecutingAssembly().Location,
+                    args=new[]{"--mcp"},env=new{DRAKO_MONITOR_PAIR=Convert.ToBase64String(ProtectedData.Protect(Convert.FromBase64String(mcpKey),null,DataProtectionScope.CurrentUser))}}}};
+                Clipboard.SetText(new JavaScriptSerializer().Serialize(config));
+                PairingButton(copy,mcpLoad,false,true);
+            }catch{status.Text=Tr("Mcp.error");}
+        },true,stretch:true,radius:11);
+        bool updating=false;
+        void Sync(bool error,bool ignite=false){
+            updating=true;
+            access.IsChecked=mcpHost!=null;copy.IsEnabled=mcpHost!=null;
+            PairingButton(copy,mcpLoad,ignite);
+            load.IsChecked=mcpLoad;
+            status.Text=error?Tr("Mcp.error"):Tr(mcpHost==null?"Disabled":"Enabled");
+            updating=false;
+        }
+        void Update(object sender,RoutedEventArgs args){
+            if(updating)return;
+            bool ignite=sender==load&&load.IsChecked==true;
+            try{SetMcp(access.IsChecked==true||ignite,load.IsChecked==true);Sync(false,ignite);}
+            catch{Sync(true);}
+        }
+        Sync(false);OnSwitch(access,Update);OnSwitch(load,Update);
+        var title=Pair(WrapText(profile.Label==""?profile.Host:profile.Label,15,Ink,true),status);
+        title.Margin=new Thickness(0,0,0,10);
+        var help=WrapText(Tr("Mcp.help"),14);
+        help.Margin=new Thickness(0,12,0,12);
+        var content=Stack(title,access,load,
+            WrapText(Tr("Mcp.privacy"),14,Amber),help,copy);
+        content.Loaded+=(s,e)=>mcpFailed=()=>Sync(true);
+        content.Unloaded+=(s,e)=>mcpFailed=null;
+        return content;
+    }
+    void RememberReport(){
+        var info=new{runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
+            actions=runSize,seconds=runSeconds,complete=BenchmarkComplete,byAgent=agentRun};
+        // Materialize in the background so the archive retains only the compact report text.
+        _=reportSource.Value;
+        reports.Insert(0,(runId,info,reportSource));
+        if(reports.Count>20)reports.RemoveAt(20);
+    }
+    async Task<string> McpCall(Row call,string scope,string key){
+        bool Allowed()=>!quitting&&mcpHost!=null&&key==mcpKey&&scope==mcpProfile&&scope==GrantName();
+        if(!Allowed())return "Error: Access revoked.";
+        var json=new JavaScriptSerializer();
+        Row args=call.TryGetValue("arguments",out var a)?a as Row:new Row();
+        if(args==null)return "Error: Expected an arguments object.";
+        bool Only(params string[] keys)=>args.Keys.All(k=>keys.Contains(k));
+        int Number(string k,int missing=-1)=>args.TryGetValue(k,out var n)?n is int i?i:-1:missing;
+        switch(call.S("name")){
+            case "monitor_status" when Only():
+                bool connected=feed.Live&&!fresh&&!feed.Stopping;
+                var row=BenchmarkActive?benchSamples.LastOrDefault():connected?latestRow:null;
+                object Metric(string k)=>double.IsNaN(row.N(k))?null:(object)row.N(k);
+                return json.Serialize(new{connected,allowTests=mcpLoad,ready=BenchReady&&!BenchmarkActive&&mcpLoad&&DateTime.UtcNow>=nextAgentRun,
+                    state=benchState==""?"idle":benchState,runId,byAgent=agentRun,completedStages=benchSteps.Count+(burstResult!=null?1:0),
+                    sampleUtc=row!=null&&row.TryGetValue("timestamp",out var t)&&t is DateTime dt?dt.ToString("O"):null,
+                    cpuPct=Metric("cpu"),memoryPct=Metric("ramPct"),diskUsedPct=Metric("diskPct"),diskBusyPct=Metric("ioBusy"),
+                    ioWaitPct=Metric("cpuWait"),availableBytes=Metric("avail"),diskFreeBytes=Metric("diskFree"),
+                    readBytesSec=Metric("rdRate"),writeBytesSec=Metric("wrRate"),rxBytesSec=Metric("rxRate"),txBytesSec=Metric("txRate"),
+                    testActionsSec=Metric("aps"),testP95ms=Metric("latency"),activeDbSessions=Metric("active"),waitingLocks=Metric("waiting")});
+            case "monitor_reports" when Only():return json.Serialize(reports.Select(r=>r.info).ToArray());
+            case "monitor_report" when Only("runId","offset"):
+                var report=reports.FirstOrDefault(r=>r.id==args.S("runId"));
+                if(report.source==null)return "Error: Unknown report. Use monitor_reports.";
+                int offset=Number("offset",0);
+                string text=await report.source.Value;
+                if(!Allowed())return "Error: Access revoked.";
+                if(offset<0||offset>=text.Length)return "Error: Invalid offset.";
+                int end=Math.Min(text.Length,offset+16000);
+                if(end<text.Length){int line=text.LastIndexOf('\n',end-1,end-offset);if(line>=offset)end=line+1;}
+                return json.Serialize(new{offset,nextOffset=end<text.Length?(int?)end:null,text=text.Substring(offset,end-offset)});
+            case "monitor_start" when Only("scenario","actions","seconds"):
+                if(!mcpLoad)return "Error: Test permission is disabled.";
+                if(DateTime.UtcNow<nextAgentRun)return "Error: Cooldown until "+nextAgentRun.ToString("O");
+                int mix=Array.IndexOf(MonitorMcp.Profiles,args.S("scenario"));
+                if(!StartBenchmark(mix,Number("actions"),Number("seconds"),true))return "Error: Check scenario, actions, seconds and monitor_status. Only one test can run.";
+                nextAgentRun=DateTime.UtcNow.AddMinutes(5);
+                return json.Serialize(new{runId,state=benchState});
+            case "monitor_cancel" when Only("runId"):
+                if(!mcpLoad||!BenchmarkActive||!agentRun||args.S("runId")!=runId)return "Error: No matching MCP test.";
+                StopBenchmark();return json.Serialize(new{runId,state=benchState});
+            default:return "Error: Unsupported tool or arguments.";
+        }
+    }
+}

@@ -6,6 +6,8 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using static Loc;
 using static Stats;
@@ -90,18 +92,45 @@ partial class MonitorWindow {
         var source=reportSource;
         string name="Drako-Monitor-"+benchOrigin.ToString("yyyyMMdd-HHmmss",CultureInfo.InvariantCulture)+"-UTC.txt";
         var title=Heading(Tr("Bench.report"),"saved",14);
-        var feedback=WrapText("",13,Teal);
         Button copy=null,save=null;
-        copy=Btn(Tr("Bench.copy"),()=>Export(false),true);
-        save=Btn(Tr("Bench.save"),()=>Export(true));
-        foreach(var b in new[]{copy,save}){
-            b.Height=32;b.FontSize=14;b.Margin=new Thickness(0,4,0,0);
+        copy=Btn("",()=>Export(false),true);
+        save=Btn("",()=>Export(true),true);
+        void Label(Button b,bool ok=false,bool error=false){
+            bool file=b==save;
+            string caption=Tr(error?"Bench.exportError":ok?file?"Bench.saved":"Bench.copied":file?"Bench.save":"Bench.copy");
+            b.ToolTip=caption;
+            System.Windows.Automation.AutomationProperties.SetName(b,caption);
+            if(!ok){
+                b.Content=Symbol(error?"blocked":file?"report-save":"report-copy",22,error?Amber:Teal);
+                return;
+            }
+            var tick=new System.Windows.Shapes.Path{Data=Geometry.Parse("M3 11 L9 17 L20 5"),
+                Width=23,Height=23,Stroke=Paint(Teal),StrokeThickness=2.4,StrokeLineJoin=PenLineJoin.Round,
+                StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round};
+            b.Content=tick;
+            bool animate=SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast;
+            if(animate){
+                tick.StrokeDashArray=new DoubleCollection{12,12};
+                tick.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,
+                    new DoubleAnimation(12,0,TimeSpan.FromMilliseconds(290)){EasingFunction=new SineEase{EasingMode=EasingMode.EaseOut}});
+            }
+            var fade=new DoubleAnimation(1,animate?0:1,TimeSpan.FromMilliseconds(170)){BeginTime=TimeSpan.FromMilliseconds(1250)};
+            fade.Completed+=(s,e)=>{if(b.Content==tick)Label(b);};
+            tick.BeginAnimation(OpacityProperty,fade);
         }
-        feedback.Visibility=Visibility.Collapsed;
+        foreach(var b in new[]{copy,save}){
+            b.Height=40;b.Width=54;b.Padding=new Thickness(0);b.Margin=new Thickness(0);
+            ToolTipService.SetInitialShowDelay(b,300);
+            Label(b);
+        }
+        save.Margin=new Thickness(8,0,0,0);
+        title.Margin=new Thickness(0,0,0,10);
         async void Export(bool file){
             copy.IsEnabled=save.IsEnabled=false;
-            feedback.Visibility=Visibility.Collapsed;
+            var target=file?save:copy;
+            Label(target);
             try{
+
                 string text=await source.Value;
                 if(file){
                     var dialog=new SaveFileDialog{FileName=name,Filter="TXT (*.txt)|*.txt",DefaultExt=".txt",OverwritePrompt=true};
@@ -109,17 +138,13 @@ partial class MonitorWindow {
                     using(var stream=dialog.OpenFile())
                     using(var writer=new StreamWriter(stream,new UTF8Encoding(false)))await writer.WriteAsync(text);
                 }else Clipboard.SetText(text);
-                feedback.Foreground=Paint(Teal);
-                feedback.Text=Tr(file?"Bench.saved":"Bench.copied");
-                feedback.Visibility=Visibility.Visible;
+                Label(target,true);
             }catch(Exception){
-                feedback.Foreground=Paint(Amber);
-                feedback.Text=Tr("Bench.exportError");
-                feedback.Visibility=Visibility.Visible;
+                Label(target,error:true);
             }finally{copy.IsEnabled=save.IsEnabled=true;}
         }
-        return new Border{Child=Stack(title,copy,save,feedback),Width=168,HorizontalAlignment=HorizontalAlignment.Right,
-            Margin=partial?new Thickness(0,8,0,0):new Thickness(10,0,0,0),Padding=new Thickness(10,8,10,8),
-            Background=Paint(Bg),CornerRadius=new CornerRadius(10)};
+        return new Border{Child=Stack(title,Line(copy,save)),Width=144,Background=Paint(Bg),CornerRadius=new CornerRadius(10),
+            Padding=new Thickness(14,10,14,10),
+            HorizontalAlignment=HorizontalAlignment.Right,Margin=partial?new Thickness(0,8,0,0):new Thickness(10,0,0,0)};
     }
 }

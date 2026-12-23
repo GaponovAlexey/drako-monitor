@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.68.0.0")]
-[assembly:AssemblyFileVersion("1.68.0.0")]
+[assembly:AssemblyVersion("1.70.0.0")]
+[assembly:AssemblyFileVersion("1.70.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -54,6 +54,7 @@ partial class MonitorWindow : Window {
     readonly Button toggle;
     bool fresh,saveAfterLogin;
     [STAThread] public static void Main(string[] args){
+        if(args.Length==1&&args[0]=="--mcp"){MonitorMcp.Stdio();return;}
         if(args.Length>0&&args[0]=="--vpn-service"){
             Environment.ExitCode=Vpn.Configure(args);return;
         }
@@ -197,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.68";
+        StartAppearance();Title="Drako Monitor   ·   1.70";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -254,7 +255,7 @@ partial class MonitorWindow : Window {
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
         Loaded+=OnOpened;
         if(!demo)SetupTray();
-        Closed+=(s,e)=>vpn?.Dispose();
+        Closed+=(s,e)=>{mcpHost?.Dispose();vpn?.Dispose();};
         Closing+=async(s,e)=>{
             if(!demo&&!quitting){
                 e.Cancel=true;
@@ -309,6 +310,7 @@ partial class MonitorWindow : Window {
         }
     }
     void LoadHistory(){
+        BindMcpProfile();
         ResetBlockView();
         ResetRange();
         StopRetry();

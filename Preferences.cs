@@ -58,7 +58,7 @@ partial class MonitorWindow {
         void Draw(){bool on=b.IsChecked==true;track.Background=Paint(on?Teal:"#9AAABB");knob.HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left;}
         b.Checked+=(s,e)=>Draw();b.Unchecked+=(s,e)=>Draw();Draw();
         b.Template=new ControlTemplate(typeof(CheckBox)){VisualTree=new FrameworkElementFactory(typeof(ContentPresenter))};
-        b.Content=Pair(labels,track);return b;
+        var hit=Pair(labels,track);hit.Background=Brushes.Transparent;b.Content=hit;return b;
     }
     static void OnSwitch(CheckBox box,RoutedEventHandler handler){
         bool changing=false;
@@ -129,7 +129,7 @@ partial class MonitorWindow {
             };
             layer.BeginAnimation(OpacityProperty,fade);
         }
-        void ShowLayer(bool language){
+        void ShowLayer(bool language,bool mcp=false){
             if(layer!=null||closing)return;
             var prior=Keyboard.FocusedElement;
             panel.IsEnabled=false;backplate.IsEnabled=false;
@@ -143,10 +143,10 @@ partial class MonitorWindow {
                 MaxWidth=language?484:632,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(20)};
             var inner=new DockPanel();
             var exit=Btn(Tr("Close"),Cancel);
-            var title=Pair(Heading(Tr(language?"Language":"Theme"),language?"language":"theme",18),exit);
+            var title=Pair(Heading(mcp?"MCP":Tr(language?"Language":"Theme"),mcp?"Queries":language?"language":"theme",18),exit);
             title.Margin=new Thickness(4,0,3,14);DockPanel.SetDock(title,Dock.Top);inner.Children.Add(title);
             var view=Scroller();
-            view.Content=language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>theme.Content=ThemeCaption());
+            view.Content=mcp?McpSettings():language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>theme.Content=ThemeCaption());
             inner.Children.Add(view);box.Child=inner;layer.Children.Add(box);
             KeyboardNavigation.SetTabNavigation(layer,KeyboardNavigationMode.Cycle);
             shade.Children.Add(layer);exit.Focus();
@@ -180,6 +180,7 @@ partial class MonitorWindow {
         var appearanceRow=Pair(T(Tr("Theme"),14,Ink,true),theme);
         appearanceRow.Margin=new Thickness(0,8,0,4);
         var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
+        if(!demo&&!Profile.FirstRun)content.Children.Add(Card(Pair(Heading(Tr("Mcp.agents"),"Queries",16),Btn("MCP   ›",()=>ShowLayer(false,true),true))));
         var protection=Stack(Heading("VPN","VPN",16));
         if(!demo){try{if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}
         if(!Profile.FirstRun){

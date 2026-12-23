@@ -13,7 +13,7 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 partial class MonitorWindow {
     readonly List<Row> benchSteps=new List<Row>();
     readonly Border benchToolbar=new Border{Visibility=Visibility.Collapsed,Margin=new Thickness(15,0,15,0)};
-    static readonly int[] burstSizes={100,500,1000,2000,3000,5000,10000};
+    static readonly int[] burstSizes=MonitorMcp.Sizes;
     static readonly string[] mixes={"Bench.mixed","Read","Search","Write"};
     static readonly int[][] mixWeights={new[]{60,25,15},new[]{90,5,5},new[]{15,80,5},new[]{30,10,60}};
     int chosenSeconds=12,runSeconds=12;
@@ -39,7 +39,7 @@ partial class MonitorWindow {
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(bool newRun=false){
         if(!newRun)burstHistory.Clear();
-        reportSource=null;benchOrigin=default;
+        reportSource=null;benchOrigin=default;agentRun=false;runId="";
         livePose=pendingPose=Pose.Notes;poseSince=0;
         for(int i=0;i<dialPeaks.Length;i++)dialPeaks[i]=double.NaN;
         benchSteps.Clear();burstResult=null;benchState="";benchSamples.Clear();loadSamples.Clear();benchBurst=false;benchClients=0;
@@ -74,7 +74,7 @@ partial class MonitorWindow {
             benchBurst=stage.S("burst")=="True";
         }else{
             benchState=state;
-            if(benchSamples.Count>0||benchSteps.Count>0)CaptureReport();
+            if(benchSamples.Count>0||benchSteps.Count>0){CaptureReport();if(mcpHost!=null)RememberReport();}
         }
         if(page==9&&IsVisible)refreshBenchmark?.Invoke();
     }
@@ -333,25 +333,35 @@ partial class MonitorWindow {
         panel.Children.Add(layout);
         return panel;
     }
+    static readonly int[] testDurations=MonitorMcp.Seconds;
+    bool StartBenchmark(int mix,int size,int seconds,bool agent){
+        if(!BenchReady||BenchmarkActive||mix<0||mix>=mixWeights.Length||
+           !burstSizes.Contains(size)||!testDurations.Contains(seconds))return false;
+        ResetBenchmark(true);
+        runSize=size;runMix=mix;runSeconds=seconds;
+        runId=Guid.NewGuid().ToString("N");agentRun=agent;
+        benchState="running";feed.RunBenchmark(size,mixWeights[mix],seconds);
+        if(page==9){
+            if(!agent)body.ScrollToTop();
+            refreshBenchmark?.Invoke();
+        }
+        return true;
+    }
+    void StopBenchmark(){
+        if(!BenchmarkActive||benchState=="stopping")return;
+        benchState="stopping";feed.RunBenchmark();refreshBenchmark?.Invoke();
+    }
     UIElement BenchmarkPanel(){
         var status=T("",14,Teal,true);
-        var action=Btn(Tr("Bench.start"),()=>{
-            if(!BenchReady||BenchmarkActive)return;
-            ResetBenchmark(true);runSize=chosenSize;runMix=chosenMix;
-            runSeconds=chosenSeconds;
-            benchState="running";feed.RunBenchmark(runSize,mixWeights[runMix],runSeconds);
-            body.ScrollToTop();
-            refreshBenchmark?.Invoke();
-        },false,true);
-        var stop=Btn(Tr("Cancel"),()=>{
-            if(!BenchmarkActive||benchState=="stopping")return;
-            benchState="stopping";feed.RunBenchmark();refreshBenchmark?.Invoke();
-        });
+        var action=Btn(Tr("Bench.start"),()=>StartBenchmark(chosenMix,chosenSize,chosenSeconds,false),false,true);
+        var stop=Btn(Tr("Cancel"),StopBenchmark);
         stop.Foreground=Paint(Amber);
         stop.MinWidth=125;
         var options=new List<Tuple<Button,Func<bool>>>();
         var mixInfo=T("",12,Muted);
         var queueInfo=T("",12,Muted);
+        int ShownSize()=>BenchmarkActive?runSize:chosenSize;
+        int ShownMix()=>BenchmarkActive?runMix:chosenMix;
         void Selected(){
             foreach(var pair in options){
                 var btn=pair.Item1;
@@ -361,9 +371,9 @@ partial class MonitorWindow {
                 btn.IsEnabled=!BenchmarkActive;
                 System.Windows.Automation.AutomationProperties.SetItemStatus(btn,chosen?"✓":"");
             }
-            mixInfo.Text=MixText(chosenMix);
-            int workers=chosenSize%8==0?8:4;
-            queueInfo.Text=Tr("Bench.clients")+"  "+workers+"   ×   "+Num(chosenSize/workers)+"   ·   "+Tr("Bench.queue");
+            mixInfo.Text=MixText(ShownMix());
+            int workers=ShownSize()%8==0?8:4;
+            queueInfo.Text=Tr("Bench.clients")+"  "+workers+"   ×   "+Num(ShownSize()/workers)+"   ·   "+Tr("Bench.queue");
             queueInfo.ToolTip=queueInfo.Text;
         }
         UIElement Choices(string heading,string[] names,Action<int> choose,Func<int,bool> picked,TextBlock info){
@@ -381,17 +391,17 @@ partial class MonitorWindow {
             return section;
         }
         var controls=Columns(2,
-            Choices("Bench.profile",mixes.Select(x=>Tr(x)).ToArray(),i=>chosenMix=i,i=>chosenMix==i,mixInfo),
-            Choices("Bench.burst",burstSizes.Select(n=>Num(n)).ToArray(),i=>chosenSize=burstSizes[i],i=>chosenSize==burstSizes[i],queueInfo));
+            Choices("Bench.profile",mixes.Select(x=>Tr(x)).ToArray(),i=>chosenMix=i,i=>ShownMix()==i,mixInfo),
+            Choices("Bench.burst",burstSizes.Select(n=>Num(n)).ToArray(),i=>chosenSize=burstSizes[i],i=>ShownSize()==burstSizes[i],queueInfo));
         var times=Line(T(Tr("Bench.duration")+"  ",12,Muted,true));
         times.Margin=new Thickness(8,0,10,0);
         times.VerticalAlignment=VerticalAlignment.Center;
-        foreach(int seconds in new[]{12,20,40,60,120}){
+        foreach(int seconds in testDurations){
             var choice=Btn(Duration(seconds),()=>{if(!BenchmarkActive){chosenSeconds=seconds;Selected();if(benchState=="")refreshBenchmark?.Invoke();}},radius:6);
             choice.Padding=new Thickness(7,0,7,0);choice.Height=34;choice.FontSize=14;
             choice.ToolTip=string.Format(Tr("Bench.durationHelp"),Duration(seconds/4));
             times.Children.Add(choice);
-            options.Add(Tuple.Create(choice,(Func<bool>)(()=>chosenSeconds==seconds)));
+            options.Add(Tuple.Create(choice,(Func<bool>)(()=>(BenchmarkActive?runSeconds:chosenSeconds)==seconds)));
         }
         var bar=Pair(status,Line(times,stop,action));
         bar.Margin=new Thickness(12,7,10,0);
@@ -447,6 +457,7 @@ partial class MonitorWindow {
             finalStage=complete?(finalStage??HighStage()):null;
             gaugeCaption.Text=complete?Tr("Bench.stageLoad"):live?Tr("Bench.live"):Tr("Bench.current");
             int stages=complete?5:Math.Min(4,benchSteps.Count);
+            if(agentRun)status.Text="MCP   ·   "+status.Text;
             if(live)status.Text=Percent(stages*20)+"   ·   "+status.Text;
             status.ToolTip=status.Text;
             var best=benchSteps.OrderByDescending(x=>x.N("aps")).FirstOrDefault();
