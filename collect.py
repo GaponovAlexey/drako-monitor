@@ -137,13 +137,6 @@ def table_sample():
     scan_state,scan_reset=new,result["resetAt"]
     return result
 
-queries_sql = """
-SELECT json_build_object('epoch',(SELECT extract(epoch FROM stats_reset) FROM pg_stat_statements_info),
- 'block',current_setting('block_size')::int,
- 'items',json_agg(json_build_array(queryid::text,userid,calls,total_exec_time,max_exec_time,rows,temp_blks_written)))
- FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
- AND queryid IS NOT NULL AND calls>0
-"""
 catalog_sql = """SELECT json_agg(json_build_array(label,fn)) FROM (
  SELECT relname::text AS label,false AS fn FROM pg_stat_user_tables
  UNION SELECT schemaname||'.'||relname,false FROM pg_stat_user_tables
@@ -759,7 +752,7 @@ def session_cache():
 minute_day=None
 minute_stop=False
 minute_refresh=0
-minute_export=r"""
+history_reader=r"""
 import os,sys,json,sqlite3,stat
 base="/var/lib/drako-minute"
 info=os.stat(base)
@@ -768,6 +761,8 @@ if os.getuid()==0:
     os.setgroups([])
     os.setgid(info.st_gid)
     os.setuid(info.st_uid)
+"""
+minute_export=history_reader+r"""
 db=sqlite3.connect("file:"+base+"/history.sqlite?mode=ro",uri=True,timeout=1)
 db.execute("PRAGMA trusted_schema=off")
 a=int(sys.argv[1])
@@ -784,6 +779,46 @@ limits=db.execute("select min(t),max(t) from samples where tag=?",(tag,)).fetcho
 latest=db.execute("select data from samples where tag=? order by t desc limit 1",(tag,)).fetchone()
 print(json.dumps([rows,limits,int(bool(latest and "dbSize" in json.loads(latest[0])))],allow_nan=False))
 """
+query_export=history_reader+r"""
+import gzip,io
+db=sqlite3.connect("file:"+base+"/queries.sqlite?mode=ro",uri=True,timeout=1)
+db.execute("PRAGMA trusted_schema=off")
+oldest,until,since=map(int,sys.argv[1:4])
+tag=sys.argv[4]
+out=[]
+size=0
+def batch(lo,hi):
+    global size
+    for t,blob in db.execute("SELECT t,data FROM frames WHERE tag=? AND t>=? AND t<? ORDER BY t DESC LIMIT 181",(tag,lo,hi)):
+        if size>=350000 or len(out)>=180:return t+1
+        with gzip.GzipFile(fileobj=io.BytesIO(blob)) as f:
+            raw=f.read(1000001)
+        if len(raw)>1000000:continue
+        size+=len(raw)
+        out.append([t,json.loads(raw)])
+    return 0
+more=batch(since+1,2147483647) if since else 0
+if not more and until>oldest:more=batch(oldest,until)
+print(json.dumps([out,more],separators=(",",":"),allow_nan=False))
+"""
+query_until=None
+query_since=0
+query_next=0
+def archived_queries():
+    import hashlib
+    global query_until,query_since,query_next
+    now=int(time.time())//60
+    if time.monotonic()<query_next or not (sudo or os.geteuid()==0) or not os.path.isfile("/usr/local/lib/drako-minute/.owned"):
+        return {}
+    tag=hashlib.sha256(json.dumps([options.get(k,"") for k in ("database","role","port")]).encode()).hexdigest()
+    if query_until is None:query_until=now+1
+    query_next=time.monotonic()+max(5,63-time.time()%60)
+    frames,more=json.loads(run(*sudo,"/usr/bin/python3","-I","-",str(now-2940),str(query_until),str(query_since),tag,data=query_export,limit=4))
+    if frames:query_since=max(query_since,frames[0][0])
+    query_until=more if query_since else None
+    if more:query_next=0
+    return {"queryFrames":[f for _,f in frames],"queryLoading":bool(more)}
+
 def minutes():
     import hashlib
     global minute_day,minute_stop,minute_refresh
@@ -975,6 +1010,9 @@ while True:
             data.update(cache[key][1])
         except Exception as e:
             errors.append(key)
+    if dbstate=="ok":
+        try:data.update(archived_queries())
+        except Exception:pass # older installations only have host history
     data["errors"]=errors
     data["took"]=round((time.monotonic()-now)*1000)
     send_packet(data)

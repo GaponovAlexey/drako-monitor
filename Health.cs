@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using static Loc;
 using static Stats;
 using Row=System.Collections.Generic.Dictionary<string,object>;
@@ -113,8 +114,24 @@ partial class MonitorWindow {
         var issues=Findings(d,reference).OrderByDescending(f=>f.Cost).ToList();
         int score=Math.Max(0,100-issues.Sum(f=>f.Cost));
         var missing=new[]{"cpu","ramPct","diskPct"}.Where(k=>!(N(k)>=0)).ToArray();
-        var health=Metric(Tr("Server health"),missing.Length==0?score+" / 100":"—",
-            missing.Length==0?Tr("Based on available metrics"):Tr("Missing core metrics"),missing.Length>0?Muted:score>=90?Teal:score>=65?Amber:Red);
+        bool stale=!demo&&archive==null&&Stale(d);
+        bool rated=!stale&&missing.Length==0;
+        int band=score>75?3:score>50?2:score>25?1:0;
+        string color=!rated?Muted:band==3?Teal:band==2?Blue:band==1?Amber:Red;
+        var value=T(rated?score+" / 100":"—",25,color,true);
+        value.Margin=new Thickness(0,3,0,4);
+        var label=Stack(Heading(Tr("Server health"),null,13),value,
+            WrapText(Tr(stale?"Waiting for the first sample…":rated?"Based on available metrics":"Missing core metrics"),12));
+        UIElement body=label;
+        if(rated){
+            var pose=band==3?Pose.Cheer:band==2?Pose.Notes:band==1?Pose.Inspect:Pose.Hot;
+            var art=new Viewbox{Child=Biskvit(pose,out _,color),Width=112,Height=94,
+                Margin=new Thickness(4,-10,-8,-10),VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+            var pair=Pair(label,art);
+            pair.SizeChanged+=(s,e)=>art.Width=Math.Max(65,Math.Min(112,e.NewSize.Width*.30));
+            body=pair;
+        }
+        var health=Card(body);
         double growth=DailyGrowth(d,rows),free=N("diskFree");
         string eta=double.IsNaN(growth)?Tr("Need 6 h of samples"):Tr("No sustained growth");
         if(free==0)eta=Tr("Low disk space");
@@ -126,7 +143,7 @@ partial class MonitorWindow {
             WrapText(eta,16,growth>0&&free/growth<7||free==0?Amber:Teal,true),
             WrapText(Tr("Available")+"  "+Size(free)+(double.IsNaN(growth)?"":"   ·   "+SignedSize(growth)+" / "+Tr("d")),13,Muted)));
         var details=Stack(Heading(Tr("Diagnostics"),"Server",13));
-        if(issues.Count==0)details.Children.Add(WrapText(Tr(missing.Length==0?"No threshold exceeded":"Missing core metrics"),14,Muted));
+        if(issues.Count==0)details.Children.Add(WrapText(Tr(rated?"No threshold exceeded":"Missing core metrics"),14,Muted));
         if(issues.Count==0){
             var cpu=UsualValues(reference,"cpu");
             details.Children.Add(WrapText(cpu.Length>=20?Tr("Typical CPU")+" · "+Percent(Median(cpu)):Tr("Learning baseline"),13,Muted));

@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.71.0.0")]
-[assembly:AssemblyFileVersion("1.71.0.0")]
+[assembly:AssemblyVersion("1.72.0.0")]
+[assembly:AssemblyFileVersion("1.72.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -198,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.71";
+        StartAppearance();Title="Drako Monitor   ·   1.72";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -451,6 +451,7 @@ partial class MonitorWindow : Window {
         if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
         Calculate(next,first?null:latestRow);
         if(!reuseQueries&&next.ContainsKey("queries"))RecordCounters(next);
+        if(next.ContainsKey("queryFrames"))ImportQueryFrames(next);
         if(next.ContainsKey("queries"))next["queryStamp"]=reuseQueries&&latestRow.TryGetValue("queryStamp",out var received)?received:next["timestamp"];
         if(!reuse&&next.ContainsKey("tables")){next["tableStamp"]=next["timestamp"];next["tableDbSize"]=next.N("dbSize");}
         fresh=false;

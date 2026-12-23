@@ -1,7 +1,7 @@
 """One minute, no listener. Only numeric snapshots and counter baselines."""
 import json, os, sqlite3, subprocess, sys, time, hashlib
 from pathlib import Path
-from counters import host, network, io, api_times
+from counters import queries_sql, host, network, io, api_times
 
 root=Path("/var/lib/drako-minute")
 def web(r,prev,dt):
@@ -35,6 +35,55 @@ def web(r,prev,dt):
         errors+=code.startswith(b"5")
         if api==b"1" and code!=b"101":times.append(float(duration))
     return dict(apiTimingVersion=1,http=total,rps=total/dt,bad=bad,error=errors,**api_times(times))
+
+def query_history(cmd,tag,slot):
+    # Separate file and transaction: an unavailable extension cannot block host history.
+    import gzip, fcntl
+    if os.statvfs(root).f_bavail*os.statvfs(root).f_frsize<1024**3:return
+    leases=[]
+    for binary in Path("/usr/lib/postgresql").glob("*/bin/pgbench"):
+        lease=binary.open("rb")
+        fcntl.flock(lease,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        leases.append(lease)
+    q="""BEGIN READ ONLY; SET LOCAL statement_timeout='1500ms';
+    SET LOCAL search_path=pg_catalog,extensions,public;
+    /*drako-monitor*/ """+queries_sql+"; COMMIT;"
+    snap=json.loads(subprocess.run(cmd,input=q,text=True,capture_output=True,timeout=4,check=True).stdout)
+    now=int(time.time())
+    def pack(obj):
+        return gzip.compress(json.dumps(obj,separators=(",",":"),allow_nan=False).encode(),1)
+    store=sqlite3.connect(str(root/"queries.sqlite"),timeout=1)
+    try:
+        store.execute("PRAGMA trusted_schema=off")
+        store.execute("PRAGMA max_page_count=32768")
+        store.execute("CREATE TABLE IF NOT EXISTS baseline(id INTEGER PRIMARY KEY, t INTEGER, tag TEXT, stamp INTEGER, data BLOB)")
+        store.execute("CREATE TABLE IF NOT EXISTS frames(t INTEGER PRIMARY KEY, tag TEXT, data BLOB)")
+        prior=store.execute("SELECT t,stamp,data FROM baseline WHERE id=1 AND tag=?",(tag,)).fetchone()
+        if prior and prior[0]>=slot:return
+        frame=None
+        if prior and prior[0]==slot-1 and 0<now-prior[1]<=95:
+            prev=json.loads(gzip.decompress(prior[2]))
+            if snap["epoch"]==prev["epoch"] and snap["block"]==prev["block"]:
+                old={(r[0],r[1]):r for r in prev["items"] or []}
+                changed=[]
+                partial=False
+                for k,u,c,t,m,n,w in snap["items"] or []:
+                    b=old.pop((k,u),None)
+                    if not b or c<b[2] or t<b[3] or m<b[4] or n<b[5] or w<b[6]:
+                        partial=True
+                        continue
+                    if c==b[2]:continue
+                    ms=t-b[3]
+                    peak=ms if c-b[2]==1 else m if m>b[4] else None
+                    changed.append([k,c-b[2],ms,n-b[5],(w-b[6])*snap["block"],peak,min(ms,m)])
+                frame=pack([prior[1],now,partial or bool(old),changed])
+        with store:
+            store.execute("DELETE FROM frames WHERE t<=?",(slot-43200,))
+            if store.execute("PRAGMA page_count").fetchone()[0]>30000 and store.execute("PRAGMA freelist_count").fetchone()[0]<1500:
+                store.execute("DELETE FROM frames WHERE t IN (SELECT t FROM frames ORDER BY t LIMIT 1440)")
+            store.execute("INSERT OR REPLACE INTO baseline VALUES(1,?,?,?,?)",(slot,tag,now,pack(snap)))
+            if frame:store.execute("INSERT INTO frames VALUES(?,?,?)",(slot,tag,frame))
+    finally:store.close()
 
 def run():
     db,role,port=(x if x!="-" else "" for x in sys.argv[1:])
@@ -90,4 +139,8 @@ def run():
         store.execute("INSERT INTO samples VALUES(?,?,?,?)",(slot,tag,json.dumps(data,allow_nan=False),json.dumps(r,allow_nan=False)))
         store.execute("DELETE FROM samples WHERE t<=?",(slot-43200,))
     store.close()
+    if db and "dbSize" in data:
+        try:query_history(cmd,tag,slot)
+        except BlockingIOError:pass
+        except Exception as exc:print("Query history unavailable:",type(exc).__name__,file=sys.stderr)
 if __name__=="__main__":run()

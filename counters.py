@@ -31,3 +31,11 @@ def api_times(times):
         return {"apiSlow":0}
     return dict(apiPeak=round(max(times)*1000),apiAvg=round(sum(times)*1000/len(times),2),
                 apiSlow=sum(t>=1 for t in times))
+
+queries_sql = """
+SELECT json_build_object('epoch',(SELECT extract(epoch FROM stats_reset) FROM pg_stat_statements_info),
+ 'block',current_setting('block_size')::int,
+ 'items',json_agg(json_build_array(queryid::text,userid,calls,total_exec_time,max_exec_time,rows,temp_blks_written)))
+ FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND queryid IS NOT NULL AND calls>0
+"""

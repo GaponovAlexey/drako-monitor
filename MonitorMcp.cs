@@ -120,15 +120,15 @@ sealed class MonitorMcp:IDisposable {
     static readonly object idArg=new{type="string"};
     static readonly object offsetArg=new{type="integer",minimum=0};
     static object[] Tools()=>new[]{
-        Tool("monitor_queries","Session counter deltas, complete minute intervals only. Pin endUtc for paging. maxMs null when only cumulative peak known.",
+        Tool("monitor_queries","Server or session counter deltas, complete minute intervals only. Pin endUtc for paging. maxMs null when only cumulative peak known.",
             new{periodMinutes=periodArg,endUtc=utcArg,offset=offsetArg,sort=new{type="string",@enum=new[]{"totalMs","meanMs","calls"}}},new string[0]),
         Tool("monitor_query","Redacted SQL structure and minute deltas by signed query ID. textOffset pages text independently.",
             new{queryId=idArg,periodMinutes=periodArg,endUtc=utcArg,offset=offsetArg,textOffset=offsetArg},new[]{"queryId"}),
         Tool("monitor_history","Host, DB and API bucket means and peaks. Missing values are null.",
             new{periodMinutes=periodArg,endUtc=utcArg,stepSeconds=new{type="integer",minimum=10,maximum=3600},offset=offsetArg},new string[0]),
         Tool("monitor_activity","Latest sampled active queries, transaction ages and blocking PIDs.",new{offset=offsetArg},new string[0]),
-        Tool("monitor_compare","Adjacent periods by default. Supply beforeEndUtc and afterEndUtc or both session report IDs.",
-            new{periodMinutes=periodArg,beforeEndUtc=utcArg,afterEndUtc=utcArg,beforeRunId=idArg,afterRunId=idArg},new string[0]),
+        Tool("monitor_compare","Compare host and query deltas for adjacent periods by default. Missing query observations are null. Pin both ends for paging. Supply beforeEndUtc and afterEndUtc or both session report IDs.",
+            new{periodMinutes=periodArg,beforeEndUtc=utcArg,afterEndUtc=utcArg,queryId=idArg,offset=offsetArg,beforeRunId=idArg,afterRunId=idArg},new string[0]),
         Tool("monitor_status","Current connected server metrics, stress test progress and permissions.",new{},new string[0]),
         Tool("monitor_reports","List up to 20 recent stress reports from this monitor session, newest first.",new{},new string[0]),
         Tool("monitor_report","Read a report page. Follow nextOffset until null. Monitored queries are cumulative, separate from synthetic actions.",

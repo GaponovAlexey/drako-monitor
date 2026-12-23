@@ -38,10 +38,82 @@ partial class MonitorWindow {
         testHistory.Add(point);
         testHistory.RemoveAll(x=>AtUtc(x)<t.AddDays(-1));
     }
+    readonly SortedDictionary<DateTime,Interval> serverFrames=new SortedDictionary<DateTime,Interval>();
+    readonly HashSet<string> ownQueries=new HashSet<string>();
+    bool loadingFrames;
+    int archivedChanges;
+    void ImportQueryFrames(Row data){
+        loadingFrames=data.S("queryLoading")=="True";
+        static object[] ArrayOf(object v)=>((System.Collections.IEnumerable)v).Cast<object>().ToArray();
+        static double Number(object v)=>v==null?double.NaN:Convert.ToDouble(v,CultureInfo.InvariantCulture);
+        static DateTime Time(object v)=>DateTimeOffset.FromUnixTimeSeconds(Convert.ToInt64(v)).UtcDateTime;
+        try{
+            foreach(var item in (System.Collections.IEnumerable)data["queryFrames"]){
+                var parts=ArrayOf(item);
+                var frame=new Interval{from=Time(parts[0]),to=Time(parts[1]),incomplete=(bool)parts[2]};
+                if(frame.to<=frame.from||frame.to> DateTime.UtcNow.AddMinutes(2)||serverFrames.ContainsKey(frame.to))continue;
+                var list=new List<Delta>();
+                foreach(var raw in (System.Collections.IEnumerable)parts[3]){
+                    var a=ArrayOf(raw);
+                    if(a.Length!=7||!(a[0] is string id)||!long.TryParse(id,out _))continue;
+                    list.Add(new Delta{id=id,calls=Number(a[1]),ms=Number(a[2]),rows=Number(a[3]),bytes=Number(a[4]),
+                        peak=Number(a[5]),upper=Number(a[6]),monitor=ownQueries.Contains(id)});
+                }
+                frame.values=list.ToArray();
+                serverFrames[frame.to]=frame;
+                archivedChanges+=list.Count;
+                while(serverFrames.Count>0&&(serverFrames.First().Key<DateTime.UtcNow.AddHours(-49)||archivedChanges>500000)){
+                    var first=serverFrames.First();
+                    archivedChanges-=first.Value.values.Length;
+                    serverFrames.Remove(first.Key);
+                }
+            }
+        }catch(Exception){loadingFrames=true;}
+        finally{data.Remove("queryFrames");}
+    }
+    DateTime QueryStamp=>serverFrames.Count>0?serverFrames.Last().Key:AtUtc(baseline);
+    Interval[] Window(DateTime start,DateTime end){
+        // Never count the same calls twice. On upgraded servers use only the authoritative minute series.
+        IEnumerable<Interval> source=serverFrames.Count==0?intervals:serverFrames.Values;
+        return source.Where(x=>x.from>=start&&x.to<=end).ToArray();
+    }
+    static bool Incomplete(Interval[] frames,DateTime start,DateTime end)=>
+        frames.Length==0||frames[0].from>start||frames.Last().to<end||frames.Any(f=>f.incomplete)||
+        frames.Skip(1).Where((f,i)=>frames[i].to!=f.from).Any();
+    void CompareQueries(Row result,DateTime left,DateTime right,int period,string id,int offset){
+        var prior=Window(left.AddMinutes(-period),left);
+        var current=Window(right.AddMinutes(-period),right);
+        result["beforePartial"]=Incomplete(prior,left.AddMinutes(-period),left);
+        result["afterPartial"]=Incomplete(current,right.AddMinutes(-period),right);
+        result["beforeObservedSeconds"]=prior.Sum(f=>(f.to-f.from).TotalSeconds);
+        result["afterObservedSeconds"]=current.Sum(f=>(f.to-f.from).TotalSeconds);
+        result["querySnapshotUtc"]=Iso(QueryStamp);
+        result["queryStale"]=fresh||!feed.Live||DateTime.UtcNow-QueryStamp>TimeSpan.FromSeconds(150);
+        result["querySource"]=serverFrames.Count==0?"session":"server";
+        result["queryLoading"]=loadingFrames;
+        Dictionary<string,Delta> Totals(Interval[] frames)=>frames.SelectMany(f=>f.values)
+            .Where(x=>id==""||id==x.id).GroupBy(x=>x.id).ToDictionary(g=>g.Key,g=>MergeDelta(g));
+        var a=Totals(prior);var b=Totals(current);
+        double sumA=a.Values.Sum(d=>d.ms),sumB=b.Values.Sum(d=>d.ms);
+        Row Metrics(Dictionary<string,Delta> map,string key){
+            if(!map.TryGetValue(key,out var d))return null;
+            return new Row{{"calls",d.calls},{"totalMs",Finite(d.ms)},{"meanMs",Finite(d.ms/d.calls)},
+                {"maxMs",Finite(d.peak)},{"sharePct",Finite(100*d.ms/(map==a?sumA:sumB))},{"tempBytes",d.bytes},{"rows",d.rows}};
+        }
+        var page=a.Keys.Union(b.Keys).OrderByDescending(k=>Math.Max(a.TryGetValue(k,out var x)?x.ms:0,
+            b.TryGetValue(k,out var y)?y.ms:0)).ThenBy(k=>k).Skip(offset).Take(21).ToArray();
+        result["queries"]=page.Take(20).Select(k=>{
+            Row x=Metrics(a,k),y=Metrics(b,k);
+            return new{queryId=k,monitor=ownQueries.Contains(k),before=x,after=y,
+                diff=x==null||y==null?null:Differences(x,y)};
+        }).ToArray();
+        result["nextOffset"]=page.Length>20?(object)(offset+20):null;
+    }
     Row baseline;
-    void ResetDiagnostics(){intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
+    void ResetDiagnostics(){serverFrames.Clear();archivedChanges=0;loadingFrames=false;ownQueries.Clear();intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
     void RecordCounters(Row now){
-        if(baseline!=null&&(baseline.N("qEpoch")!=now.N("qEpoch")||baseline.S("database")!=now.S("database")))ResetDiagnostics();
+        if(baseline!=null&&(baseline.N("qEpoch")!=now.N("qEpoch")||baseline.S("database")!=now.S("database"))){intervals.Clear();structures.Clear();baseline=null;}
+        foreach(var q in now.Rows("queries"))if(q.S("monitor")=="True")ownQueries.Add(q.S("id"));
         if(now.TryGetValue("shapes",out var obj)&&obj is Row shapes)
             foreach(var pair in shapes)structures[pair.Key]=pair.Value as string;
         now.Remove("shapes");
@@ -103,15 +175,16 @@ partial class MonitorWindow {
         data["queueP95Ms"]=Finite(burstResult.N("p95"));
         return data;
     }
-    static object CompareValues(Row a,Row b){
+    static Row Differences(Row a,Row b){
         var diff=new Row();
         foreach(var key in a.Keys.Intersect(b.Keys)){
             double x=a.N(key),y=b.N(key);
             if(double.IsNaN(x)||double.IsNaN(y))continue;
             diff[key]=new{delta=Finite(y-x),changePct=x==0?null:Finite(100*(y-x)/x)};
         }
-        return new{before=a,after=b,diff};
+        return diff;
     }
+    static object CompareValues(Row a,Row b)=>new{before=a,after=b,diff=Differences(a,b)};
     string DiagnosticCall(string name,Row args,JavaScriptSerializer json){
         const string invalid="Error: Unsupported tool or arguments.";
         bool Only(params string[] allowed)=>args.Keys.All(k=>allowed.Contains(k));
@@ -125,7 +198,7 @@ partial class MonitorWindow {
         var sample=query?baseline:latestRow;
         if((name=="monitor_history"||name=="monitor_compare")&&AtUtc(testHistory.LastOrDefault())>AtUtc(sample))
             sample=testHistory.Last();
-        var stamp=AtUtc(sample);
+        var stamp=query?QueryStamp:AtUtc(sample);
         var end=End("endUtc",stamp==DateTime.MinValue?DateTime.UtcNow:stamp);
         if(end.Year<2000||end>DateTime.UtcNow.AddMinutes(1))return invalid;
         var start=end.AddMinutes(-period);
@@ -147,11 +220,13 @@ partial class MonitorWindow {
                 if(!reportStats.TryGetValue(args.S("beforeRunId"),out a)||!reportStats.TryGetValue(args.S("afterRunId"),out b))return "Error: Unknown report.";
                 result["snapshotUtc"]=b["snapshotUtc"];result["stale"]=false;
                 result["sameScenario"]=a.S("scenario")==b.S("scenario")&&a.N("seconds")==b.N("seconds")&&a.N("actions")==b.N("actions");
-            }else if(Only("periodMinutes","beforeEndUtc","afterEndUtc")){
-                var right=End("afterEndUtc",end);
+            }else if(Only("periodMinutes","beforeEndUtc","afterEndUtc","queryId","offset")){
+                var right=End("afterEndUtc",serverFrames.Count>0&&DateTime.UtcNow-QueryStamp<TimeSpan.FromSeconds(150)?QueryStamp:end);
                 if(right.Year<2000||right>DateTime.UtcNow.AddMinutes(1))return invalid;
                 var left=End("beforeEndUtc",right.AddMinutes(-period));
                 if(left.Year<2000||left>DateTime.UtcNow.AddMinutes(1))return invalid;
+                if(args.ContainsKey("queryId")&&!long.TryParse(args.S("queryId"),out _))return invalid;
+                CompareQueries(result,left,right,period,args.S("queryId"),offset);
                 a=Summarize(Range(left));b=Summarize(Range(right));
                 a["endUtc"]=Iso(left);b["endUtc"]=Iso(right);result["periodMinutes"]=period;
             }else return invalid;
@@ -161,11 +236,13 @@ partial class MonitorWindow {
             Page(Range(end).GroupBy(r=>(int)Math.Ceiling((AtUtc(r)-start).TotalSeconds/step)-1).OrderBy(g=>g.Key)
                 .Select(g=>new{startUtc=Iso(start.AddSeconds(g.Key*step)),metrics=Summarize(g)}));
         }else if(query){
-            var frames=intervals.Where(x=>x.from>=start&&x.to<=end).ToArray();
+            var frames=Window(start,end);
+            result["source"]=serverFrames.Count>0?"server":"session";result["loading"]=loadingFrames;
             result["endUtc"]=Iso(end);result["startUtc"]=Iso(start);
             result["coveredFromUtc"]=Iso(frames.FirstOrDefault()?.from??DateTime.MinValue);
             result["coveredToUtc"]=Iso(frames.LastOrDefault()?.to??DateTime.MinValue);
-            result["partial"]=frames.Length==0||frames[0].from>start||frames.Any(f=>f.incomplete)||frames.Last().to<end;
+            result["partial"]=Incomplete(frames,start,end);
+            result["observedSeconds"]=frames.Sum(f=>(f.to-f.from).TotalSeconds);
             string Shape(string k)=>structures.TryGetValue(k,out var s)?s:null;
             if(name=="monitor_queries"&&Only("periodMinutes","endUtc","offset","sort")){
                 var sort=args.ContainsKey("sort")?args.S("sort"):"totalMs";

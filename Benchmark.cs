@@ -210,13 +210,14 @@ partial class MonitorWindow {
         AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,BeginTime=TimeSpan.FromMilliseconds(delay),
         EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}
     };
-    static FrameworkElement BenchDragon(Pose pose,out Action<Pose> change){
+    static FrameworkElement Biskvit(Pose pose,out Action<Pose> change,string accent=null){
         var art=new Canvas{Width=172,Height=146,IsHitTestVisible=false};
+        var tint=accent!=null&&Paint(accent) is SolidColorBrush brush?brush.Color:Color.FromRgb(51,207,184);
         var glow=new System.Windows.Shapes.Ellipse{Width=168,Height=144,Opacity=.18,
-            Fill=new RadialGradientBrush(Color.FromRgb(51,207,184),Color.FromArgb(0,51,207,184))};
+            Fill=new RadialGradientBrush(tint,Color.FromArgb(0,tint.R,tint.G,tint.B))};
         art.Children.Add(glow);
         var orbit=new System.Windows.Shapes.Path{Data=Geometry.Parse("M12 81 A74 61 0 0 1 110 14 M144 35 A74 61 0 0 1 153 96 M132 120 A74 61 0 0 1 29 113"),
-            Stroke=Paint(Teal),StrokeThickness=1.4,Opacity=.35,StrokeDashArray=new DoubleCollection{3,6}};
+            Stroke=Paint(accent??Teal),StrokeThickness=1.4,Opacity=.35,StrokeDashArray=new DoubleCollection{3,6}};
         art.Children.Add(orbit);
         var floatY=new TranslateTransform();
         var dragon=new Image{Source=poses.Value[(int)pose],Width=136,Height=136,RenderTransform=floatY};
@@ -251,6 +252,18 @@ partial class MonitorWindow {
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty,pulse);
                 spark.BeginAnimation(OpacityProperty,on?Breathe(.32,1,1100,delay):null);
             });
+        }
+        if(accent!=null){
+            // Vector accents stay sharp at every display scale.
+            string mark=pose==Pose.Cheer?"M0 9 L6 15 L19 1":
+                pose==Pose.Notes?"M0 10 L5 10 9 2 13 16 17 10 22 10":
+                pose==Pose.Inspect?"M3 6 C3 -1 16 -1 16 6 Q16 10 10 12 L10 13 M10 18 L10 18.5":
+                "M5 0 L5 12 M5 18 L5 18.5 M15 0 L15 12 M15 18 L15 18.5";
+            var sign=new System.Windows.Shapes.Path{Data=Geometry.Parse(mark),Stroke=Paint(accent),
+                StrokeThickness=3.8,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round};
+            Canvas.SetLeft(sign,141);Canvas.SetTop(sign,22);art.Children.Add(sign);
+            Star(12,32,13,accent,0);Star(150,99,9,accent,650);
+            return art;
         }
         Star(20,18,14,Amber,0);Star(5,52,8,Teal,540);Star(141,22,9,Teal,760);
         Star(148,59,16,Amber,310);Star(21,105,10,Teal,870);Star(136,123,7,Amber,440);
@@ -331,7 +344,7 @@ partial class MonitorWindow {
         growth.VerticalAlignment=VerticalAlignment.Center;
         var advice=Stack(Heading(Tr("Bench.advice"),"cpu",14),notes);
         var line=new Grid{Margin=new Thickness(0,14,0,0)};
-        var art=new Viewbox{Child=BenchDragon(resultPose,out _),Width=154,Height=132,Margin=new Thickness(12,-9,-6,-8)};
+        var art=new Viewbox{Child=Biskvit(resultPose,out _),Width=154,Height=132,Margin=new Thickness(12,-9,-6,-8)};
         var layout=Pair(line,art);
         layout.SizeChanged+=(s,e)=>{
             bool compact=e.NewSize.Width<1100;
@@ -446,7 +459,7 @@ partial class MonitorWindow {
             Plot(Tr("Disk I/O"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber,samples:loadSamples),
             Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet,samples:loadSamples));
         var summary=new Border();
-        var liveArt=new Viewbox{Child=BenchDragon(Pose.Ready,out var showPose),Width=98,Height=83,Margin=new Thickness(8,-4,0,-4)};
+        var liveArt=new Viewbox{Child=Biskvit(Pose.Ready,out var showPose),Width=98,Height=83,Margin=new Thickness(8,-4,0,-4)};
         var summaryRow=Pair(summary,liveArt);
         string summaryState=null;
         TextBlock clock=null;
