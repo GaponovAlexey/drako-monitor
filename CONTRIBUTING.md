@@ -1,5 +1,13 @@
 # Contributing to Drako Monitor
 
+## Release checklist
+
+1. Review the complete change set. Update the version, English repository description, README, user guide, bundled instructions and release notes for the actual build. Include requirements, permissions and known limitations.
+2. Build in a clean staging directory with no screenshots folder. Run the built executable with `--demo --screenshots --lang=en` and wait for exit. Use only synthetic data, including simulated stress results. Never connect to a host for screenshots.
+3. Replace every tab preview, including unchanged tabs. Check the count and order against navigation. Inspect every PNG for legibility, complete cards, English labels and private information. Update the gallery links when tabs change.
+4. Commit and push the reviewed source, documentation and screenshots. Verify the remote commit. Build and package from that revision, scan Windows artifacts and verify checksums. Keep source and binaries tied to their original tag.
+5. Publish English notes with links to the guide and gallery. Only promote an approved stable release. Verify GitHub Latest, the direct Windows download, archive contents, checksums, repository description and all gallery images after publishing. Keep previews separate from Latest.
+
 Keep all public documentation, release notes and screenshot labels in English. Use the demo mode for public screenshots. Never commit local connection profiles, logs, credentials, history or live captures.
 
 ## Readable text
