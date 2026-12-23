@@ -525,6 +525,11 @@ partial class MonitorWindow {
             };
         }
         if(bench){
+            if(a=="latency"){
+                var hint=T(Tr("Bench.noQueue"),12,Muted);
+                hint.ToolTip=Tr("Bench.help");
+                legend.Children.Add(hint);
+            }
             legend.Height=38;
             legend.Orientation=Orientation.Vertical;
             benchCharts.Add(()=>{
@@ -546,7 +551,9 @@ partial class MonitorWindow {
                     double step=Math.Pow(2,Math.Floor(Math.Log(max,2))-1);
                     fullHigh=Math.Ceiling(max*1.05/step)*step;
                 }
-                ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(lastRow.N(a));
+                var shown=a=="latency"&&!BenchmarkActive&&samples.Count>0?
+                    data.LastOrDefault(r=>r.N(a)>=0):lastRow;
+                ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(shown.N(a));
                 if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+name2+"   "+fmt(lastRow.N(b));
                 start.Text=samples.Count==0?"":at(data[0]).ToLocalTime().ToString(stamp);
                 end.Text=samples.Count==0?"":Duration(span);

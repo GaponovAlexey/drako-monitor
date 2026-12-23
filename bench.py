@@ -106,7 +106,8 @@ def stage(clients, burst=False):
     times, queries, start, end = [], 0, None, 0
     def collect():
         nonlocal queries,start,end
-        first=len(times)
+        # Chart execution time consistently. Only the burst report includes queueing.
+        values=[]
         before=queries
         window_start=None
         for file in Path(".").glob(prefix+"*"):
@@ -119,16 +120,17 @@ def stage(clients, burst=False):
                 _, _, elapsed, script, seconds, micros, *_ = line.split()
                 stamp=int(seconds)*1000000+int(micros)
                 elapsed=int(elapsed)
+                values.append(elapsed)
                 times.append(stamp if burst else elapsed)
                 queries+=2 if int(script)==2 else 1
                 window_start=min(window_start or stamp,stamp-elapsed)
                 start=min(start or stamp,stamp-elapsed)
                 end=max(end,stamp)
-        values=sorted(times[first:])
+        values.sort()
         if values and end>window_start:
             seconds=(end-window_start)/1000000
             snapshot(clients=clients,burst=burst,aps=len(values)/seconds,qps=(queries-before)/seconds,
-                     latency=((values[(len(values)*95-1)//100]-start) if burst else values[(len(values)*95-1)//100])/1000)
+                     latency=values[(len(values)*95-1)//100]/1000)
         elif not values:
             snapshot(clients=clients,burst=burst,aps=0,qps=0)
     duration=["-t",str(burst_size//clients)] if burst else ["-T","3"]

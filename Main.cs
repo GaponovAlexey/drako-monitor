@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.61.0.0")]
-[assembly:AssemblyFileVersion("1.61.0.0")]
+[assembly:AssemblyVersion("1.62.0.0")]
+[assembly:AssemblyFileVersion("1.62.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -197,7 +197,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.61";
+        StartAppearance();Title="Drako Monitor   ·   1.62";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -391,7 +391,18 @@ partial class MonitorWindow : Window {
         ranges.Visibility=page<=3?Visibility.Visible:Visibility.Collapsed;
     }
     void Note(string text){
-        message.Text=text;message.Visibility=text==""?Visibility.Collapsed:Visibility.Visible;
+        message.Text=text;
+        UpdateContextLine();
+    }
+    void UpdateContextLine(){
+        bool fixedLine=page==9,alert=message.Text.Length>0;
+        message.Visibility=alert&&!fixedLine?Visibility.Visible:Visibility.Collapsed;
+        description.Height=fixedLine?22:double.NaN;
+        description.TextWrapping=fixedLine?TextWrapping.NoWrap:TextWrapping.Wrap;
+        description.TextTrimming=fixedLine?TextTrimming.CharacterEllipsis:TextTrimming.None;
+        description.Text=fixedLine&&alert?message.Text:descriptions[page];
+        description.Foreground=Paint(fixedLine&&alert?Amber:Muted);
+        description.ToolTip=fixedLine?description.Text:null;
     }
     string LoginLabel=>connectError!=""?Tr("Edit connection"):profile.Host==""?Tr("Set up SSH"):Tr("Connect via SSH");
     void Login(){
@@ -487,7 +498,7 @@ partial class MonitorWindow : Window {
         benchToolbar.Child=null;benchToolbar.Visibility=page==9?Visibility.Visible:Visibility.Collapsed;
         refreshBenchmark=null;
         benchCharts.Clear();
-        description.Text=descriptions[page];
+        UpdateContextLine();
         ranges.Visibility=page<=3&&d!=null?Visibility.Visible:Visibility.Collapsed;
         var panel=Stack();
         double pos=top?0:body.VerticalOffset;
