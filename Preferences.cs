@@ -7,6 +7,7 @@ using static Loc;
 
 partial class MonitorWindow {
     void SelectPage(int n){
+        if(n==12&&page==12&&logName!=""){LeaveLogViewer();return;}
         if(n!=page){
             if(logName!="")StopLogs();
             operation=target=opsError="";

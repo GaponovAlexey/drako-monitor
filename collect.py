@@ -1040,10 +1040,17 @@ log_stop = None
 def desktop_request(command):
     try:
         action,arg=command.split()
-        if action=="journal" and arg in ("1","24","168"):
-            text=run(*sudo,"journalctl","--no-pager","--quiet","-o","json",
-                     "--output-fields=PRIORITY,MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,_COMM",
-                     "-p","warning","--since=@"+str(int(time.time())-3600*int(arg)),"-n","200",limit=12)
+        if action in ("journal","journal-services","journal-errors","journal-warnings","journal-warnings-services") and arg in ("1","24","168"):
+            flags=[r"--grep=^(?!\[UFW (?:BLOCK|REJECT)\])"] if action.endswith("-services") else []
+            priority="err" if action=="journal-errors" else "warning..warning" if "warnings" in action else "warning"
+            try:
+                text=run(*sudo,"journalctl","--no-pager","--quiet","-o","json",
+                         "--output-fields=PRIORITY,MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,_COMM",*flags,
+                         "-p",priority,"--since=@"+str(int(time.time())-3600*int(arg)),"-n","200",limit=12)
+            except subprocess.CalledProcessError as error:
+                if flags and error.returncode==1 and not error.stderr.strip():
+                    return dict(items=[])
+                raise
             rows=[]
             for line in text.splitlines():
                 try:

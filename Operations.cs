@@ -174,7 +174,9 @@ partial class MonitorWindow {
     async void ReadJournal(int hours){
         if(opsBusy||demo)return;
         logHours=hours;journal=null;
-        var answer=await OpsRequest("journal "+hours.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var kind=severity==1?"journal-errors":severity==2?"journal-warnings":"journal";
+        if(hideFirewall&&severity!=1)kind+="-services";
+        var answer=await OpsRequest(kind+" "+hours.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if(answer==null)return;
         journal=answer.Rows("items").Reverse().ToArray();RedrawOps();
     }
@@ -221,7 +223,15 @@ partial class MonitorWindow {
         logField=null;logNotice=null;logNeedle=streamStatus="";logLevel=0;
         pausedText=null;waitingLines=0;rolled=false;
     }
+    double dockerListOffset;
+    void LeaveLogViewer(){
+        StopLogs();
+        showContainers=false;
+        RedrawOps();
+        if(page==12)body.ScrollToVerticalOffset(dockerListOffset);
+    }
     void OpenLogs(Row item){
+        if(page==12)dockerListOffset=body.VerticalOffset;
         StopLogs();logName=item.S("name");showContainers=false;
         if(demo)logBuffer.Append("14:30:00  INFO  Listening on port 8080\n14:30:03  INFO  GET /health  200  12ms\n14:30:08  WARN  Worker queue near capacity\n14:30:11  ERROR  Worker request timed out");
         else if(OpsReady)feed.Follow(item.S("id"),line=>{
@@ -231,9 +241,19 @@ partial class MonitorWindow {
             }else ReceiveLog(line.S("text"));
         });
         RedrawOps();
+        if(page==12)body.ScrollToTop();
     }
     UIElement LogScreen(){
-        var end=Btn(Tr("Ops.stopLogs"),()=>{StopLogs();RedrawOps();},true);
+        var end=Btn(Tr("Ops.stopLogs"),LeaveLogViewer,true);
+        var back=Btn("",()=>{if(page==12)LeaveLogViewer();else SelectPage(12);},stretch:true);
+        back.Background=Brushes.Transparent;back.Padding=new Thickness(0);
+        back.ToolTip=Tr("Ops.back");
+        var name=Heading(logName,"Docker",14);name.Margin=new Thickness(0);
+        var backLabel=Pair(T("‹  ",20,Teal,true),name);
+        backLabel.ColumnDefinitions[0].Width=GridLength.Auto;
+        backLabel.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        back.Content=backLabel;
+        System.Windows.Automation.AutomationProperties.SetName(back,Tr("Ops.back")+" · "+logName);
         logView=ConsoleBox(pausedText??logBuffer.ToString(),Math.Max(200,ActualHeight-502),LogFilter);
         UIElement controls=page==12?Line(SchemePicker(),end):end;
         UpdateConsole();
@@ -279,7 +299,11 @@ partial class MonitorWindow {
         tools.MaxWidth=Math.Max(420,ActualWidth-310);
         bar.Margin=new Thickness(0,8,0,0);
         UpdateLogNotice();
-        return Screen(Stack(Pair(Heading(logName+"   ·   "+Tr("Ops.tail"),"Docker",14),controls),bar,logView));
+        var heading=new DockPanel();
+        DockPanel.SetDock(controls,Dock.Right);heading.Children.Add(controls);
+        DockPanel.SetDock(back,Dock.Left);back.MaxWidth=Math.Max(160,ActualWidth-630);heading.Children.Add(back);
+        heading.Children.Add(T("   ·   "+Tr("Ops.tail"),12,Muted));
+        return Screen(Stack(heading,bar,logView));
     }
     static TextBox SearchField(string value,Action<string> changed){
         var field=Entry(new TextBox{Text=value,Width=240,MaxLength=120,ToolTip=Tr("Search")});
@@ -287,43 +311,126 @@ partial class MonitorWindow {
         field.TextChanged+=(s,e)=>changed(field.Text);
         return field;
     }
+    bool hideFirewall;
+    static readonly Regex packetFields=new Regex(@"\b(SRC|DST|PROTO|DPT|SPT)=([^\s]+)",RegexOptions.CultureInvariant);
+    sealed class JournalItem {
+        public string Title,Context,Raw,Source,Time,Details;
+        public bool Firewall,Warning;
+    }
+    static JournalItem DescribeEvent(Row entry){
+        string raw=entry.S("text"),source=entry.S("source");
+        var item=new JournalItem{Raw=raw,Source=source,Warning=entry.N("level")==4,
+            Time=DateTimeOffset.FromUnixTimeSeconds((long)entry.N("at")).UtcDateTime.ToString("dd.MM.yyyy   HH:mm:ss"),
+            Context=source,Details=source};
+        if(raw.StartsWith("[UFW BLOCK]",StringComparison.Ordinal)||raw.StartsWith("[UFW REJECT]",StringComparison.Ordinal)){
+            item.Firewall=true;
+            var values=new Dictionary<string,string>();
+            foreach(Match m in packetFields.Matches(raw))values[m.Groups[1].Value]=m.Groups[2].Value;
+            string Field(string name)=>values.TryGetValue(name,out var value)?value:"";
+            string proto=Field("PROTO"),port=Field("DPT"),ip=Field("SRC");
+            item.Title=Tr("Journal.block");
+            item.Context=string.Join("    ·    ",new[]{ip,port==""?proto:Tr("Destination port")+"  "+port+(proto==""?"":"/"+proto)}.Where(x=>x!=""));
+            if(item.Context=="")item.Context=Tr("UFW firewall");
+            string Endpoint(string addr,string p)=>p==""?addr:(addr.Contains(":")?"["+addr+"]":addr)+":"+p;
+            if(ip!=""&&Field("DST")!="")item.Details=source+"    ·    "+proto+"    "+Endpoint(ip,Field("SPT"))+"   →   "+Endpoint(Field("DST"),port);
+            return item;
+        }
+        bool Has(string term)=>raw.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0;
+        string key=Has("no space left on device")?"space":
+            Has("out of memory")||Has("oom-kill")?"memory":
+            Has("permission denied")||Has("access denied")?"access":
+            Has("connection refused")?"refused":
+            Has("failed password")||Has("authentication failure")?"auth":
+            Has("failed to start")?"start":
+            Has("timed out")||Has("timeout")?"timeout":
+            Has("segfault")||Has("segmentation fault")?"crash":
+            Has("upstream response delayed")?"slow":null;
+        string first=raw.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim()??"";
+        if(first.Length==0)first=source;
+        item.Title=key==null?first:Tr("Journal."+key);
+        if(key!=null)item.Context=source+"    ·    "+first;
+        return item;
+    }
+    static UIElement EventRow(JournalItem item){
+        string color=item.Firewall?Teal:item.Warning?Amber:Red;
+        string category=item.Firewall?"UFW":Tr(item.Warning?"Journal.warning":"Error");
+        var caret=T("›",17,Muted,true);caret.Width=21;
+        var icon=Symbol(item.Firewall?"Security":"Ops.journal",18,color);
+        var label=T(category,12,color,true);
+        label.Margin=new Thickness(7,0,0,0);
+        var left=Line(caret,icon,label);
+        left.Width=194;
+        var sub=T(item.Context,12,Muted);sub.Margin=new Thickness(0,3,0,0);
+        var title=T(item.Title,14,Ink,true);
+        var body=Pair(Stack(title,sub),T("   "+item.Time,12,Muted));
+        var header=Pair(left,body);
+        header.ColumnDefinitions[0].Width=GridLength.Auto;
+        header.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        var details=Stack();details.Visibility=Visibility.Collapsed;
+        var toggle=Btn("",()=>{
+            bool open=details.Visibility!=Visibility.Visible;
+            if(open&&details.Children.Count==0){
+                var original=new TextBox{Text=item.Raw,IsReadOnly=true,IsUndoEnabled=false,TextWrapping=TextWrapping.Wrap,
+                    Background=Brushes.Transparent,Foreground=Paint(Ink),BorderThickness=new Thickness(0),Padding=new Thickness(0),
+                    FontFamily=new FontFamily("Cascadia Mono, Consolas"),FontSize=14,Margin=new Thickness(0,7,0,0)};
+                details.Margin=new Thickness(34,2,20,15);
+                details.Children.Add(WrapText(Tr("Journal.raw")+"    ·    "+item.Details,12,Teal,true));
+                details.Children.Add(original);
+            }
+            details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+            caret.Text=open?"⌄":"›";caret.Foreground=Paint(open?Teal:Muted);
+        },stretch:true);
+        toggle.Content=header;toggle.Margin=new Thickness(0);toggle.Height=60;
+        toggle.Padding=new Thickness(13,0,14,0);toggle.Background=Brushes.Transparent;
+        System.Windows.Automation.AutomationProperties.SetName(toggle,category+" · "+item.Title+" · "+item.Context+" · "+item.Time);
+        return new Border{Background=Paint(Bg),CornerRadius=new CornerRadius(9),Margin=new Thickness(0,2,0,2),Child=Stack(toggle,details)};
+    }
     UIElement JournalPanel(){
         var output=Stack();
         var count=T("",13,Teal,true);
+        var all=(journal??new Row[0]).Select(DescribeEvent).ToArray();
+        var filters=new StackPanel{Orientation=Orientation.Horizontal};
         void Render(){
-            var entries=(journal??new Row[0]).Where(x=>(severity==0||(severity==1?x.N("level")<=3:x.N("level")==4))&&
-                (x.S("source")+" "+x.S("text")).IndexOf(logSearch.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToArray();
-            count.Text=Num(entries.Length)+" / "+Num(journal?.Length??0);
-            output.Children.Clear();
-            foreach(var entry in entries){
-                bool warning=entry.N("level")==4;
-                string stamp=DateTimeOffset.FromUnixTimeSeconds((long)entry.N("at")).UtcDateTime.ToString("dd.MM.yyyy   HH:mm:ss");
-                var title=Pair(T(entry.S("source"),14,Ink,true),T(stamp,12,Muted));
-                var message=WrapText(entry.S("text"),13,Muted);
-                message.Margin=new Thickness(0,4,0,0);
-                var icon=Symbol("Ops.journal",18,warning?Amber:Red);
-                icon.ToolTip=Tr(warning?"Ops.warnings":"Ops.errors");
-                var row=Pair(icon,Stack(title,message));
-                row.ColumnDefinitions[0].Width=new GridLength(34);row.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
-                output.Children.Add(new Border{Child=row,Background=Paint(Bg),CornerRadius=new CornerRadius(8),
-                    Padding=new Thickness(12,10,14,10),Margin=new Thickness(0,3,0,3)});
+            string needle=logSearch.Trim();
+            var matches=all.Where(x=>(!hideFirewall||!x.Firewall)&&(needle==""||
+                (x.Title+" "+x.Context+" "+x.Source+" "+x.Raw).IndexOf(needle,StringComparison.OrdinalIgnoreCase)>=0)).ToArray();
+            var entries=matches.Where(x=>severity==0||x.Warning==(severity==2)).ToArray();
+            count.Text=Num(entries.Length)+" / "+Num(all.Length);
+            filters.Children.Clear();
+            foreach(int index in new[]{0,1,2}){
+                string label=Tr(new[]{"All","Ops.errors","Ops.warnings"}[index]);
+                var filter=Btn(label,()=>{
+                    if(severity==index)return;
+                    severity=index;
+                    if(demo)Render();else ReadJournal(logHours);
+                },severity==index);
+                filter.IsEnabled=!opsBusy;
+                if(index==severity&&index!=0)filter.Foreground=Paint(index==1?Red:Amber);
+                filters.Children.Add(filter);
             }
-            if(entries.Length==0)output.Children.Add(T(opsBusy?"…":Tr("No data to display"),14,Muted));
+            output.Children.Clear();
+            foreach(var item in entries)output.Children.Add(EventRow(item));
+            if(entries.Length==0)output.Children.Add(T(opsBusy?"…":all.Length==0?Tr("No data to display"):Tr("Ops.noHits"),14,Muted));
         }
         var periods=new WrapPanel();
         foreach(int h in new[]{1,24,168}){
             var b=Btn(h==168?"7 "+Tr("d"):h+" "+Tr("h"),()=>ReadJournal(h),h==logHours);
             b.IsEnabled=!opsBusy&&!demo;periods.Children.Add(b);
         }
-        foreach(int index in new[]{0,1,2}){
-            var b=Btn(Tr(new[]{"All","Ops.errors","Ops.warnings"}[index]),()=>{severity=index;RedrawOps();},severity==index);
-            if(index==0)b.Margin=new Thickness(20,0,2,0);
-            periods.Children.Add(b);
+        filters.Margin=new Thickness(14,0,14,0);periods.Children.Add(filters);
+        Button hide=null;
+        void UpdateHide(){
+            hide.Content=(hideFirewall?"✓   ":"")+Tr("Journal.hide");
+            hide.Background=Paint(hideFirewall?"#D9F4ED":Bg);
+            hide.Foreground=Paint(hideFirewall?Teal:Muted);
         }
-        var reload=Btn(Tr("Ops.refresh"),()=>ReadJournal(logHours),true);
-        reload.IsEnabled=!opsBusy&&!demo;periods.Children.Add(reload);
+        hide=Btn("",()=>{hideFirewall=!hideFirewall;UpdateHide();if(demo)Render();else ReadJournal(logHours);});
+        hide.IsEnabled=!opsBusy;UpdateHide();periods.Children.Add(hide);
+        var reload=Btn(Tr("Ops.refresh"),()=>ReadJournal(logHours));
+        reload.IsEnabled=!opsBusy&&!demo;
         var search=SearchField(logSearch,v=>{logSearch=v;Render();});
-        var header=Pair(Heading(Tr("Ops.journal")+"   ·   UTC","Ops.journal"),Line(count,T("     "+Tr("Search")+"   ",13,Muted),search));
+        search.KeyDown+=(s,e)=>{if(e.Key==Key.Escape){search.Clear();e.Handled=true;}};
+        var header=Pair(Heading(Tr("Ops.journal")+"   ·   UTC","Ops.journal"),Line(count,T("     "+Tr("Search")+"   ",13,Muted),search,reload));
         periods.Margin=new Thickness(0,10,0,10);
         Render();
         return Card(Stack(header,periods,output));
@@ -382,7 +489,8 @@ partial class MonitorWindow {
         if(demo){
             machines=latestRow.Rows("containers").Select(x=>new Row{{"id",x.S("name")},{"name",x.S("name")},
                 {"state","running"},{"image","atlas/"+x.S("name")+":stable"},{"status","Up 3 days"}}).ToArray();
-            journal=new[]{new Row{{"at",1780927338},{"source","nginx.service"},{"level",3},{"text","Upstream response delayed"}},
+            journal=new[]{new Row{{"at",1780927349},{"source","kernel"},{"level",4},{"text","[UFW BLOCK] IN=eth0 SRC=192.0.2.10 DST=203.0.113.6 PROTO=TCP SPT=51000 DPT=8080"}},
+                new Row{{"at",1780927338},{"source","nginx.service"},{"level",3},{"text","Upstream response delayed"}},
                 new Row{{"at",1780924460},{"source","worker.service"},{"level",4},{"text","Retry scheduled after timeout"}}};
         }
         int session=opsSession;
