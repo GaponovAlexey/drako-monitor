@@ -137,10 +137,12 @@ partial class MonitorWindow {
         }
     }
     bool showBlocks;
-    int blockPage;
-    int blockSort=4;
-    bool blockDesc=true;
-    string blockCountry=null,blockPort=null;
+    sealed class BlockView {
+        public int Page,Sort=4;
+        public bool Descending=true;
+        public string Country,Port;
+    }
+    BlockView blocks=new BlockView();
     Grid blockPicker;
     void CloseBlockPicker(){
         if(blockPicker==null)return;
@@ -150,7 +152,7 @@ partial class MonitorWindow {
     }
     void ResetBlockView(){
         CloseBlockPicker();
-        openOverviewLogin=null;hideOverviewLogins=false;openLogin=null;loginActions.Clear();showBlocks=false;blockPage=0;blockSort=4;blockDesc=true;blockCountry=blockPort=null;
+        openOverviewLogin=null;hideOverviewLogins=false;openLogin=null;loginActions.Clear();showBlocks=false;blocks=new BlockView();mapZoom=1;mapOffset=new Vector();
     }
     static string Target(Row r)=>(r.S("port")==""?"":r.S("port")+"/")+r.S("proto");
     static string IpOrder(Row r){
@@ -171,7 +173,7 @@ partial class MonitorWindow {
         var list=Stack();
         var scroll=Scroller();scroll.Height=Math.Min(Math.Min(340,Math.Max(120,ActualHeight-270)),Math.Max(48,options.Length*42));scroll.Content=list;
         void Choose(string value){
-            CloseBlockPicker();apply(value);blockPage=0;ShowPage(false);
+            CloseBlockPicker();apply(value);blocks.Page=0;ShowPage(false);
         }
         Button Choice(string id,string text,double count){
             var b=Btn("",()=>Choose(id),selected==id,stretch:true);
@@ -212,14 +214,14 @@ partial class MonitorWindow {
         try{return new System.Globalization.RegionInfo(code).DisplayName+" · "+code;}
         catch(ArgumentException){return code;}
     }
-    UIElement BlockList(){
+    UIElement BlockList(BlockView state,Row[] all,Action redraw,bool pinned=false){
         const int perPage=12;
-        var all=d.Rows("fwSources").ToArray();
-        bool ByCountry(Row r)=>blockCountry==null||r.S("country")==blockCountry;
-        bool ByPort(Row r)=>blockPort==null||Target(r)==blockPort;
+
+        bool ByCountry(Row r)=>state.Country==null||r.S("country")==state.Country;
+        bool ByPort(Row r)=>state.Port==null||Target(r)==state.Port;
         var subset=all.Where(r=>ByCountry(r)&&ByPort(r));
         object Order(Row r){
-            switch(blockSort){
+            switch(state.Sort){
                 case 0:return IpOrder(r);
                 case 1:return Country(r.S("country"));
                 case 2:return r.N("port");
@@ -228,52 +230,99 @@ partial class MonitorWindow {
                 default:return r.N("packets");
             }
         }
-        var valid=subset.OrderBy(r=>blockSort==3&&r.S("proto")!="TCP"||blockSort==2&&r.S("port")==""||blockSort==1&&r.S("country")=="");
-        var sources=(blockDesc?valid.ThenByDescending(Order):valid.ThenBy(Order))
+        var valid=subset.OrderBy(r=>state.Sort==3&&r.S("proto")!="TCP"||state.Sort==2&&r.S("port")==""||state.Sort==1&&r.S("country")=="");
+        var sources=(state.Descending?valid.ThenByDescending(Order):valid.ThenBy(Order))
             .ThenByDescending(r=>r.N("packets")).ThenByDescending(r=>r.N("at")).ThenBy(Target).ToArray();
         void Sort(int column){
-            blockDesc=column==blockSort?!blockDesc:column>=3;
-            blockSort=column;blockPage=0;ShowPage(false);
+            state.Descending=column==state.Sort?!state.Descending:column>=3;
+            state.Sort=column;state.Page=0;redraw();
         }
         string Region(Row r)=>r.S("country");
-        var countries=Btn((blockCountry==null?Tr("All countries"):Country(blockCountry))+"   ▾",
-            ()=>PickBlockFilter(Tr("Country"),Tr("All countries"),blockCountry,all.Where(ByPort),Region,Country,v=>blockCountry=v),blockCountry!=null);
-        var ports=Btn((blockPort??Tr("All ports"))+"   ▾",
-            ()=>PickBlockFilter(Tr("Destination port"),Tr("All ports"),blockPort,all.Where(ByCountry),Target,v=>v,v=>blockPort=v),blockPort!=null);
-        var reset=Btn(Tr("Clear filters"),()=>{blockCountry=blockPort=null;blockPage=0;ShowPage(false);});
-        reset.Visibility=blockCountry!=null||blockPort!=null?Visibility.Visible:Visibility.Collapsed;
+        var countries=Btn((state.Country==null?Tr("All countries"):Country(state.Country))+"   ▾",
+            ()=>PickBlockFilter(Tr("Country"),Tr("All countries"),state.Country,all.Where(ByPort),Region,Country,v=>state.Country=v),state.Country!=null);
+        var ports=Btn((state.Port??Tr("All ports"))+"   ▾",
+            ()=>PickBlockFilter(Tr("Destination port"),Tr("All ports"),state.Port,all.Where(ByCountry),Target,v=>v,v=>state.Port=v),state.Port!=null);
+        var reset=Btn(Tr("Clear filters"),()=>{state.Country=state.Port=null;state.Page=0;redraw();});
+        reset.Visibility=state.Country!=null||state.Port!=null?Visibility.Visible:Visibility.Collapsed;
         string Top(Func<Row,string> key,Func<string,string> label){
             var g=sources.GroupBy(key).Select(x=>new{Id=x.Key,Total=x.Sum(r=>r.N("packets"))}).OrderByDescending(x=>x.Total).FirstOrDefault();
             return g==null?"—":label(g.Id)+"  "+Count(g.Total);
         }
         var filters=new WrapPanel{Margin=new Thickness(0,9,0,2)};
-        filters.Children.Add(countries);filters.Children.Add(ports);filters.Children.Add(reset);
-        var leaders=WrapText(Tr("Most packets")+"   ·   "+Top(Region,Country)+"   ·   "+Top(Target,x=>x),13,Teal,true);
-        leaders.Margin=new Thickness(10,8,0,6);filters.Children.Add(leaders);
+        if(!pinned){filters.Children.Add(countries);filters.Children.Add(ports);filters.Children.Add(reset);}
+        var leaders=WrapText(Tr("Most packets")+"   ·   "+(pinned?"":Top(Region,Country)+"   ·   ")+Top(Target,x=>x),13,Teal,true);
+        leaders.Margin=new Thickness(10,8,0,6);if(sources.Length>0)filters.Children.Add(leaders);
         int pages=Math.Max(1,(sources.Length+perPage-1)/perPage);
-        blockPage=Math.Max(0,Math.Min(blockPage,pages-1));
-        var prev=Btn("‹",()=>{blockPage--;ShowPage(false);});
-        var next=Btn("›",()=>{blockPage++;ShowPage(false);});
-        prev.IsEnabled=blockPage>0;next.IsEnabled=blockPage+1<pages;
+        state.Page=Math.Max(0,Math.Min(state.Page,pages-1));
+        var prev=Btn("‹",()=>{state.Page--;redraw();});
+        var next=Btn("›",()=>{state.Page++;redraw();});
+        prev.IsEnabled=state.Page>0;next.IsEnabled=state.Page+1<pages;
         prev.Height=next.Height=32;prev.Width=next.Width=36;
         prev.FontSize=next.FontSize=20;
         System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Previous page"));
         System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
         prev.ToolTip=Tr("Previous page");next.ToolTip=Tr("Next page");
-        var controls=Line(prev,T("   "+(blockPage+1)+" / "+pages+"   ",13,Ink,true),next);
+        var controls=Line(prev,T("   "+(state.Page+1)+" / "+pages+"   ",13,Ink,true),next);
         controls.Visibility=pages>1?Visibility.Visible:Visibility.Collapsed;
-        var rows=sources.Skip(blockPage*perPage).Take(perPage).Select(r=>{
+        int[] indices=pinned?new[]{0,2,3,4,5}:new[]{0,1,2,3,4,5};
+        var rows=sources.Skip(state.Page*perPage).Take(perPage).Select(r=>{
             double at=r.N("at");
             string stamp=at>=0&&at<253402214400?DateTimeOffset.FromUnixTimeSeconds((long)at).LocalDateTime.ToString("dd.MM  HH:mm:ss"):"—";
-            return new[]{r.S("address")==""?"—":r.S("address"),Country(r.S("country")),
+            var fields=new[]{r.S("address")==""?"—":r.S("address"),Country(r.S("country")),
                 Target(r),
                 r.S("proto")=="TCP"?Count(r.N("attempts")):"—",Count(r.N("packets")),stamp};
+            return indices.Select(i=>fields[i]).ToArray();
         });
         string help=Tr("Country estimates refer to the source IP. UDP has no connection count.");
         if(sources.Any(r=>r.N("dbip")==1))help+="  ·  IP Geolocation by DB-IP (db-ip.com)";
+        var headers=new[]{"Source IP","Country","Destination port","TCP attempts","Packets","Last seen"};
+        TextBlock inline=null;
+        UIElement options=filters;
+        if(pinned){
+            inline=WrapText(help,12,Muted);
+            inline.Height=48;inline.LineHeight=20;
+            inline.TextTrimming=TextTrimming.CharacterEllipsis;
+            options=Stack(inline,filters);
+        }
         return Table(Tr("Blocked sources")+"  ·  "+sources.Select(r=>r.S("address")).Where(a=>a!="").Distinct().Count()+" IP",
-            help,new[]{"Source IP","Country","Destination port","TCP attempts","Packets","Last seen"},
-            new double[]{2.25,2,1.55,1.5,1.1,1.65},rows,controls,filters,Sort,blockSort,blockDesc);
+            pinned?"":help,indices.Select(i=>headers[i]).ToArray(),
+            pinned?new double[]{2.65,1.55,1.5,1.25,1.65}:new double[]{2.25,2,1.55,1.5,1.1,1.65},
+            rows,controls,options,i=>Sort(indices[i]),Array.IndexOf(indices,state.Sort),state.Descending,inlineHelp:inline);
+    }
+    void OpenCountryBlocks(string code,Row[] sources,bool limited){
+        if(blockPicker!=null||code==null)return;
+        var overlay=new Grid{Background=Paint("#88112338")};
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(overlay,true);
+        Panel.SetZIndex(overlay,15);
+        overlay.MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource==overlay)CloseBlockPicker();};
+        overlay.PreviewKeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;CloseBlockPicker();}};
+        var close=Btn(Tr("Close"),CloseBlockPicker);
+        var dock=new DockPanel();
+        var heading=Pair(Heading(Country(code)+"   ·   "+Tr("Blocked by UFW"),"blocked",17),close);
+        DockPanel.SetDock(heading,Dock.Top);dock.Children.Add(heading);
+        var scroll=Scroller();dock.Children.Add(scroll);
+        var panel=Stack();scroll.Content=panel;
+        if(sources==null)panel.Children.Add(WrapText(Tr("No records available. Check system journal permissions.")));
+        else{
+            var items=sources.Where(r=>r.S("country")==code).ToArray();
+            string hint=Tr("Last 24 hours")+"   ·   "+(limited?Tr("Last 5,000 entries")+"   ·   ":"")+Tr("Logged packets only. Repeated TCP SYNs within 60 s count once.");
+            panel.Children.Add(WrapText(hint));
+            if(items.Length==0)panel.Children.Add(WrapText(Tr("Map.empty"),15,Ink,true));
+            else{
+                UIElement Total(string label,double n,string accent)=>Card(Stack(T(label,12,Muted),T(Num(n),19,accent,true)));
+                panel.Children.Add(Columns(3,Total(Tr("Packets"),items.Sum(r=>r.N("packets")),Amber),
+                    Total(Tr("TCP attempts"),items.Where(r=>r.S("proto")=="TCP").Sum(r=>r.N("attempts")),Teal),
+                    Total(Tr("Map.ports"),items.Where(r=>r.S("port")!="").Select(r=>r.S("port")).Distinct().Count(),Ink)));
+                var table=new Border();
+                var state=new BlockView{Country=code};
+                void Draw(){table.Child=BlockList(state,items,Draw,true);}
+                Draw();panel.Children.Add(table);
+            }
+        }
+        var frame=Card(dock);
+        frame.MaxWidth=1180;frame.Margin=new Thickness(22,30,22,30);frame.VerticalAlignment=VerticalAlignment.Center;
+        overlay.Children.Add(frame);blockPicker=overlay;
+        windowStage.Children.Add(overlay);root.IsEnabled=false;close.Focus();
     }
     UIElement FirewallPanel(){
         string state=d.S("ufw");
@@ -324,14 +373,14 @@ partial class MonitorWindow {
         string action=Tr(expanded?"Hide details":"Show details");
         var link=T(action+(expanded?"  ▴":"  ▾"),13,Teal,true);
         link.Margin=new Thickness(0,6,0,0);counts.Children.Add(link);
-        var button=Btn("",()=>{showBlocks=!showBlocks;blockPage=0;ShowPage(false);},stretch:true,radius:13);
+        var button=Btn("",()=>{showBlocks=!showBlocks;blocks.Page=0;ShowPage(false);},stretch:true,radius:13);
         button.Height=double.NaN;button.VerticalAlignment=VerticalAlignment.Stretch;
         button.Content=counts;button.Background=Paint(Surface);button.Margin=new Thickness(0);
         button.Padding=new Thickness(17,13,17,14);
         System.Windows.Automation.AutomationProperties.SetName(button,Tr("Blocked by UFW")+" · "+action);
         var card=Card(button);card.Padding=new Thickness(0);
         var cards=Columns(2,Card(current),card);
-        return expanded?Stack(cards,BlockList()):(UIElement)cards;
+        return expanded?Stack(cards,BlockList(blocks,d.Rows("fwSources").ToArray(),()=>ShowPage(false))):(UIElement)cards;
     }
     UIElement Security(){
         var rows=(archive??history);

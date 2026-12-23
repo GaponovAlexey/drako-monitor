@@ -88,11 +88,21 @@ partial class MonitorWindow {
         }
         return Card(p);
     }
-    static void ExplainColumn(FrameworkElement target,string key,string scope){
+    static void ExplainColumn(FrameworkElement target,string key,string scope,TextBlock inline=null){
         var caption=Tr(key);
         var id=key=="Rows"&&(scope==Tr("Queries")||scope==Tr("Slow queries"))?"Query rows":
             key=="Memory"&&scope==Tr("Containers")?"Container memory":key;
         var text=Tr("Column."+id);
+        if(inline!=null){
+            if(text=="Column."+id)return;
+            string normal=inline.Text;
+            void Show(){inline.Text=caption+"   ·   "+text;}
+            void Hide(){if(!target.IsMouseOver&&!target.IsKeyboardFocusWithin)inline.Text=normal;}
+            target.MouseEnter+=(s,e)=>Show();target.MouseLeave+=(s,e)=>Hide();
+            target.GotKeyboardFocus+=(s,e)=>Show();target.LostKeyboardFocus+=(s,e)=>Hide();
+            System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
+            return;
+        }
         if(text=="Column."+id){target.ToolTip=caption;return;}
         var tipBody=Stack(T(caption,14,Teal,true),WrapText(text,13,Ink));
         tipBody.MaxWidth=335;
@@ -106,7 +116,7 @@ partial class MonitorWindow {
         ToolTipService.SetShowDuration(target,30000);
         System.Windows.Automation.AutomationProperties.SetHelpText(target,text);
     }
-    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null,string actionHint="GroupHint",Action<string[],Grid,Button> styleRow=null,Func<string[],UIElement> detail=null){
+    Border Table(string title,string help,string[] labels,double[] weights,IEnumerable<string[]> rows,UIElement tools=null,UIElement filters=null,Action<int> sort=null,int sorted=-1,bool descending=false,bool prose=false,Dictionary<string[],Action> actions=null,string actionHint="GroupHint",Action<string[],Grid,Button> styleRow=null,Func<string[],UIElement> detail=null,TextBlock inlineHelp=null){
         var p=Stack(tools==null?Heading(title):Pair(Heading(title),tools));
         if(!string.IsNullOrEmpty(help))p.Children.Add(WrapText(help,12));
         if(filters!=null)p.Children.Add(filters);
@@ -127,9 +137,14 @@ partial class MonitorWindow {
                         change.Height=double.NaN;change.MinHeight=38;
                         change.VerticalAlignment=VerticalAlignment.Stretch;
                         if(!picked||styleRow!=null)change.Background=Brushes.Transparent;
+                        if(inlineHelp!=null){
+                            change.Margin=new Thickness(0,0,0,4);
+                            change.Padding=new Thickness(3,6,3,6);
+                            change.Background=Paint(picked?"#D9F4ED":Bg);
+                        }
                         var arrow=T(picked?(descending?"↓":"↑"):"↕",13,Teal,true);
                         arrow.Width=17;arrow.TextAlignment=TextAlignment.Center;
-                        arrow.Opacity=picked?1:0;
+                        arrow.Opacity=picked?1:inlineHelp==null?0:.55;
                         item.Foreground=Paint(picked?Teal:Muted);
                         var content=i==0?null:Pair(arrow,item);
                         if(i>0){
@@ -140,10 +155,10 @@ partial class MonitorWindow {
                         change.Content=i==0?(UIElement)Line(item,arrow):content;
                         if(!picked){
                             change.MouseEnter+=(s,e)=>{arrow.Opacity=1;change.Background=Paint("#EDF2F6");};
-                            change.MouseLeave+=(s,e)=>{arrow.Opacity=0;change.Background=Brushes.Transparent;};
+                            change.MouseLeave+=(s,e)=>{arrow.Opacity=inlineHelp==null?0:.55;change.Background=inlineHelp==null?Brushes.Transparent:Paint(Bg);};
                         }
                         System.Windows.Automation.AutomationProperties.SetName(change,item.Text+(picked?(descending?"  ↓":"  ↑"):"  ↕"));
-                        ExplainColumn(change,values[i],title);
+                        ExplainColumn(change,values[i],title,inlineHelp);
                         Grid.SetColumn(change,i);grid.Children.Add(change);
                     }else{
                         ExplainColumn(item,values[i],title);
@@ -225,7 +240,7 @@ partial class MonitorWindow {
     }
     Border Plot(string title,string a,string name,string color,Func<double,string> fmt,string b=null,string name2="",string color2=Teal,double cap=0,List<Row> samples=null,StackPanel breakdown=null){
         bool disk=a=="diskUsed",database=a=="dbSize",space=disk||database;
-        bool bench=samples==benchSamples;
+        bool bench=samples==loadSamples;
         var latest=bench&&samples.Count==0?DateTime.UtcNow:(DateTime)(samples==null?d:samples.Last())["timestamp"];
         int period=samples==null?this.period:5;
         DateTime at(Row r)=>(DateTime)r["timestamp"];
@@ -552,10 +567,10 @@ partial class MonitorWindow {
                     double step=Math.Pow(2,Math.Floor(Math.Log(max,2))-1);
                     fullHigh=Math.Ceiling(max*1.05/step)*step;
                 }
-                var shown=a=="latency"&&!BenchmarkActive&&samples.Count>0?
-                    data.LastOrDefault(r=>r.N(a)>=0):lastRow;
-                ((TextBlock)legend.Children[0]).Text="●  "+name+"   "+fmt(shown.N(a));
-                if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+name2+"   "+fmt(lastRow.N(b));
+                bool result=benchState=="done"&&samples.Count>0;
+                string prefix=result?Tr("Peak time")+" · ":"";
+                ((TextBlock)legend.Children[0]).Text="●  "+prefix+name+"   "+fmt(result?peakA:lastRow.N(a));
+                if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+prefix+name2+"   "+fmt(result?peakB:lastRow.N(b));
                 Redraw();
                 animateTail=false;
             });

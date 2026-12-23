@@ -258,6 +258,7 @@ partial class MonitorWindow {
         var today=DateTime.Today;
         var values=buckets.Where(x=>x.Key>=today.AddDays(-6)).Select(x=>x.Value[heat]).Where(x=>!double.IsNaN(x)).ToArray();
         double max=heat<2?100:Math.Max(.01,values.DefaultIfEmpty(0).Max());
+        double intensity=heat<2?Math.Max(10,values.DefaultIfEmpty(0).Max()):max;
         string Format(double x)=>heat<2?Percent(x):heat==2?Rate(x):BytesRate(x);
         int unit=heat==3?Math.Min(4,(int)Math.Floor(Math.Log(Math.Max(1,max),1024))):0;
         string units=heat<2?"%":(heat==2?"":Tr(new[]{"B","KiB","MiB","GiB","TiB"}[unit]))+Tr("/s");
@@ -268,10 +269,11 @@ partial class MonitorWindow {
         }
         for(int day=-7;day<=0;day++){
             var line=new Grid();var date=today.AddDays(day);
-            line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(59)});
+            line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(62)});
+            line.ColumnDefinitions.Add(new ColumnDefinition());
             var dateLabel=T(day==-7?units:date.ToString("dd.MM"),12,day==0?Teal:Muted,day==0);
             line.Children.Add(dateLabel);
-            var hours=Columns(24);
+            var hours=Columns(24);hours.Margin=new Thickness(0,0,0,day==0?10:0);
             Grid.SetColumn(hours,1);line.Children.Add(hours);
             for(int h=0;h<24;h++){
                 if(day==-7){
@@ -284,7 +286,7 @@ partial class MonitorWindow {
                 bool missing=double.IsNaN(n);
                 var cell=new Grid{Height=29,Margin=new Thickness(1.2),ToolTip=at.ToString("dd.MM HH:mm")+"  ·  "+Format(n)};
                 cell.Children.Add(new Border{CornerRadius=new CornerRadius(5),Background=Paint(missing?Muted:Teal),
-                    Opacity=missing?.10:.12+.29*Math.Sqrt(Math.Max(0,Math.Min(1,n/max)))});
+                    Opacity=missing?.09:.10+.36*Math.Sqrt(Math.Max(0,Math.Min(1,n/intensity)))});
                 if(!missing){
                     var value=T(Cell(n),12,Ink,true);
                     System.Windows.Documents.Typography.SetNumeralAlignment(value,FontNumeralAlignment.Tabular);
@@ -324,44 +326,119 @@ partial class MonitorWindow {
         }
         return Card(panel);
     }
-    static readonly Lazy<Geometry> worldLand=new Lazy<Geometry>(WorldOutline);
-    static Geometry WorldOutline(){
+    double mapZoom=1;
+    Vector mapOffset;
+    static readonly Lazy<List<(string Code,Geometry Shape)>> worldLand=new Lazy<List<(string,Geometry)>>(WorldOutline);
+    static List<(string,Geometry)> WorldOutline(){
+        var result=new List<(string,Geometry)>();
         try{
             using var stream=typeof(MonitorWindow).Assembly.GetManifestResourceStream("world.geojson");
             using var reader=new StreamReader(stream);
             var json=new System.Web.Script.Serialization.JavaScriptSerializer();
             var world=(Row)json.DeserializeObject(reader.ReadToEnd());
-            var land=new StreamGeometry{FillRule=FillRule.EvenOdd};
-            using(var g=land.Open()){
-                void PolygonRings(object[] polygon){
-                    foreach(object[] ring in polygon){
-                        bool first=true;
-                        foreach(object[] xy in ring){
-                            var pt=new Point(540+3*Convert.ToDouble(xy[0]),270-3*Convert.ToDouble(xy[1]));
-                            if(first)g.BeginFigure(pt,true,true);
-                            else g.LineTo(pt,true,false);
-                            first=false;
+            foreach(var feature in world.Rows("features")){
+                var props=(Row)feature["properties"];
+                var code=props.S("ISO_A2_EH");
+                if(code.Length!=2)code=props.S("ADM0_A3")=="CYN"?"CY":props.S("ADM0_A3")=="SOL"?"SO":null;
+                var geo=(Row)feature["geometry"];
+                var coords=(object[])geo["coordinates"];
+                var land=new StreamGeometry{FillRule=FillRule.EvenOdd};
+                using(var g=land.Open()){
+                    void PolygonRings(object[] polygon){
+                        foreach(object[] ring in polygon){
+                            bool first=true;
+                            foreach(object[] xy in ring){
+                                var pt=new Point(540+3*Convert.ToDouble(xy[0]),270-3*Convert.ToDouble(xy[1]));
+                                if(first)g.BeginFigure(pt,true,true);
+                                else g.LineTo(pt,true,false);
+                                first=false;
+                            }
                         }
                     }
-                }
-                foreach(var feature in world.Rows("features")){
-                    var geo=(Row)feature["geometry"];
-                    var coords=(object[])geo["coordinates"];
                     if(geo.S("type")=="Polygon")PolygonRings(coords);
                     else if(geo.S("type")=="MultiPolygon")foreach(object[] polygon in coords)PolygonRings(polygon);
                 }
+                land.Freeze();result.Add((code,land));
             }
-            land.Freeze();return land;
-        }catch(Exception){return Geometry.Empty;}
+        }catch(Exception){return new List<(string,Geometry)>();}
+        return result;
     }
     UIElement Geography(){
-        var box=Stack(Heading(Tr("Network exits"),"Security"));
-        var rows=d.Rows("logins").Concat(d.Rows("fwSources")).ToArray();
-        var map=new Canvas{Width=1080,Height=540,ClipToBounds=true};
+        var sources=d.ContainsKey("fwSources")?d.Rows("fwSources").ToArray():null;
+        bool limited=N("fwLimit")==1;
+        var rows=d.Rows("logins").Concat(sources??Array.Empty<Row>()).ToArray();
+        var totals=(sources??Array.Empty<Row>()).GroupBy(r=>r.S("country")).ToDictionary(g=>g.Key,g=>g.Sum(r=>r.N("packets")));
+        void Open(string code)=>OpenCountryBlocks(code,sources,limited);
+        var map=new Canvas{Width=1080,Height=540};
+        var viewport=new Canvas{Width=1080,Height=540,ClipToBounds=true,Background=Brushes.Transparent};
+        viewport.Children.Add(map);
+        var scale=T("",13,Ink,true);scale.TextAlignment=TextAlignment.Center;scale.Width=66;
+        var boundaries=new List<System.Windows.Shapes.Path>();
+        var markers=new ScaleTransform();
+        Button back=null,plus=null,reset=null;
+        back=Btn("−",()=>Zoom(1/1.5,new Point(540,270)));
+        plus=Btn("+",()=>Zoom(1.5,new Point(540,270)));
+        reset=Btn("1×",()=>{mapZoom=1;mapOffset=new Vector();Position();UpdateScale();});
+        foreach(var entry in new[]{(back,"Map.out"),(plus,"Map.in"),(reset,"Map.reset")}){
+            entry.Item1.ToolTip=Tr(entry.Item2);
+            System.Windows.Automation.AutomationProperties.SetName(entry.Item1,Tr(entry.Item2));
+            entry.Item1.FontSize=17;entry.Item1.MinWidth=38;
+        }
+        var box=Stack(Pair(Heading(Tr("Network exits"),"Security"),Line(back,scale,plus,reset)));
+        var help=WrapText(Tr("Map.help"));help.Margin=new Thickness(0,2,0,9);box.Children.Add(help);
         for(int x=90;x<1080;x+=90)map.Children.Add(new Line{X1=x,X2=x,Y2=540,Stroke=Paint(Muted),Opacity=.12});
         for(int y=90;y<540;y+=90)map.Children.Add(new Line{Y1=y,Y2=y,X2=1080,Stroke=Paint(Muted),Opacity=y==270?.27:.12});
-        map.Children.Add(new System.Windows.Shapes.Path{Data=worldLand.Value,Fill=Paint(Muted),Opacity=.41,
-            Stroke=Paint(Bg),StrokeThickness=1,StrokeLineJoin=PenLineJoin.Round});
+        foreach(var part in worldLand.Value){
+            var code=part.Code;
+            var shape=new System.Windows.Shapes.Path{Data=part.Shape,Fill=Paint(Muted),Opacity=.41,
+                Stroke=Paint(Bg),StrokeLineJoin=PenLineJoin.Round,Tag=code};
+            if(code!=null){
+                shape.Cursor=System.Windows.Input.Cursors.Hand;
+                shape.ToolTip=Country(code)+"   ·   "+(sources==null?Tr("No sample"):Tr("Packets")+"  "+Num(totals.TryGetValue(code,out var n)?n:0));
+                shape.MouseEnter+=(s,e)=>{shape.Fill=Paint(Teal);shape.Opacity=.7;};
+                shape.MouseLeave+=(s,e)=>{shape.Fill=Paint(Muted);shape.Opacity=.41;};
+            }
+            boundaries.Add(shape);map.Children.Add(shape);
+        }
+        void Position(){
+            mapOffset.X=Math.Min(0,Math.Max((1-mapZoom)*1080,mapOffset.X));
+            mapOffset.Y=Math.Min(0,Math.Max((1-mapZoom)*540,mapOffset.Y));
+            map.RenderTransform=new MatrixTransform(mapZoom,0,0,mapZoom,mapOffset.X,mapOffset.Y);
+            viewport.Cursor=mapZoom>1?System.Windows.Input.Cursors.SizeAll:System.Windows.Input.Cursors.Arrow;
+        }
+        void Zoom(double factor,Point focus){
+            double old=mapZoom;
+            mapZoom=Math.Min(16,Math.Max(1,old*factor));
+            mapOffset=new Vector(focus.X-(focus.X-mapOffset.X)*mapZoom/old,focus.Y-(focus.Y-mapOffset.Y)*mapZoom/old);
+            Position();UpdateScale();
+        }
+        void UpdateScale(){
+            scale.Text=Num(mapZoom,"×","0.#");
+            back.IsEnabled=reset.IsEnabled=mapZoom>1;plus.IsEnabled=mapZoom<16;
+            markers.ScaleX=markers.ScaleY=1/mapZoom;
+            foreach(var shape in boundaries)shape.StrokeThickness=1/mapZoom;
+        }
+        viewport.PreviewMouseWheel+=(s,e)=>{
+            if(e.Delta<0&&mapZoom<=1)return;
+            Zoom(e.Delta>0?1.3:1/1.3,e.GetPosition(viewport));e.Handled=true;
+        };
+        Point down=new Point();Vector original=new Vector();string picked=null;bool dragging=false;
+        viewport.MouseLeftButtonDown+=(s,e)=>{
+            down=e.GetPosition(viewport);original=mapOffset;dragging=false;
+            picked=(e.OriginalSource as FrameworkElement)?.Tag as string;
+            viewport.CaptureMouse();e.Handled=true;
+        };
+        viewport.MouseMove+=(s,e)=>{
+            if(!viewport.IsMouseCaptured)return;
+            var delta=e.GetPosition(viewport)-down;
+            if(!dragging&&delta.Length<5)return;
+            dragging=true;mapOffset=original+delta;Position();
+        };
+        viewport.MouseLeftButtonUp+=(s,e)=>{
+            if(!viewport.IsMouseCaptured)return;
+            viewport.ReleaseMouseCapture();e.Handled=true;
+            if(!dragging&&picked!=null&&(e.GetPosition(viewport)-down).Length<5)Open(picked);
+        };
         var groups=rows.Where(x=>Math.Abs(x.N("lat"))<=90&&Math.Abs(x.N("lon"))<=180)
             .GroupBy(x=>new{x=x.N("lon"),y=x.N("lat"),fw=x.ContainsKey("packets")})
             .Select(r=>new{r.Key,n=r.Sum(x=>r.Key.fw?x.N("packets"):1),code=r.First().S("country")})
@@ -370,7 +447,7 @@ partial class MonitorWindow {
             double w=r.Key.fw?Math.Min(19,7+Math.Log(1+r.n)*1.6):17;
             var color=Paint(r.Key.fw?Amber:Teal);
             void Dot(double size,bool halo){
-                var dot=new Ellipse{Width=size,Height=size,Fill=color,Opacity=halo?.17:.96,IsHitTestVisible=!halo};
+                var dot=new Ellipse{Width=size,Height=size,Fill=color,Opacity=halo?.17:.96,IsHitTestVisible=!halo&&r.code.Length==2,Tag=r.code,RenderTransformOrigin=new Point(.5,.5),RenderTransform=markers,Cursor=System.Windows.Input.Cursors.Hand};
                 if(!halo){
                     dot.Stroke=Paint(Bg);dot.StrokeThickness=1.5;
                     dot.ToolTip=(r.Key.fw?"UFW":"SSH")+"  ·  "+Country(r.code)+"  ·  "+Num(r.n);
@@ -390,7 +467,7 @@ partial class MonitorWindow {
                 return r.S("network")!=""?r.S("network"):"—";
             }
             var countries=rows.Where(r=>r.ContainsKey("packets")==fw)
-                .GroupBy(Place).Select(g=>new{g.Key,n=g.Sum(x=>fw?x.N("packets"):1)})
+                .GroupBy(Place).Select(g=>new{g.Key,Code=g.First().S("country"),n=g.Sum(x=>fw?x.N("packets"):1)})
                 .OrderByDescending(g=>g.n).Take(6).ToArray();
             var title=T(fw?"●  UFW":"●  SSH",14,color,true);
             title.Margin=new Thickness(0,fw?16:0,0,5);
@@ -403,11 +480,18 @@ partial class MonitorWindow {
                     RenderTransform=new ScaleTransform(item.n/Math.Max(1,countries[0].n),1)};
                 var row=Stack(Pair(name,T(Num(item.n),13,color,true)),bar);
                 row.Margin=new Thickness(0,2,0,4);
-                ranking.Children.Add(row);
+                if(fw){
+                    var link=Btn("",()=>Open(item.Code),stretch:true);
+                    link.Height=double.NaN;link.Padding=new Thickness(6,2,6,2);link.Content=row;
+                    link.ToolTip=item.Key+"  ·  "+Num(item.n);
+                    System.Windows.Automation.AutomationProperties.SetName(link,"UFW · "+item.Key);
+                    ranking.Children.Add(link);
+                }else ranking.Children.Add(row);
             }
         }
         Leaders(false);Leaders(true);
-        var view=new Viewbox{Child=map,MaxHeight=500,Stretch=Stretch.Uniform};
+        Position();UpdateScale();
+        var view=new Viewbox{Child=viewport,MaxHeight=500,Stretch=Stretch.Uniform};
         var frame=new Border{Child=view,Background=Paint(Bg),CornerRadius=new CornerRadius(10),Padding=new Thickness(8)};
         box.Children.Add(Pair(frame,ranking));
         var source=T("Natural Earth   ·   IP Geolocation by DB-IP (db-ip.com)",12,Muted);
