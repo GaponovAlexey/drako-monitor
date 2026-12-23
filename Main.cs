@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.79.0.0")]
-[assembly:AssemblyFileVersion("1.79.0.0")]
+[assembly:AssemblyVersion("1.80.0.0")]
+[assembly:AssemblyFileVersion("1.80.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -198,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        LoadConsole();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.79";
+        InitTabs();LoadConsole();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.80";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -376,11 +376,7 @@ partial class MonitorWindow : Window {
         storeState.Text=past?( "   "+Tr("Archive for")+" ")+archiveDay.Value.ToString("dd.MM.yyyy")+" UTC":( "   "+Tr("Local   ·")+"   ")+history.Count+( " "+Tr("samples in 24 h"));
     }
     void Menu(){
-        nav.Children.Clear();ranges.Children.Clear();
-        var titles=tabs;
-        for(int i=0;i<titles.Length;i++){
-            int n=i;nav.Children.Add(Tab(titles[i],()=>SelectPage(n),i==page));
-        }
+        DrawTabs();ranges.Children.Clear();
         foreach(int n in Profile.Periods)
             ranges.Children.Add(Btn(n==Profile.AllTime?Tr("All"):n>1440?n/1440+" "+Tr("d"):n<60?n+( " "+Tr("min")):n/60+( " "+Tr("h")),()=>{
                 if(page==4){SelectQueryRange(n);return;}

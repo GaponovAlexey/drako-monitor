@@ -234,11 +234,12 @@ On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
 
-## Server tools (1.79 preview)
+## Server tools (1.80 preview)
 
-Three tabs follow Stress test in the development build. The stable 1.74 download does not include them.
+By default, three tabs follow Stress test in the development build. Drag tabs across rows to reorder them. Right-click a tab to pin it at the front, unpin it or reset the layout. Pinned and unpinned tabs move within their own groups. Tab order is saved locally. The stable 1.74 download does not include them.
 
 - **Terminal** — Choose the container logs button and select a running container. The viewer loads its last 100 lines and follows new output. Stop viewing or switch tabs to end the stream. The container keeps running. For commands, type a line and press Enter. The first command opens a separate SSH shell that keeps the working directory between commands. End the session to close it. Use interactive SSH for prompts and full-screen programs. That console opens separately.
+  Press Ctrl+F to search visible log history by substring. Escape clears the search field. Choose All, Errors or Warnings to filter by message level. The filter uses text markers, so unlabelled lines may be omitted. Pause freezes the display while incoming lines accumulate in a bounded buffer. Resume jumps to the newest matching lines. If the buffer rolls over, a notice indicates that older lines were dropped.
   The palette menu above the terminal offers three schemes per app theme. It also colors Docker output. Monitor remembers each theme’s choice locally. Use Ctrl with +, − or the mouse wheel to change text size, and Ctrl+0 to reset it. The separate SSH window uses its own settings.
 - **Error log** — Select one hour, one day or seven days. Search the latest 200 visible system journal entries at warning severity or higher, filter by severity and refresh on demand. Times are UTC. Each message is limited to 2,048 characters.
 - **Docker** — Search by name or image, filter running containers and open their logs. Start, stop and restart require confirmation for the selected container and host. Stopping or restarting a service interrupts its users.

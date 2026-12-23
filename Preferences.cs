@@ -22,6 +22,9 @@ partial class MonitorWindow {
         Menu();ShowPage(true);
     }
     void ShortcutKey(object sender,KeyEventArgs e){
+        if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&logField?.IsVisible==true&&IsEnabled){
+            logField.Focus();logField.SelectAll();e.Handled=true;return;
+        }
         if(ConsoleKey(e)){e.Handled=true;return;}
         if(blockPicker!=null||Keyboard.Modifiers!=ModifierKeys.Control||e.IsRepeat||!IsEnabled)return;
         int tab=(int)e.Key-(int)Key.D1;

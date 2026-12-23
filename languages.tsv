@@ -879,3 +879,12 @@ Ops.errors	Errors	Ошибки	Помилки	Błędy	Errores	Fehler	Erreurs	Err
 Ops.warnings	Warnings	Предупреждения	Попередження	Ostrzeżenia	Avisos	Warnungen	Avertissements	Avisos	Avvisi	警告
 Ops.scheme	Terminal colors	Цвета терминала	Кольори термінала	Kolory terminala	Colores del terminal	Terminalfarben	Couleurs du terminal	Cores do terminal	Colori del terminale	终端配色
 Ops.saveFail	Could not save terminal settings	Не удалось сохранить настройки терминала	Не вдалося зберегти налаштування термінала	Nie zapisano ustawień terminala	No se pudo guardar la configuración	Terminaleinstellungen nicht gespeichert	Échec de l’enregistrement	Erro ao salvar as configurações	Impossibile salvare le impostazioni	无法保存终端设置
+Ops.pause	Pause	Пауза	Пауза	Pauza	Pausa	Pause	Pause	Pausa	Pausa	暂停
+Ops.resume	Resume	Продолжить	Продовжити	Wznów	Reanudar	Fortsetzen	Reprendre	Retomar	Riprendi	继续
+Ops.rolled	Older lines dropped	Старые строки вытеснены	Старі рядки витіснено	Pominięto starsze wiersze	Líneas anteriores descartadas	Ältere Zeilen verworfen	Anciennes lignes écartées	Linhas antigas descartadas	Righe precedenti scartate	已移除较早的行
+Ops.noHits	No matches	Нет совпадений	Немає збігів	Brak wyników	Sin resultados	Keine Treffer	Aucun résultat	Sem resultados	Nessun risultato	没有匹配项
+Nav.pin	Pin tab	Закрепить вкладку	Закріпити вкладку	Przypnij kartę	Fijar pestaña	Tab anheften	Épingler l’onglet	Fixar aba	Fissa scheda	固定标签页
+Nav.unpin	Unpin tab	Открепить вкладку	Відкріпити вкладку	Odepnij kartę	Desfijar pestaña	Tab lösen	Détacher l’onglet	Desafixar aba	Sblocca scheda	取消固定
+Nav.reset	Reset tab order	Вернуть исходный порядок	Відновити порядок	Przywróć kolejność	Restablecer orden	Reihenfolge zurücksetzen	Rétablir l’ordre	Restaurar ordem	Ripristina ordine	重置顺序
+Nav.hint	Right-click for options or drag to move	Правый клик для меню, перетаскивание для перемещения	Правий клік для меню або перетягніть	Kliknij prawym przyciskiem lub przeciągnij	Clic derecho o arrastrar	Rechtsklick oder ziehen	Clic droit ou glisser	Clique direito ou arraste	Clic destro o trascina	右键菜单或拖动排序
+Nav.saveFail	Tab order could not be saved	Не удалось сохранить порядок вкладок	Не вдалося зберегти порядок вкладок	Nie zapisano kolejności	No se pudo guardar el orden	Reihenfolge nicht gespeichert	Ordre non enregistré	Ordem não salva	Ordine non salvato	无法保存顺序

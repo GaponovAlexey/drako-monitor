@@ -153,7 +153,7 @@ partial class MonitorWindow {
     </Setter.Value>
   </Setter>
 </Style>"));
-    RichTextBox ConsoleBox(string text,double height){
+    RichTextBox ConsoleBox(string text,double height,Func<string,bool> include=null){
         var box=new RichTextBox{IsReadOnly=true,IsUndoEnabled=false,IsDocumentEnabled=false,
             FontFamily=new FontFamily("Cascadia Mono, Consolas"),FontSize=consoleSize,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
@@ -161,7 +161,7 @@ partial class MonitorWindow {
             Document=new FlowDocument(new Paragraph{Margin=new Thickness(0)}){PagePadding=new Thickness(10,8,8,8)}};
         if(!SystemParameters.HighContrast)box.Resources[typeof(ScrollBar)]=slimBar.Value;
         box.PreviewMouseWheel+=ConsoleWheel;
-        WriteConsole(box,text,true);
+        WriteConsole(box,text,true,include);
         box.Loaded+=(s,e)=>box.ScrollToEnd();
         return box;
     }
@@ -172,7 +172,7 @@ partial class MonitorWindow {
     // Keep incomplete escape sequences and the last partial line until the next chunk.
     static readonly Regex escapes=new Regex(@"\x1b(?:\[[0-?]*[ -/]*(?:[@-~]|\z)|\][^\a\x1b]*(?:\a|\x1b\\|\z)|.|\z)|[\x00-\x08\x0b-\x1f\x7f]");
     static readonly Regex highlights=new Regex(@"(?<stamp>\b(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:[.,]\d+)?Z?)|(?<bad>\b(?:error|err|fatal|panic|failed|denied|exception|ошибка)\b)|(?<warn>\b(?:warn(?:ing)?|timeout|предупреждение)\b)|(?<ok>\b(?:info|success|ok|running|started)\b)|(?<detail>^\$ .*|\b(?:trace|debug)\b|\b[a-z_][a-z_0-9.]{0,48}(?==))",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.Multiline);
-    static void WriteConsole(RichTextBox box,string text,bool reset){
+    static void WriteConsole(RichTextBox box,string text,bool reset,Func<string,bool> include=null){
         var p=(Paragraph)box.Document.Blocks.FirstBlock;
         box.BeginChange();
         try{
@@ -182,13 +182,23 @@ partial class MonitorWindow {
                 while(p.Inlines.LastInline?.Tag!=null)p.Inlines.Remove(p.Inlines.LastInline);
             }
             int cut=text.LastIndexOf('\n')+1;
-            if(text.Length-cut>8192){
+            if(include==null&&text.Length-cut>8192){
                 cut=text.Length-256;
                 if(char.IsLowSurrogate(text[cut]))cut--;
             }
             box.Tag=text.Substring(cut);
             void PaintPart(string raw,bool partial){
                 string clean=escapes.Replace(raw,"");
+                if(include!=null){
+                    if(partial){
+                        if(!include(clean))return;
+                    }else{
+                        var selected=new StringBuilder();
+                        foreach(var line in clean.Split('\n'))
+                            if(include(line))selected.Append(line).Append('\n');
+                        clean=selected.ToString();
+                    }
+                }
                 void Add(string value,int color){
                     if(value.Length==0)return;
                     var run=new Run(value);
@@ -208,7 +218,7 @@ partial class MonitorWindow {
             PaintPart((string)box.Tag,true);
         }finally{box.EndChange();}
     }
-    static void AppendOutput(StringBuilder buffer,RichTextBox view,string text){
+    static bool AppendOutput(StringBuilder buffer,RichTextBox view,string text,Func<string,bool> include=null){
         text=text.Replace("\r\n","\n").Replace('\r','\n');
         buffer.Append(text);
         bool trim=buffer.Length>128000;
@@ -217,9 +227,10 @@ partial class MonitorWindow {
             while(start<buffer.Length-92000&&buffer[start]!='\n')start++;
             buffer.Remove(0,buffer[start]=='\n'?start+1:buffer.Length-96000);
         }
-        if(view==null||!view.IsVisible)return;
+        if(view==null||!view.IsVisible)return trim;
         bool atEnd=view.VerticalOffset+view.ViewportHeight>=view.ExtentHeight-3;
-        WriteConsole(view,trim?buffer.ToString():text,trim);
+        WriteConsole(view,trim?buffer.ToString():text,trim,include);
         if(atEnd)view.ScrollToEnd();
+        return trim;
     }
 }

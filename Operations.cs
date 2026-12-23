@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -25,9 +26,9 @@ partial class MonitorWindow {
     bool OpsReady=>!demo&&feed.Live&&!feed.Stopping&&!fresh;
     void ResetOperations(){
         opsSession++;opsBusy=false;showContainers=false;
-        feed?.Unfollow();CloseShell();
+        StopLogs();CloseShell();
         machines=null;journal=null;operation=target=logName=opsError=logSearch=containerSearch=commandDraft=shellStatus="";
-        shellView=logView=null;consoleInput=null;schemeButton=null;schemePopup=null;shellBuffer.Clear();logBuffer.Clear();
+        shellView=null;consoleInput=null;schemeButton=null;schemePopup=null;shellBuffer.Clear();
     }
     void RedrawOps(){
         if(page>=10&&IsVisible)ShowPage(false);
@@ -177,26 +178,108 @@ partial class MonitorWindow {
         if(answer==null)return;
         journal=answer.Rows("items").Reverse().ToArray();RedrawOps();
     }
+    string logNeedle="",pausedText,streamStatus="";
+    int logLevel;
+    long waitingLines;
+    bool rolled;
+    TextBlock logNotice;
+    TextBox logField;
+    static readonly Regex levelToken=new Regex(@"\b(?:(?<error>error|err|fatal|critical|crit|panic|emerg|alert|ошибка)|(?<warning>warn(?:ing)?|предупреждение)|info|debug|trace|notice)\b(?![=])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static readonly Regex levelFallback=new Regex(@"\b(?:(?<error>failed|denied|exception|failure)|timeout)\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    bool MatchLog(string line){
+        if(line.Length==0||line.IndexOf(logNeedle.Trim(),StringComparison.OrdinalIgnoreCase)<0)return false;
+        if(logLevel==0)return true;
+        var m=levelToken.Match(line);
+        if(!m.Success)m=levelFallback.Match(line);
+        return m.Success&&(logLevel==1?m.Groups["error"].Success:m.Groups["warning"].Success||m.Value.Equals("timeout",StringComparison.OrdinalIgnoreCase));
+    }
+    Func<string,bool> LogFilter=>logLevel==0&&string.IsNullOrWhiteSpace(logNeedle)?null:(Func<string,bool>)MatchLog;
+    void UpdateLogNotice(){
+        if(logNotice==null)return;
+        string msg=streamStatus;
+        if(pausedText!=null)msg+="  "+Tr("Ops.pause")+"  ·  +"+Num(waitingLines);
+        if(rolled)msg+="  ·  "+Tr("Ops.rolled");
+        if(LogFilter!=null&&logView.Document.Blocks.FirstBlock is System.Windows.Documents.Paragraph para&&para.Inlines.Count==0)
+            msg+="  "+Tr("Ops.noHits");
+        logNotice.Text=msg.Trim();
+        logNotice.ToolTip=logNotice.Text;
+    }
+    void RefreshLogText(){
+        WriteConsole(logView,pausedText??logBuffer.ToString(),true,LogFilter);
+        logView.ScrollToEnd();
+        UpdateLogNotice();
+    }
+    void ReceiveLog(string chunk){
+        if(pausedText!=null){
+            waitingLines+=chunk.Count(c=>c=='\n');
+            rolled|=AppendOutput(logBuffer,null,chunk);
+        }else AppendOutput(logBuffer,logView,chunk,LogFilter);
+        UpdateLogNotice();
+    }
     void StopLogs(){
-        feed.Unfollow();logName="";logBuffer.Clear();logView=null;
+        feed?.Unfollow();logName="";logBuffer.Clear();logView=null;
+        logField=null;logNotice=null;logNeedle=streamStatus="";logLevel=0;
+        pausedText=null;waitingLines=0;rolled=false;
     }
     void OpenLogs(Row item){
         StopLogs();logName=item.S("name");showContainers=false;
-        if(demo)logBuffer.Append("14:30:00  INFO  Listening on port 8080\n14:30:03  INFO  GET /health  200  12ms");
+        if(demo)logBuffer.Append("14:30:00  INFO  Listening on port 8080\n14:30:03  INFO  GET /health  200  12ms\n14:30:08  WARN  Worker queue near capacity\n14:30:11  ERROR  Worker request timed out");
         else if(OpsReady)feed.Follow(item.S("id"),line=>{
             if(line.S("ended")=="True"){
-                AppendOutput(logBuffer,logView,"\n"+Tr(line.S("failed")=="True"?"Ops.denied":"Ops.closed"));
-                feed.Unfollow();
-            }else AppendOutput(logBuffer,logView,line.S("text"));
+                streamStatus=Tr(line.S("failed")=="True"?"Ops.denied":"Ops.closed");
+                UpdateLogNotice();feed.Unfollow();
+            }else ReceiveLog(line.S("text"));
         });
         RedrawOps();
     }
     UIElement LogScreen(){
         var end=Btn(Tr("Ops.stopLogs"),()=>{StopLogs();RedrawOps();},true);
-        logView=ConsoleBox(logBuffer.ToString(),Math.Max(220,ActualHeight-445));
+        logView=ConsoleBox(pausedText??logBuffer.ToString(),Math.Max(200,ActualHeight-502),LogFilter);
         UIElement controls=page==12?Line(SchemePicker(),end):end;
         UpdateConsole();
-        return Screen(Stack(Pair(Heading(logName+"   ·   "+Tr("Ops.tail"),"Docker",14),controls),logView));
+        logNotice=T("",12,Amber,true);
+        var tools=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
+        tools.Children.Add(T(Tr("Search")+"  ",13,Muted));
+        logField=SearchField(logNeedle,v=>{logNeedle=v;RefreshLogText();});
+        logField.Width=202;
+        logField.KeyDown+=(s,e)=>{if(e.Key==Key.Escape){logField.Clear();e.Handled=true;}};
+        tools.Children.Add(logField);
+        var filters=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(10,0,0,0)};
+        void DrawFilters(){
+            filters.Children.Clear();
+            foreach(int i in new[]{0,1,2}){
+                var b=Btn(Tr(new[]{"All","Ops.errors","Ops.warnings"}[i]),()=>{
+                    if(logLevel==i)return;
+                    logLevel=i;DrawFilters();RefreshLogText();
+                },logLevel==i);
+                if(i==logLevel&&i!=0)b.Foreground=Paint(i==1?Red:Amber);
+                filters.Children.Add(b);
+            }
+        }
+        DrawFilters();tools.Children.Add(filters);
+        Button pause=null;
+        void LabelPause(){
+            pause.Content=(pausedText==null?"Ⅱ   ":"▶   ")+Tr(pausedText==null?"Ops.pause":"Ops.resume");
+            pause.Foreground=Paint(pausedText==null?Muted:Teal);
+        }
+        pause=Btn("",()=>{
+            if(pausedText==null){
+                pausedText=logBuffer.ToString();waitingLines=0;rolled=false;
+                UpdateLogNotice();
+            }else{
+                pausedText=null;RefreshLogText();
+            }
+            LabelPause();
+        });
+        LabelPause();pause.MinWidth=140;
+        var row=Pair(logNotice,pause);
+        row.ColumnDefinitions[0].Width=new GridLength(1,GridUnitType.Star);
+        var bar=new DockPanel();
+        DockPanel.SetDock(tools,Dock.Left);bar.Children.Add(tools);bar.Children.Add(row);
+        tools.MaxWidth=Math.Max(420,ActualWidth-310);
+        bar.Margin=new Thickness(0,8,0,0);
+        UpdateLogNotice();
+        return Screen(Stack(Pair(Heading(logName+"   ·   "+Tr("Ops.tail"),"Docker",14),controls),bar,logView));
     }
     static TextBox SearchField(string value,Action<string> changed){
         var field=Entry(new TextBox{Text=value,Width=240,MaxLength=120,ToolTip=Tr("Search")});
