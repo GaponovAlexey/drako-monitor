@@ -39,6 +39,7 @@ partial class MonitorWindow {
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(bool newRun=false){
         if(!newRun)burstHistory.Clear();
+        reportSource=null;benchOrigin=default;
         livePose=pendingPose=Pose.Notes;poseSince=0;
         for(int i=0;i<dialPeaks.Length;i++)dialPeaks[i]=double.NaN;
         benchSteps.Clear();burstResult=null;benchState="";benchSamples.Clear();loadSamples.Clear();benchBurst=false;benchClients=0;
@@ -71,7 +72,10 @@ partial class MonitorWindow {
         }else if(state=="running"){
             benchClients=(int)stage.N("clients");
             benchBurst=stage.S("burst")=="True";
-        }else benchState=state;
+        }else{
+            benchState=state;
+            if(benchSamples.Count>0||benchSteps.Count>0)CaptureReport();
+        }
         if(page==9&&IsVisible)refreshBenchmark?.Invoke();
     }
     bool BenchReady=>feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
@@ -260,6 +264,15 @@ partial class MonitorWindow {
         }
         return bars;
     }
+    IEnumerable<(string text,Action open,string label)> BenchmarkAdvice(){
+        var busy=HighStage();
+        double PeakOf(string key)=>busy.Select(x=>x.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max();
+        double cpu=StageMean(busy,"cpu"),wait=StageMean(busy,"cpuWait"),ram=PeakOf("ramPct");
+        if(cpu>=90)yield return (string.Format(Tr("Bench.hot"),Percent(cpu)),()=>OpenBenchQueries(false),Tr("Queries by total time"));
+        if(wait>=10)yield return (string.Format(Tr("Bench.io"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
+        if(ram>=90)yield return (Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
+        if(!(cpu>=90||wait>=10||ram>=90))yield return (Tr(BenchGain()<10?"Bench.flat":"Bench.rising"),null,null);
+    }
     UIElement BenchSummary(int count,bool complete,TextBlock clock){
         var steps=Columns(5);
         for(int i=0;i<5;i++){
@@ -279,11 +292,11 @@ partial class MonitorWindow {
             benchState=="done"?Tr("Bench.failed"):BenchStatus());
         context.Margin=new Thickness(0,6,0,0);
         panel.Children.Add(context);
-        if(!complete)return panel;
+        if(!complete){
+            if(reportSource!=null)panel.Children.Add(ReportActions(true));
+            return panel;
+        }
         double gain=BenchGain();
-        var busy=HighStage();
-        double PeakOf(string key)=>busy.Select(x=>x.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max();
-        double cpu=StageMean(busy,"cpu"),wait=StageMean(busy,"cpuWait"),ram=PeakOf("ramPct");
         var notes=Stack();
         void Note(string text,Action open=null,string label=null){
             var message=WrapText(text,14,Ink);
@@ -295,12 +308,10 @@ partial class MonitorWindow {
             System.Windows.Automation.AutomationProperties.SetName(link,label);
             notes.Children.Add(link);
         }
-        if(cpu>=90)Note(string.Format(Tr("Bench.hot"),Percent(cpu)),()=>OpenBenchQueries(false),Tr("Queries by total time"));
-        if(wait>=10)Note(string.Format(Tr("Bench.io"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
-        if(ram>=90)Note(Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
-        bool pressure=notes.Children.Count>0;
-        if(!pressure)Note(Tr(gain<10?"Bench.flat":"Bench.rising"));
-        var resultPose=pressure?Pose.Hot:gain>=10&&!double.IsNaN(cpu)?Pose.Cheer:Pose.Inspect;
+        var findings=BenchmarkAdvice().ToList();
+        foreach(var finding in findings)Note(finding.text,finding.open,finding.label);
+        bool pressure=findings.Any(f=>f.open!=null);
+        var resultPose=pressure?Pose.Hot:gain>=10&&!double.IsNaN(StageMean(HighStage(),"cpu"))?Pose.Cheer:Pose.Inspect;
         var growth=Stack(Heading(Tr("Bench.compare"),"transactions",13),
             Pair(T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
         growth.VerticalAlignment=VerticalAlignment.Center;
@@ -314,6 +325,8 @@ partial class MonitorWindow {
         };
         line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
+        line.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        var report=ReportActions(false);Grid.SetColumn(report,2);line.Children.Add(report);
         var left=new Border{Child=growth,Background=Paint(Bg),CornerRadius=new CornerRadius(10),Padding=new Thickness(16,10,14,10),Margin=new Thickness(0,0,10,0)};
         var right=new Border{Child=advice,Background=Paint(Bg),CornerRadius=new CornerRadius(10),Padding=new Thickness(16,10,14,10)};
         Grid.SetColumn(right,1);line.Children.Add(left);line.Children.Add(right);
@@ -430,7 +443,7 @@ partial class MonitorWindow {
             string text=BenchStatus();
             status.Text=text==""?Tr("Bench.preview"):text;
             if(benchState!=""&&!live)status.Text+="   ·   "+Tr(mixes[runMix])+"   ·   "+Duration(runSeconds)+"   ·   "+BurstTitle(runSize);
-            bool complete=benchState=="done"&&benchSteps.Count==4&&burstResult.N("actions")==runSize;
+            bool complete=BenchmarkComplete;
             finalStage=complete?(finalStage??HighStage()):null;
             gaugeCaption.Text=complete?Tr("Bench.stageLoad"):live?Tr("Bench.live"):Tr("Bench.current");
             int stages=complete?5:Math.Min(4,benchSteps.Count);

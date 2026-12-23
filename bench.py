@@ -104,6 +104,7 @@ def stage(clients, burst=False):
         files.extend(["-f", str(file)+"@"+str(weight)])
     prefix = "burst_" if burst else "log%d_" % clients
     positions={}
+    by_action = [[], [], []]
     times, queries, start, end = [], 0, None, 0
     def collect():
         nonlocal queries,start,end
@@ -125,7 +126,9 @@ def stage(clients, burst=False):
                 elapsed=int(elapsed)
                 values.append(elapsed)
                 times.append(stamp if burst else elapsed)
-                queries+=2 if int(script)==2 else 1
+                kind=int(script)
+                by_action[kind].append(elapsed)
+                queries+=2 if kind==2 else 1
                 window_start=min(window_start or stamp,stamp-elapsed)
                 start=min(start or stamp,stamp-elapsed)
                 end=max(end,stamp)
@@ -151,7 +154,15 @@ def stage(clients, burst=False):
     for file in positions:
         file.unlink()
     span = (end-start)/1000000
-    emit("stage", burst=burst, clients=clients, actions=len(times), aps=len(times)/span, qps=queries/span,
+    breakdown=[]
+    for kind, durations in enumerate(by_action):
+        if not durations:
+            continue
+        durations.sort()
+        count=len(durations)
+        breakdown.append(dict(kind=kind, actions=count, mean=sum(durations)/count/1000,
+                              p95=durations[(count*95-1)//100]/1000, peak=durations[-1]/1000))
+    emit("stage", breakdown=breakdown, span=span, queries=queries, burst=burst, clients=clients, actions=len(times), aps=len(times)/span, qps=queries/span,
          mean=sum(times)/len(times)/1000, p95=times[(len(times)*95-1)//100]/1000, peak=times[-1]/1000)
 
 def main():
