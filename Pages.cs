@@ -338,13 +338,14 @@ partial class MonitorWindow {
             Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
             toolbar,results,IndexPanel());
     }
-    bool slowOnly;
+    enum QueryFilter { All, Slow, Temp, Stats, Top }
+    QueryFilter queryFilter;
     const int TotalTimeColumn=4,TempWritesColumn=7;
     int querySort=TotalTimeColumn,queryPage;
     bool fromBenchmark,openTopQuery;
     void OpenBenchQueries(bool writes){
         ResetQueryRange();querySort=writes?TempWritesColumn:TotalTimeColumn;
-        queryPage=0;queryDescending=true;slowOnly=false;
+        queryPage=0;queryDescending=true;queryFilter=QueryFilter.All;
         selectedQuery=querySearch="";
         fromBenchmark=openTopQuery=true;
         SelectPage(4);
@@ -489,9 +490,22 @@ partial class MonitorWindow {
             return ExportActions(new Lazy<System.Threading.Tasks.Task<string>>(()=>System.Threading.Tasks.Task.FromResult(Build())),
                 "Drako-Queries-"+at.ToString("yyyyMMdd-HHmmss")+"-UTC.txt",false,true);
         }
+        bool Statistics(Row r)=>r.S("monitor")=="True"||ownQueries.Contains(r.S("id"));
+        var leaders=records.Where(r=>r.N("ms")>0).OrderByDescending(r=>r.N("ms")).ThenBy(Key,StringComparer.Ordinal).Take(3).ToArray();
+        double leaderShare=Pct(leaders.Sum(r=>r.N("ms")),summary.N("execMs"));
+        bool Match(Row r){
+            switch(queryFilter){
+                case QueryFilter.Slow:return r.N("avg")>=100;
+                case QueryFilter.Temp:return r.N("spill")>0;
+                case QueryFilter.Stats:return Statistics(r);
+                case QueryFilter.Top:return leaders.Contains(r);
+                default:return true;
+            }
+        }
         void Render(){
-            var filtered=records.Where(r=>(!slowOnly||r.N("avg")>=100)&&
-                (QueryLabel(r)+" "+r.S("relation")+" "+r.S("op")+" "+r.S("id")).IndexOf(querySearch.Trim(),StringComparison.OrdinalIgnoreCase)>=0);
+            string term=querySearch.Trim();
+            var filtered=records.Where(r=>Match(r)&&(term.Length==0||
+                (QueryLabel(r)+" "+r.S("relation")+" "+r.S("op")+" "+r.S("id")).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0));
             var field=fields[querySort];
             var sorted=querySort==0?
                 (queryDescending?filtered.OrderByDescending(QueryLabel):filtered.OrderBy(QueryLabel)):
@@ -533,11 +547,18 @@ partial class MonitorWindow {
                 bool open=selectedQuery==Key(row);
                 string number=row.S("id"),name=QueryObject(row);
                 var caption=T(name==""?QueryAction(row):name,13,Ink,true);
+                caption.ToolTip=row.S("relation")==""?QueryAction(row):row.S("relation");
                 var sub=T((name==""?"":QueryAction(row)+"   ·   ")+"#"+number.Substring(Math.Max(0,number.Length-5)),12,Muted);
                 sub.Margin=new Thickness(0,3,0,0);
                 var caret=T(open?"⌄":"›",17,open?Teal:Muted,true);
                 caret.Width=23;
-                var title=Pair(caret,Stack(caption,sub));
+                var marker=Line(caret);
+                if(Statistics(row)){
+                    var icon=Symbol("PostgreSQL",16,Violet);
+                    icon.Margin=new Thickness(0,0,7,0);icon.ToolTip=Tr("SQL.statsHint");
+                    marker.Children.Add(icon);
+                }
+                var title=Pair(marker,Stack(caption,sub));
                 title.ColumnDefinitions[0].Width=GridLength.Auto;
                 title.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
                 title.Margin=new Thickness(3,2,8,2);
@@ -546,7 +567,14 @@ partial class MonitorWindow {
                 foreach(var text in grid.Children.OfType<TextBlock>()){
                     int col=Grid.GetColumn(text);
                     if(col==querySort){text.Foreground=Paint(Teal);text.FontWeight=FontWeights.SemiBold;}
-                    else if(col==7&&row.N("spill")==0)text.Foreground=Paint(Muted);
+                    if(col==2&&row.N("avg")>=100){
+                        text.Foreground=Paint(Amber);text.FontWeight=FontWeights.SemiBold;
+                        text.ToolTip=Tr("Slow queries")+" ≥ 100 "+Tr("ms");
+                    }
+                    if(col==7&&row.N("spill")>0){
+                        text.Foreground=Paint(Violet);text.FontWeight=FontWeights.SemiBold;
+                        text.ToolTip=Tr("Column.Temporary writes");
+                    }else if(col==7&&row.N("spill")==0)text.Foreground=Paint(Muted);
                 }
                 var share=grid.Children.OfType<TextBlock>().Single(t=>Grid.GetColumn(t)==5);
                 grid.Children.Remove(share);
@@ -564,7 +592,7 @@ partial class MonitorWindow {
                 var fraction=Stack(share,rail);
                 fraction.VerticalAlignment=VerticalAlignment.Center;
                 Grid.SetColumn(fraction,5);grid.Children.Add(fraction);
-                var normal=open?Paint("#D9F4ED"):System.Windows.Media.Brushes.Transparent;
+                var normal=open?Paint("#D9F4ED"):values.IndexOf(cells)%2==0?Paint("#F5F8FB"):System.Windows.Media.Brushes.Transparent;
                 button.Background=normal;
                 button.Margin=new Thickness(0,0,0,3);
                 button.ToolTip=cells[0]+"   ·   "+number;
@@ -602,17 +630,43 @@ partial class MonitorWindow {
             }
             var help=limited?(!(summary.N("qAge")>0)?Tr("Period.missing"):summary.S("partial")=="True"?Tr("Period.gaps"):""):"";
             if(!limited&&N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
-            results.Children.Add(Table(Tr(slowOnly?"Slow queries":"Queries"),help,labels,
-                new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:Line(previous,range,next),
+            var tools=Line(previous,range,next);
+            if(leaders.Length>0&&!double.IsNaN(leaderShare)){
+                var top=Btn(string.Format(Tr("SQL.top"),leaders.Length,Percent(leaderShare)),
+                    ()=>Filter(queryFilter==QueryFilter.Top?QueryFilter.All:QueryFilter.Top),queryFilter==QueryFilter.Top);
+                top.ToolTip=Tr("SQL.topHint");
+                top.Margin=new Thickness(0,0,14,0);
+                tools.Children.Insert(0,top);
+            }
+            results.Children.Add(Table(Tr("Queries"),help,labels,
+                new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:tools,
                 sort:i=>{openTopQuery=false;queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
                 sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));
             if(list.Count>0)results.Children.Add(Pair(Heading(Tr("SQL.report"),"saved",14),QueryExport(list,false)));
         }
-        void Filter(bool slow){openTopQuery=false;slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
-        var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
-            Btn(Tr("Period.compare"),()=>{comparingQueries=true;ShowPage(true);}),T("    "+Tr("Search")+"   ",13,Muted)),search);
-        toolbar.ColumnDefinitions[0].Width=GridLength.Auto;
+        void Filter(QueryFilter choice){
+            openTopQuery=false;queryFilter=choice;queryPage=0;selectedQuery="";
+            if(choice==QueryFilter.Top){querySearch="";querySort=TotalTimeColumn;queryDescending=true;}
+            ShowPage(false);
+        }
+        Button Chip(string label,QueryFilter choice,string hint){
+            var b=Btn(label,()=>Filter(choice),queryFilter==choice);
+            b.ToolTip=hint;
+            return b;
+        }
+        var filters=new WrapPanel();
+        filters.Children.Add(Chip(Tr("All"),QueryFilter.All,Tr("Queries")));
+        filters.Children.Add(Chip(Tr("SQL.slow")+" ≥ 100 "+Tr("ms"),QueryFilter.Slow,Tr("Slow queries")));
+        filters.Children.Add(Chip(Tr("Temporary writes"),QueryFilter.Temp,Tr("Column.Temporary writes")));
+        filters.Children.Add(Chip(Tr("SQL.stats"),QueryFilter.Stats,Tr("SQL.statsHint")));
+        filters.Children.Add(Btn(Tr("Period.compare"),()=>{comparingQueries=true;ShowPage(true);}));
+        var searchBox=Pair(T(Tr("Search")+"   ",13,Muted),search);
+        searchBox.ColumnDefinitions[0].Width=GridLength.Auto;
+        searchBox.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        searchBox.Margin=new Thickness(12,0,0,0);
+        var toolbar=Pair(filters,searchBox);
         toolbar.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
+        toolbar.ColumnDefinitions[0].Width=new GridLength(2.8,GridUnitType.Star);
         toolbar.Margin=new Thickness(6);
         search.TextChanged+=(s,e)=>{openTopQuery=false;querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
         Render();

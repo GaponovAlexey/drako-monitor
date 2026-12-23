@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.76.0.0")]
-[assembly:AssemblyFileVersion("1.76.0.0")]
+[assembly:AssemblyVersion("1.77.0.0")]
+[assembly:AssemblyFileVersion("1.77.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -198,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.76";
+        StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.77";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -448,7 +448,7 @@ partial class MonitorWindow : Window {
         if(reuse)foreach(var k in new[]{"tables","tableStamp","tableDbSize"})if(latestRow.ContainsKey(k))next[k]=latestRow[k];
         bool reuseQueries=!first&&next.ContainsKey("reuseQueries")&&latestRow!=null&&latestRow.ContainsKey("queries")&&next.S("database")==latestRow.S("database");
         if(reuseQueries)next["queries"]=latestRow["queries"];
-        if(first){ResetQueryRange();selectedQuery=querySearch=tableSearch="";tablePage=queryPage=0;}
+        if(first){ResetQueryRange();queryFilter=QueryFilter.All;selectedQuery=querySearch=tableSearch="";tablePage=queryPage=0;}
         if(!first&&latestRow!=null)foreach(var k in new[]{"minuteAt","minutePg"})if(!next.ContainsKey(k)&&latestRow.ContainsKey(k))next[k]=latestRow[k];
         Calculate(next,first?null:latestRow);
         if(!reuseQueries&&next.ContainsKey("queries"))RecordCounters(next);
