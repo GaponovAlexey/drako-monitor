@@ -44,7 +44,7 @@ sealed class MonitorMcp:IDisposable {
         while(!closed){
             try{
                 await server.WaitForConnectionAsync();
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(65));
                 using var registration=timeout.Token.Register(()=>{try{server.Disconnect();}catch{}});
                 using var input=new StreamReader(server,Utf8,false,1024,true);
                 using var output=new StreamWriter(server,Utf8,1024,true){AutoFlush=true};
@@ -94,7 +94,7 @@ sealed class MonitorMcp:IDisposable {
         using var pipe=new NamedPipeClientStream(".",Name(key),PipeDirection.InOut,PipeOptions.Asynchronous,TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(2000);
         if(!OwnServer(pipe))return "Error: The configured executable does not match the running Monitor.";
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(70));
         using var registration=deadline.Token.Register(pipe.Dispose);
         using var writer=new StreamWriter(pipe,Utf8,1024,true){AutoFlush=true};
         using var reader=new StreamReader(pipe,Utf8,false,1024,true);
@@ -127,8 +127,8 @@ sealed class MonitorMcp:IDisposable {
         Tool("monitor_history","Host, DB and API bucket means and peaks. Missing values are null.",
             new{periodMinutes=periodArg,endUtc=utcArg,stepSeconds=new{type="integer",minimum=10,maximum=3600},offset=offsetArg},new string[0]),
         Tool("monitor_activity","Latest sampled active queries, transaction ages and blocking PIDs.",new{offset=offsetArg},new string[0]),
-        Tool("monitor_compare","Compare host and query deltas for adjacent periods by default. Missing query observations are null. Pin both ends for paging. Supply beforeEndUtc and afterEndUtc or both session report IDs.",
-            new{periodMinutes=periodArg,beforeEndUtc=utcArg,afterEndUtc=utcArg,queryId=idArg,offset=offsetArg,beforeRunId=idArg,afterRunId=idArg},new string[0]),
+        Tool("monitor_compare","Compare host and query deltas for adjacent periods by default. Missing query observations are null. Set all four UTC boundaries for arbitrary minute windows within 30 days. Pin both ends for paging. Supply beforeEndUtc and afterEndUtc or both session report IDs.",
+            new{periodMinutes=new{type="integer",minimum=1,maximum=43200},beforeStartUtc=utcArg,beforeEndUtc=utcArg,afterStartUtc=utcArg,afterEndUtc=utcArg,queryId=idArg,offset=offsetArg,beforeRunId=idArg,afterRunId=idArg},new string[0]),
         Tool("monitor_status","Current connected server metrics, stress test progress and permissions.",new{},new string[0]),
         Tool("monitor_reports","List up to 20 recent stress reports from this monitor session, newest first.",new{},new string[0]),
         Tool("monitor_report","Read a report page. Follow nextOffset until null. Monitored queries are cumulative, separate from synthetic actions.",

@@ -161,6 +161,14 @@ sealed class Feed {
             catch{Dispatch(p,()=>Stop(Lost));}
         },TaskScheduler.Default);
     }
+    TaskCompletionSource<Row[]> comparison;
+    public bool Comparing=>comparison!=null;
+    public Task<Row[]> Compare(long[] minutes){
+        if(!Live||Stopping||testing||Comparing)return Task.FromResult<Row[]>(null);
+        comparison=new TaskCompletionSource<Row[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SendCommand("compare "+string.Join(" ",minutes)+"\n");
+        return comparison.Task;
+    }
     bool testing;
     public event Action<Row> Benchmark;
     public void RunBenchmark(int count=0,int[] weights=null,int seconds=12){
@@ -187,6 +195,10 @@ sealed class Feed {
         if(!line.StartsWith("{"))return;
         try{
             var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
+            if(data.ContainsKey("compare")){
+                var task=comparison;comparison=null;
+                task?.TrySetResult(data.Rows("compare").ToArray());return;
+            }
             if(data.TryGetValue("bench",out var result)&&result is Row stage){
                 var state=stage.S("state");
                 bool terminal=state!="sample"&&state!="running"&&state!="stage";
@@ -203,6 +215,7 @@ sealed class Feed {
     public void Stop(string message=null){
         if(Stopping)return;
         timer.Stop();
+        comparison?.TrySetResult(null);comparison=null;
         var p=proc;proc=null;busy=testing=false;
         if(p==null){if(message!=null)report(message);return;}
         Stopping=true;

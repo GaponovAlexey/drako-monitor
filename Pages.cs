@@ -374,6 +374,7 @@ partial class MonitorWindow {
         return ms>=1000?Num(ms/1000," "+Tr("s"),"0.##"):Num(ms," "+Tr("ms"),"0.##");
     }
     UIElement Queries(){
+        if(comparingQueries)return PeriodView();
         var records=d.Rows("queries").ToList();
         string Key(Row row)=>row.S("userid")+"/"+row.S("id");
         var fields=new[]{"op","calls","avg","peak","ms","share","rows","spill"};
@@ -491,7 +492,7 @@ partial class MonitorWindow {
         }
         void Filter(bool slow){openTopQuery=false;slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
         var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
-            T("    "+Tr("Search")+"   ",13,Muted)),search);
+            Btn(Tr("Period.compare"),()=>{comparingQueries=true;ShowPage(true);}),T("    "+Tr("Search")+"   ",13,Muted)),search);
         toolbar.ColumnDefinitions[0].Width=GridLength.Auto;
         toolbar.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
         toolbar.Margin=new Thickness(6);

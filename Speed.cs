@@ -20,6 +20,7 @@ partial class MonitorWindow {
     StackPanel speedPanel;
     readonly List<Row> rates=new List<Row>();
     readonly Stopwatch interval=new Stopwatch();
+    int speedSeconds=15;
     string adapter="",speedStatus="";
     long received,sent;
     double down=double.NaN,up=double.NaN;
@@ -84,74 +85,102 @@ partial class MonitorWindow {
             actions.IsEnabled=vpn!=null&&!vpn.Busy&&vpn.Pending==""&&!vpn.Recovery;
             result.Children.Add(actions);
         }
-        result.Children.Add(WrapText("Cloudflare  ·  4×  ·  48 MB / 144 MB   "+speedStatus,12));
+        result.Children.Add(WrapText("Cloudflare  ·  ↓ "+speedSeconds+" "+Tr("s")+"  ↑ "+speedSeconds+" "+Tr("s")+"   "+speedStatus,12));
         var chart=rates.Count==0?Card(T(Tr("No data to display"))):Plot(Tr("Network")+"  ·  IPv4  ·  5 min","rx",Tr("Download"),Teal,LinkRate,"tx",Tr("Upload"),Violet,samples:rates);
         speedPanel.Children.Add(Columns(2,chart,Card(result)));
+    }
+    sealed class SpeedPayload:HttpContent {
+        readonly byte[] data;
+        readonly Action<int> count;
+        readonly CancellationToken token;
+        public SpeedPayload(byte[] data,Action<int> count,CancellationToken token){
+            this.data=data;this.count=count;this.token=token;
+            Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        }
+        protected override bool TryComputeLength(out long length){length=data.Length;return true;}
+        protected override async Task SerializeToStreamAsync(System.IO.Stream stream,System.Net.TransportContext context){
+            for(int offset=0;offset<data.Length;offset+=65536){
+                int n=Math.Min(65536,data.Length-offset);
+                await stream.WriteAsync(data,offset,n,token).ConfigureAwait(false);
+                count(n);
+            }
+        }
     }
     async void RunSpeed(bool stress){
         if(measuring!=null)return;
         MeasureTraffic();
         var startAdapter=adapter;
-        using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(65)))
-        using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,MaxConnectionsPerServer=4})){
+        using(var cts=new CancellationTokenSource(TimeSpan.FromSeconds(100)))
+        using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,MaxConnectionsPerServer=stress?8:4})){
+            speedSeconds=stress?30:15;
             measuring=cts;ClearSpeed();speedStatus="Ping…";RenderSpeed();
             var token=cts.Token;
             try{
                 pingIdle=await PingTime(token);token.ThrowIfCancellationRequested();
                 async Task<double> Measure(bool upload){
-                    speedStatus=Tr(upload?"Upload":"Download")+"…";RenderSpeed();
-                    const int streams=4;
-                    int bytes=upload?4000000:8000000,rounds=stress?3:1;
-                    var payload=upload?new byte[bytes]:null;
-                    async Task Transfer(){
-                        token.ThrowIfCancellationRequested();
-                        using(var request=new HttpRequestMessage(upload?HttpMethod.Post:HttpMethod.Get,
-                            "https://speed.cloudflare.com/"+(upload?"__up":"__down?bytes="+bytes+"&id="+Guid.NewGuid().ToString("N")))){
-                            request.Headers.ExpectContinue=false;
-                            if(upload)request.Content=new ByteArrayContent(payload);
-                            using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false)){
+                    int seconds=speedSeconds, streams=stress?8:4;
+                    const int size=8000000;
+                    var payload=upload?new byte[4000000]:null;
+                    using var phase=CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var stop=phase.Token;
+                    long count=0,confirmed=0;
+                    var watch=Stopwatch.StartNew();
+                    phase.CancelAfter(TimeSpan.FromSeconds(seconds));
+                    void Add(int bytes){
+                        if(watch.Elapsed.TotalSeconds<seconds&&!stop.IsCancellationRequested)Interlocked.Add(ref count,bytes);
+                    }
+                    async Task StreamData(){
+                        var buffer=new byte[65536];
+                        try{
+                            while(!stop.IsCancellationRequested){
+                                using var request=new HttpRequestMessage(upload?HttpMethod.Post:HttpMethod.Get,
+                                    "https://speed.cloudflare.com/"+(upload?"__up":"__down?bytes="+size+"&id="+Guid.NewGuid().ToString("N")));
+                                request.Headers.ExpectContinue=false;
+                                if(upload)request.Content=new SpeedPayload(payload,Add,stop);
+                                using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,stop).ConfigureAwait(false);
                                 response.EnsureSuccessStatusCode();
-                                using(var body=await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                                using(token.Register(body.Dispose)){
-                                    var buffer=new byte[65536];
-                                    long total=0;
-                                    int n;
-                                    while((n=await body.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))>0){
-                                        total+=n;
-                                        if(total>bytes)throw new HttpRequestException();
-                                    }
-                                    if(!upload&&total!=bytes)throw new HttpRequestException();
+                                using var body=await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                                using var registration=stop.Register(body.Dispose);
+                                int n,total=0;
+                                while((n=await body.ReadAsync(buffer,0,buffer.Length,stop).ConfigureAwait(false))>0){
+                                    if((total+=n)>size)throw new HttpRequestException();
+                                    if(!upload)Add(n);
                                 }
+                                if(!upload&&total!=size)throw new HttpRequestException();
+                                Interlocked.Increment(ref confirmed);
                             }
+                        }catch(Exception)when(stop.IsCancellationRequested){}
+                        catch{phase.Cancel();throw;}
+                    }
+                    var active=Task.WhenAll(Enumerable.Range(0,streams).Select(_=>Task.Run(StreamData)));
+                    var loaded=PingTime(token,active);
+                    double last=0;
+                    long prior=0;
+                    while(!active.IsCompleted){
+                        await Task.WhenAny(active,Task.Delay(500));
+                        double elapsed=Math.Min(seconds,watch.Elapsed.TotalSeconds);
+                        long bytes=Interlocked.Read(ref count);
+                        if(elapsed-last>=0.35){
+                            double rate=(bytes-prior)*0.000008/(elapsed-last);
+                            if(upload){up=bytes*0.000008/elapsed;peakOut=Math.Max(rate,peakOut);}
+                            else{down=bytes*0.000008/elapsed;peakIn=Math.Max(rate,peakIn);}
+                            prior=bytes;last=elapsed;
+                            speedStatus=Tr(upload?"Upload":"Download")+"  "+Math.Ceiling(seconds-elapsed)+" "+Tr("s");
+                            MeasureTraffic();
                         }
                     }
-                    double elapsed=0;
-                    Task<long> loaded=null;
-                    for(int i=0;i<rounds;i++){
-                        if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
-                        var watch=Stopwatch.StartNew();
-                        var batch=new Task[streams];
-                        for(int j=0;j<streams;j++)batch[j]=Transfer();
-                        var active=Task.WhenAll(batch);
-                        if(i==0)loaded=PingTime(token,active);
-                        await active;
-                        var seconds=watch.Elapsed.TotalSeconds;
-                        elapsed+=seconds;
-                        double rate=bytes*streams*0.000008/seconds;
-                        if(upload)peakOut=Math.Max(peakOut,rate);else peakIn=Math.Max(peakIn,rate);
-                        if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
-                        MeasureTraffic();token.ThrowIfCancellationRequested();
-                    }
-                    long latency=await loaded;
+                    await active;
                     token.ThrowIfCancellationRequested();
-                    if(upload)pingOut=latency;else pingIn=latency;
-                    return (double)bytes*streams*rounds*0.000008/elapsed;
+                    if(Vpn.ExitAdapter()?.Id!=startAdapter)throw new OperationCanceledException();
+                    if(count<=0||upload&&confirmed==0)throw new HttpRequestException(Tr("No data to display"));
+                    if(upload)pingOut=await loaded;else pingIn=await loaded;
+                    return count*0.000008/seconds;
                 }
                 down=await Measure(false);up=await Measure(true);
                 speedStatus="✓  "+DateTime.Now.ToString("HH:mm:ss");
-            }catch(Exception)when(cts.IsCancellationRequested){speedStatus=Tr("Stopped");}
-            catch(OperationCanceledException){speedStatus=Tr("Stopped");}
-            catch(Exception e){speedStatus=Tr("Error")+" · "+e.GetBaseException().Message;}
+            }catch(Exception)when(cts.IsCancellationRequested){ClearSpeed();speedStatus=Tr("Stopped");}
+            catch(OperationCanceledException){ClearSpeed();speedStatus=Tr("Stopped");}
+            catch(Exception e){ClearSpeed();speedStatus=Tr("Error")+" · "+e.GetBaseException().Message;}
             finally{measuring=null;RenderSpeed();}
         }
     }

@@ -110,7 +110,7 @@ partial class MonitorWindow {
         result["nextOffset"]=page.Length>20?(object)(offset+20):null;
     }
     Row baseline;
-    void ResetDiagnostics(){serverFrames.Clear();archivedChanges=0;loadingFrames=false;ownQueries.Clear();intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
+    void ResetDiagnostics(){lastComparison=null;comparingQueries=false;comparisonGeneration++;serverFrames.Clear();archivedChanges=0;loadingFrames=false;ownQueries.Clear();intervals.Clear();testHistory.Clear();structures.Clear();baseline=null;}
     void RecordCounters(Row now){
         if(baseline!=null&&(baseline.N("qEpoch")!=now.N("qEpoch")||baseline.S("database")!=now.S("database"))){intervals.Clear();structures.Clear();baseline=null;}
         foreach(var q in now.Rows("queries"))if(q.S("monitor")=="True")ownQueries.Add(q.S("id"));

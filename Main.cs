@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.72.0.0")]
-[assembly:AssemblyFileVersion("1.72.0.0")]
+[assembly:AssemblyVersion("1.73.0.0")]
+[assembly:AssemblyFileVersion("1.73.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -198,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();Title="Drako Monitor   ·   1.72";
+        StartAppearance();Title="Drako Monitor   ·   1.73";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -494,7 +494,7 @@ partial class MonitorWindow : Window {
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
         if(page==9&&IsVisible&&refreshBenchmark!=null){refreshBenchmark?.Invoke();}
-        else if(IsVisible&&page!=7&&!(page==3&&reuse)&&!(page==4&&reuseQueries))ShowPage(false);
+        else if(IsVisible&&page!=7&&!(page==3&&reuse)&&!(page==4&&(reuseQueries||comparingQueries&&!first)))ShowPage(false);
     }
     void ShowPage(bool top){
         LoadRange();

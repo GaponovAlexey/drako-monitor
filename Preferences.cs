@@ -7,6 +7,7 @@ using static Loc;
 
 partial class MonitorWindow {
     void SelectPage(int n){
+        if(n!=4)comparingQueries=false;
         if(n!=4)fromBenchmark=openTopQuery=false;
         page=n;
         if(DetailOnly&&archive!=null){ReturnToLive();return;}

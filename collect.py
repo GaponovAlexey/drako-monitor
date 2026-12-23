@@ -801,6 +801,75 @@ more=batch(since+1,2147483647) if since else 0
 if not more and until>oldest:more=batch(oldest,until)
 print(json.dumps([out,more],separators=(",",":"),allow_nan=False))
 """
+# Read only numeric records as the service account. One pass for both windows.
+compare_export=history_reader+r"""
+import gzip,io,time
+tag=sys.argv[1]
+a,b,c,d=map(int,sys.argv[2:])
+windows=[(a,b),(c,d)]
+def connect(name):
+    db=sqlite3.connect("file:"+base+"/"+name+".sqlite?mode=ro",uri=True,timeout=2)
+    db.execute("PRAGMA trusted_schema=off")
+    return db
+q=connect("queries")
+h=connect("history")
+args=(tag,a,b,c,d)
+where=" WHERE tag=? AND ((t>? AND t<=?) OR (t>? AND t<=?)) ORDER BY t"
+totals=[{},{}]
+coverage=[0,0]
+partial=[False,False]
+for t,blob in q.execute("SELECT t,data FROM frames"+where,args):
+    with gzip.GzipFile(fileobj=io.BytesIO(blob)) as f:
+        start,end,missing,rows=json.loads(f.read(1000000))
+    for i,(lo,hi) in enumerate(windows):
+        if not lo<t<=hi:continue
+        coverage[i]+=1
+        partial[i]|=missing
+        m=totals[i]
+        for key,calls,ms,n,tmp,peak,upper in rows:
+            if not isinstance(key,str) or not key.lstrip("-").isdigit() or len(key)>20:continue
+            if key not in m and len(m)>=50000:raise ValueError()
+            r=m.setdefault(key,[0,0,0,0,-1,0])
+            r[0]+=calls
+            r[1]+=ms
+            r[2]+=n
+            r[3]+=tmp
+            if peak is not None:r[4]=max(r[4],peak)
+            r[5]=max(r[5],upper)
+metrics=[{},{}]
+counts=[0,0]
+fields="cpu ramPct diskPct ioBusy rdRate wrRate clients active waiting apiAvg apiPeak".split()
+for t,raw in h.execute("SELECT t,data FROM samples"+where,args):
+    item=json.loads(raw)
+    for i,(lo,hi) in enumerate(windows):
+        if not lo<t<=hi:continue
+        counts[i]+=1
+        for name in fields:
+            x=item.get(name)
+            if type(x) not in (int,float) or (name.startswith("api") and item.get("apiTimingVersion")!=1):continue
+            r=metrics[i].setdefault(name,[0,0,0])
+            r[0]+=x
+            r[1]+=1
+            r[2]=max(r[2],x)
+print(json.dumps([dict(minutes=coverage[i],partial=partial[i] or coverage[i]!=hi-lo,
+    samples=counts[i],metrics=metrics[i],queries=[[k,*v] for k,v in totals[i].items()])
+    for i,(lo,hi) in enumerate(windows)],allow_nan=False,separators=(",",":")))
+"""
+def compare_archive(command):
+    packet={"compare":[]}
+    try:
+        import hashlib
+        if not re.fullmatch(r"compare(?: [0-9]{7,9}){4}",command):return
+        dates=command.split()[1:]
+        a,b,c,d=map(int,dates)
+        now=int(time.time())//60
+        if not (now-43201<=a<b<=now+1 and now-43201<=c<d<=now+1):return
+        tag=hashlib.sha256(json.dumps([options.get(k,"") for k in ("database","role","port")]).encode()).hexdigest()
+        result=json.loads(run(*sudo,"/usr/bin/python3","-I","-",tag,*dates,data=compare_export,limit=55))
+        packet["compare"]=result
+    except Exception:pass
+    finally:send_packet(packet)
+
 query_until=None
 query_since=0
 query_next=0
@@ -972,6 +1041,8 @@ def read_commands():
             command=request.strip()
             if command=="sample":
                 samples_requested.put(command)
+            elif command.startswith("compare "):
+                threading.Thread(target=compare_archive,args=(command,),daemon=True).start()
             elif command.startswith("bench ") or command=="cancel-bench":
                 samples_requested.put(command)
             else:

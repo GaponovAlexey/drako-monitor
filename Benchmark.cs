@@ -92,7 +92,7 @@ partial class MonitorWindow {
         }
         if(page==9&&IsVisible)refreshBenchmark?.Invoke();
     }
-    bool BenchReady=>feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
+    bool BenchReady=>!feed.Comparing&&feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
     string BenchStatus(){
         if(!feed.Live||feed.Stopping||fresh||demo||archive!=null)return Tr("Bench.online");
         if(!BenchReady)return Tr("Bench.missing");

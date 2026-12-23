@@ -219,6 +219,11 @@ partial class MonitorWindow {
             case "monitor_cancel" when Only("runId"):
                 if(!mcpLoad||!BenchmarkActive||!agentRun||args.S("runId")!=runId)return "Error: No matching MCP test.";
                 StopBenchmark();return json.Serialize(new{snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,state=benchState});
+            case "monitor_compare" when Only("periodMinutes","beforeStartUtc","beforeEndUtc","afterStartUtc","afterEndUtc","queryId","offset")&&
+                (args.ContainsKey("beforeStartUtc")||args.ContainsKey("afterStartUtc")||args.ContainsKey("beforeEndUtc")||args.ContainsKey("afterEndUtc")||
+                (!new[]{5,60,1440}.Contains(Number("periodMinutes",60)))):
+                string reply=await ArchiveCall(args,json);
+                return Allowed()?reply:"Error: Access revoked.";
             default:return DiagnosticCall(call.S("name"),args,json);
         }
     }
