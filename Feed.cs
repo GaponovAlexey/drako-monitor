@@ -161,6 +161,25 @@ sealed class Feed {
             catch{Dispatch(p,()=>Stop(Lost));}
         },TaskScheduler.Default);
     }
+    TaskCompletionSource<Row> desktop;
+    string streamToken;
+    Action<Row> streamOutput;
+    public Task<Row> Desktop(string command){
+        if(!Live||Stopping||desktop!=null)return Task.FromResult<Row>(null);
+        desktop=new TaskCompletionSource<Row>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SendCommand("desktop "+command+"\n");
+        return desktop.Task;
+    }
+    public void Follow(string id,Action<Row> output){
+        Unfollow();
+        if(!Live||Stopping)return;
+        streamToken=Guid.NewGuid().ToString("N");streamOutput=output;
+        SendCommand("follow "+streamToken+" "+id+"\n");
+    }
+    public void Unfollow(){
+        if(streamToken!=null&&Live&&!Stopping)SendCommand("unfollow\n");
+        streamOutput=null;streamToken=null;
+    }
     TaskCompletionSource<Row[]> comparison;
     public bool Comparing=>comparison!=null;
     public Task<Row[]> Compare(long[] minutes){
@@ -195,6 +214,14 @@ sealed class Feed {
         if(!line.StartsWith("{"))return;
         try{
             var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
+            if(data.ContainsKey("desktop")){
+                var request=desktop;desktop=null;
+                request?.TrySetResult(data["desktop"] as Row);return;
+            }
+            if(data.ContainsKey("stream")){
+                if(data.S("stream")==streamToken)streamOutput?.Invoke(data);
+                return;
+            }
             if(data.ContainsKey("compare")){
                 var task=comparison;comparison=null;
                 task?.TrySetResult(data.Rows("compare").ToArray());return;
@@ -215,6 +242,7 @@ sealed class Feed {
     public void Stop(string message=null){
         if(Stopping)return;
         timer.Stop();
+        Unfollow();desktop?.TrySetResult(null);desktop=null;
         comparison?.TrySetResult(null);comparison=null;
         var p=proc;proc=null;busy=testing=false;
         if(p==null){if(message!=null)report(message);return;}

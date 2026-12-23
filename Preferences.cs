@@ -7,6 +7,13 @@ using static Loc;
 
 partial class MonitorWindow {
     void SelectPage(int n){
+        if(n!=page){
+            if(logName!="")StopLogs();
+            operation=target=opsError="";
+            showContainers=false;
+            if(n==11)journal=null;
+            if(n==12)machines=null;
+        }
         if(n==4&&page!=4&&queryRange!=Profile.AllTime)querySummary=null;
         if(n!=4)comparingQueries=false;
         if(n!=4)fromBenchmark=openTopQuery=false;

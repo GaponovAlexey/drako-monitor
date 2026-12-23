@@ -146,7 +146,7 @@ sealed class Profile {
         if(!Periods.Contains(Period))Period=15;
         if(Label.Length>64 || Label.Any(char.IsControl))throw new Exception(Tr("Use a name of up to 64 characters."));
     }
-    public ProcessStartInfo Command(bool trust=false){
+    public ProcessStartInfo Command(bool trust=false,bool interactive=false){
         Validate();
         var tool=Wsl?"wsl.exe":@"OpenSSH\ssh.exe";
         var file=Path.Combine(Environment.SystemDirectory,tool);
@@ -159,7 +159,7 @@ sealed class Profile {
         if(Key!="")args+=" -o IdentitiesOnly=yes -i \""+Key.Replace('\\','/')+"\"";
         if(User!="")args+=" -l "+User;
         if(!Wsl||Config==""||Port!="22")args+=" -p "+Port;
-        args+=" -T "+Host+(trust?" exit":" bash -s");
+        args+=interactive?" -tt "+Host:" -T "+Host+(trust?" exit":" bash -s");
         return new ProcessStartInfo(file,args){WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false};
     }
     public string CollectorOptions(){

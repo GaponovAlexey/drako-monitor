@@ -21,8 +21,8 @@ using static Stats;
 [assembly:AssemblyProduct("Drako Monitor")]
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
-[assembly:AssemblyVersion("1.77.0.0")]
-[assembly:AssemblyFileVersion("1.77.0.0")]
+[assembly:AssemblyVersion("1.78.0.0")]
+[assembly:AssemblyFileVersion("1.78.0.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -41,9 +41,9 @@ partial class MonitorWindow : Window {
         Tr("Query overview"),
         Tr("Services, HTTP errors and containers. 100% CPU equals one core."),
         Tr("SSH logins and failures over 24 hours. Traffic spikes and provider events are counted separately."),
-        Tr("Choose an exit server for this PC. SSH monitoring runs separately."),Tr("Server history")+"   ·   TLS   ·   pgBackRest   ·   API",Tr("Bench.scope")
+        Tr("Choose an exit server for this PC. SSH monitoring runs separately."),Tr("Server history")+"   ·   TLS   ·   pgBackRest   ·   API",Tr("Bench.scope"),Tr("Ops.shellHint"),Tr("Ops.logHint"),Tr("Ops.dockerHint")
     };
-    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN",Tr("Reliability"),Tr("Stress test")};
+    string[] tabs=>new[]{Tr("Overview"),Tr("Server"),"PostgreSQL",Tr("Tables"),Tr("Queries"),Tr("Services"),Tr("Security"),"VPN",Tr("Reliability"),Tr("Stress test"),Tr("Ops.shell"),Tr("Ops.journal"),"Docker"};
     readonly TextBlock info=T("",13,Teal,true),message=T("",13,Amber,true);
     readonly WrapPanel nav=new WrapPanel();
     readonly StackPanel ranges=Line();
@@ -198,7 +198,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.77";
+        StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.78";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -255,7 +255,7 @@ partial class MonitorWindow : Window {
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
         Loaded+=OnOpened;
         if(!demo)SetupTray();
-        Closed+=(s,e)=>{mcpHost?.Dispose();vpn?.Dispose();};
+        Closed+=(s,e)=>{ResetOperations();mcpHost?.Dispose();vpn?.Dispose();};
         Closing+=async(s,e)=>{
             if(!demo&&!quitting){
                 e.Cancel=true;
@@ -310,6 +310,7 @@ partial class MonitorWindow : Window {
         }
     }
     void LoadHistory(){
+        ResetOperations();
         BindMcpProfile();
         ResetBlockView();
         ResetRange();
@@ -322,7 +323,7 @@ partial class MonitorWindow : Window {
         catch{warning=Tr("Cannot read local history. Check folder permissions.");}
         defense.Reset(); Menu();Offline(warning,false);
     }
-    bool DetailOnly=>page>=3&&page<=5||page==8||page==9;
+    bool DetailOnly=>page>=3&&page<=5||page>=8;
     void ReturnToLive(){
         operationPage=eventPage=0;
         archiveDay=null;archive=null;period=profile.Period;
@@ -357,9 +358,9 @@ partial class MonitorWindow : Window {
             storeState.Text=demo?Tr("Demo data"):Tr("VPN stays on when you exit the monitor.");
             return;
         }
-        if(page==9){
+        if(page>=9){
             backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
-            storeState.Text=Tr("Bench.confirm");
+            storeState.Text=demo?Tr("Demo data"):page==9?Tr("Bench.confirm"):Tr("Ops.local");
             return;
         }
         cadence.Visibility=Visibility.Visible;
@@ -432,6 +433,7 @@ partial class MonitorWindow : Window {
         feed.Stop("");
     }
     void Offline(string text,bool failure=true){
+        ResetOperations();
         ResetBenchmark();
         CloseBlockPicker();
         info.Text=feed.Stopping?Tr("Checking SSH"):Tr("●   Offline");
@@ -497,7 +499,7 @@ partial class MonitorWindow : Window {
         Note(string.Join("      ·      ",alerts));
         info.Foreground=Paint(Teal);info.Text=(Tr("●   Online")+"     ")+stamp.ToLocalTime().ToString("HH:mm:ss")+"    ·    "+next.S("took")+( " "+Tr("ms"));
         if(page==9&&IsVisible&&refreshBenchmark!=null){refreshBenchmark?.Invoke();}
-        else if(IsVisible&&page!=7&&!(page==3&&reuse)&&!(page==4&&(reuseQueries||comparingQueries&&!first)))ShowPage(false);
+        else if(IsVisible&&(page<10||first)&&page!=7&&!(page==3&&reuse)&&!(page==4&&(reuseQueries||comparingQueries&&!first)))ShowPage(false);
     }
     void ShowPage(bool top){
         LoadRange();
@@ -541,7 +543,7 @@ partial class MonitorWindow : Window {
                 if(page==2 && d.S("database")!="")panel.Children.Add(T(( "  "+Tr("Database")+"   ")+d.S("database"),14,Teal,true));
                 Func<UIElement>[] views={Overview,Server,Database,Tables,Queries,Services,Security,null,Reliability};
                 if(page<3)panel.Children.Add(Moment());
-                panel.Children.Add(views[page]());
+                panel.Children.Add(page>=10?OperationsPage():views[page]());
             }
         }
         body.Content=panel;body.ScrollToVerticalOffset(pos);

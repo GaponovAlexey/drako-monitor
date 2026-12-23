@@ -82,6 +82,9 @@ partial class MonitorWindow {
             case "Server":main="M4 3H20Q21 3 21 5V9Q21 10 20 10H4Q3 10 3 9V4Q3 3 4 3Z M4 14H20Q21 14 21 15V20Q21 21 20 21H4Q3 21 3 20V15Q3 14 4 14Z M7 6.5H10 M7 17.5H10";detail="M17 6.5H17.4 M17 17.5H17.4";break;
             case "PostgreSQL":main="M4 6C4 1.5 20 1.5 20 6S4 10.5 4 6V18C4 22.5 20 22.5 20 18V6";detail="M4 12C4 16.5 20 16.5 20 12";break;
             case "Tables":main="M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 14.5H21 M10 9V20";detail="M3 9H21";break;
+            case "Ops.shell":main="M3 4H21V20H3Z M7 9L10 12L7 15";detail="M13 15H17";break;
+            case "Ops.journal":main="M6 3H18V21H6Z M9 8H15 M9 12H12";detail="M15 12V15 M15 17V18";break;
+            case "Docker":main="M3 6L12 2L21 6V17L12 22L3 17Z M3 6L12 11L21 6 M12 11V22";detail="M8 4L16 8";break;
             case "Queries":main="M7 6L2 12 7 18 M17 6L22 12 17 18";detail="M14 3L10 21";break;
             case "Services":main="M3 7H6 M12 7H21 M3 17H12 M18 17H21 M6 7A3 3 0 1 0 12 7A3 3 0 1 0 6 7";detail="M12 17A3 3 0 1 0 18 17A3 3 0 1 0 12 17";break;
             case "Security":main="M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z";detail="M8.5 11.5L11 14 16 9";break;
@@ -140,7 +143,7 @@ partial class MonitorWindow {
     }
     static Button Tab(string title,Action action,bool selected){
         var b=Btn(title,action,selected);b.Background=Brushes.Transparent;
-        b.Padding=new Thickness(9,0,9,0);b.Margin=new Thickness(0);b.Height=46;
+        b.Padding=new Thickness(5,0,5,0);b.Margin=new Thickness(0);b.Height=46;
         var row=Heading(title,title,13,selected?Teal:Muted);row.Margin=new Thickness(0);
         var line=new Border{Height=3,Background=Paint(Teal),VerticalAlignment=VerticalAlignment.Bottom,CornerRadius=new CornerRadius(2),Opacity=selected?1:0};
         var box=new Grid{Height=b.Height};box.Children.Add(row);box.Children.Add(line);

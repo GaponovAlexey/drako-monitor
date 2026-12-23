@@ -1033,14 +1033,100 @@ def benchmark(command):
     except Exception:
         send_packet({"bench":{"state":"failed"}})
 
+# Local desktop controls only. No shell, arbitrary arguments or log data in samples.
+ops_lock = threading.Lock()
+log_stop = None
+
+def desktop_request(command):
+    try:
+        action,arg=command.split()
+        if action=="journal" and arg in ("1","24","168"):
+            text=run(*sudo,"journalctl","--no-pager","--quiet","-o","json",
+                     "--output-fields=PRIORITY,MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,_COMM",
+                     "-p","warning","--since=@"+str(int(time.time())-3600*int(arg)),"-n","200",limit=12)
+            rows=[]
+            for line in text.splitlines():
+                try:
+                    entry=json.loads(line)
+                    when=int(entry["__REALTIME_TIMESTAMP"])//1000000
+                    level=int(entry.get("PRIORITY",3))
+                except (KeyError,TypeError,ValueError):
+                    continue
+                msg=entry.get("MESSAGE")
+                if not isinstance(msg,str):msg="[binary]"
+                source=entry.get("_SYSTEMD_UNIT") or entry.get("SYSLOG_IDENTIFIER") or entry.get("_COMM") or "system"
+                rows.append(dict(at=when,level=level,source=str(source)[:100],
+                    text=msg[:2048]+("…" if len(msg)>2048 else "")))
+            return dict(items=rows)
+        if action=="containers" and arg=="all":
+            rows=[]
+            for line in run(*sudo,"docker","ps","-a","--no-trunc","--format","{{.ID}}|{{.Names}}|{{.State}}|{{.Image}}|{{.Status}}",limit=10).splitlines():
+                fields=line.split("|",4)
+                if len(fields)==5 and re.fullmatch("[a-f0-9]{64}",fields[0]):
+                    rows.append(dict(zip(("id","name","state","image","status"),fields)))
+            return dict(items=rows[:500],count=len(rows))
+        if action in ("start","stop","restart") and re.fullmatch("[a-f0-9]{64}",arg):
+            run(*sudo,"docker",action,arg,limit=45)
+            return dict(ok=True)
+    except subprocess.TimeoutExpired:
+        return dict(error="timeout")
+    except FileNotFoundError:
+        return dict(error="missing")
+    except Exception:
+        pass
+    return dict(error="failed")
+
+def desktop_worker(command):
+    try:
+        send_packet(dict(desktop=desktop_request(command)))
+    finally:
+        ops_lock.release()
+
+def follow_logs(token,cid,stop):
+    import selectors,codecs
+    try:
+        with subprocess.Popen([*sudo,"docker","logs","--tail","100","--follow",cid],
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,cwd="/tmp") as proc:
+            try:
+                decoder=codecs.getincrementaldecoder("utf8")("replace")
+                with selectors.DefaultSelector() as events:
+                    events.register(proc.stdout,selectors.EVENT_READ)
+                    while not stop.is_set():
+                        if not events.select(.5):continue
+                        block=os.read(proc.stdout.fileno(),16384)
+                        if not block:break
+                        send_packet(dict(stream=token,text=decoder.decode(block)))
+                        stop.wait(.08)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:proc.kill()
+            failed=proc.wait()!=0 and not stop.is_set()
+    except Exception:
+        failed=True
+    send_packet(dict(stream=token,ended=True,failed=failed))
+
 # Keep reading control frames even during a slow database or filesystem sample.
 samples_requested=queue.Queue()
 def read_commands():
+    global log_stop
     try:
         for request in control:
             command=request.strip()
             if command=="sample":
                 samples_requested.put(command)
+            elif command.startswith("desktop "):
+                if ops_lock.acquire(False):
+                    threading.Thread(target=desktop_worker,args=(command[8:],),daemon=True).start()
+                else:send_packet(dict(desktop=dict(error="busy")))
+            elif command=="unfollow":
+                if log_stop:log_stop.set()
+            elif re.fullmatch(r"follow [a-f0-9]{32} [a-f0-9]{64}",command):
+                if log_stop:log_stop.set()
+                log_stop=threading.Event()
+                _,token,cid=command.split()
+                threading.Thread(target=follow_logs,args=(token,cid,log_stop),daemon=False).start()
             elif command.startswith("compare "):
                 threading.Thread(target=compare_archive,args=(command,),daemon=True).start()
             elif command.startswith("bench ") or command=="cancel-bench":
@@ -1048,6 +1134,7 @@ def read_commands():
             else:
                 break
     finally:
+        if log_stop:log_stop.set()
         samples_requested.put("cancel-bench")
         samples_requested.put(False)
 
