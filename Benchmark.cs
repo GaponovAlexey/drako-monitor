@@ -39,6 +39,7 @@ partial class MonitorWindow {
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(bool newRun=false){
         if(!newRun)burstHistory.Clear();
+        livePose=pendingPose=Pose.Notes;poseSince=0;
         for(int i=0;i<dialPeaks.Length;i++)dialPeaks[i]=double.NaN;
         benchSteps.Clear();burstResult=null;benchState="";benchSamples.Clear();loadSamples.Clear();benchBurst=false;benchClients=0;
     }
@@ -53,6 +54,7 @@ partial class MonitorWindow {
             stage["timestamp"]=benchOrigin.AddSeconds(stage.N("time")-(prev==null?stage:benchSamples[0]).N("time"));
             if(stage.N("clients")>0&&stage.S("burst")!="True"){
                 loadSamples.Add(stage);
+                ObserveLoad(stage);
                 for(int i=0;i<dialKeys.Length;i++){
                     double n=stage.N(dialKeys[i]);
                     if(n>=0&&n<=100&&!(dialPeaks[i]>=n))dialPeaks[i]=n;
@@ -150,12 +152,36 @@ partial class MonitorWindow {
             }
         }
     }
-    static readonly Lazy<BitmapSource> biscuit=new Lazy<BitmapSource>(()=>{
-        using var stream=typeof(MonitorWindow).Assembly.GetManifestResourceStream("biskvit.png");
-        var source=BitmapFrame.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+    enum Pose { Ready, Notes, Inspect, Hot, Cheer }
+    static BitmapSource LoadMascot(string file,int width){
+        using var stream=typeof(MonitorWindow).Assembly.GetManifestResourceStream(file);
+        var source=new BitmapImage();
+        source.BeginInit();source.CacheOption=BitmapCacheOption.OnLoad;
+        source.StreamSource=stream;source.DecodePixelWidth=width;source.EndInit();
         source.Freeze();
         return source;
+    }
+    static readonly Lazy<BitmapSource[]> poses=new Lazy<BitmapSource[]>(()=>{
+        var sheet=LoadMascot("biskvit-poses.png",640);
+        int w=sheet.PixelWidth/2,h=sheet.PixelHeight/2;
+        var frames=new BitmapSource[5];
+        frames[0]=LoadMascot("biskvit.png",320);
+        for(int i=0;i<4;i++){
+            var frame=new CroppedBitmap(sheet,new Int32Rect(i%2*w,i/2*h,w,h));
+            frame.Freeze();frames[i+1]=frame;
+        }
+        return frames;
     });
+    Pose livePose=Pose.Notes,pendingPose=Pose.Notes;
+    double poseSince;
+    void ObserveLoad(Row sample){
+        double cpu=sample.N("cpu"),ram=sample.N("ramPct"),wait=sample.N("cpuWait"),disk=sample.N("ioBusy");
+        var next=cpu>=90||ram>=90||wait>=10||disk>=90?Pose.Hot:
+            cpu>=65||ram>=75||wait>=5||disk>=65?Pose.Inspect:Pose.Notes;
+        double time=sample.N("time");
+        if(next!=pendingPose){pendingPose=next;poseSince=time;}
+        else if(time-poseSince>=.8)livePose=next;
+    }
     // Render-only animation keeps text layout and input targets stationary.
     static void BenchMotion(FrameworkElement owner,Action<bool> animate){
         void Update()=>animate(owner.IsVisible&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast);
@@ -166,7 +192,7 @@ partial class MonitorWindow {
         AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,BeginTime=TimeSpan.FromMilliseconds(delay),
         EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}
     };
-    static FrameworkElement BenchDragon(){
+    static FrameworkElement BenchDragon(Pose pose,out Action<Pose> change){
         var art=new Canvas{Width=172,Height=146,IsHitTestVisible=false};
         var glow=new System.Windows.Shapes.Ellipse{Width=168,Height=144,Opacity=.18,
             Fill=new RadialGradientBrush(Color.FromRgb(51,207,184),Color.FromArgb(0,51,207,184))};
@@ -175,9 +201,21 @@ partial class MonitorWindow {
             Stroke=Paint(Teal),StrokeThickness=1.4,Opacity=.35,StrokeDashArray=new DoubleCollection{3,6}};
         art.Children.Add(orbit);
         var floatY=new TranslateTransform();
-        var dragon=new Image{Source=biscuit.Value,Width=136,Height=136,RenderTransform=floatY};
+        var dragon=new Image{Source=poses.Value[(int)pose],Width=136,Height=136,RenderTransform=floatY};
         RenderOptions.SetBitmapScalingMode(dragon,BitmapScalingMode.HighQuality);
         Canvas.SetLeft(dragon,15);Canvas.SetTop(dragon,5);art.Children.Add(dragon);
+        var previous=new Image{Width=136,Height=136,RenderTransform=floatY,Opacity=0};
+        RenderOptions.SetBitmapScalingMode(previous,BitmapScalingMode.HighQuality);
+        Canvas.SetLeft(previous,15);Canvas.SetTop(previous,5);art.Children.Add(previous);
+        change=next=>{
+            if(next==pose)return;
+            pose=next;
+            previous.Source=dragon.Source;dragon.Source=poses.Value[(int)pose];
+            bool fade=art.IsVisible&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast;
+            var duration=TimeSpan.FromMilliseconds(240);
+            previous.BeginAnimation(OpacityProperty,fade?new DoubleAnimation(1,0,duration):null);
+            dragon.BeginAnimation(OpacityProperty,fade?new DoubleAnimation(0,1,duration):null);
+        };
         BenchMotion(art,on=>{
             floatY.BeginAnimation(TranslateTransform.YProperty,on?Breathe(1.5,-2.5,2100):null);
             glow.BeginAnimation(OpacityProperty,on?Breathe(.14,.28,2050):null);
@@ -247,21 +285,28 @@ partial class MonitorWindow {
         double PeakOf(string key)=>busy.Select(x=>x.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max();
         double cpu=StageMean(busy,"cpu"),wait=StageMean(busy,"cpuWait"),ram=PeakOf("ramPct");
         var notes=Stack();
-        void Note(string text){
+        void Note(string text,Action open=null,string label=null){
             var message=WrapText(text,14,Ink);
             message.LineHeight=23;message.Margin=new Thickness(0,3,0,0);
-            notes.Children.Add(message);
+            if(open==null){notes.Children.Add(message);return;}
+            var link=Btn("",open,stretch:true);
+            link.Height=double.NaN;link.Padding=new Thickness(0);link.Margin=new Thickness(0);
+            link.Content=Stack(message,T(label+"  ›",14,Teal,true));
+            System.Windows.Automation.AutomationProperties.SetName(link,label);
+            notes.Children.Add(link);
         }
-        if(cpu>=90)Note(string.Format(Tr("Bench.hot"),Percent(cpu)));
-        if(wait>=10)Note(string.Format(Tr("Bench.io"),Percent(wait)));
-        if(ram>=90)Note(Tr("Bench.ramHigh"));
-        if(notes.Children.Count==0)Note(Tr(gain<10?"Bench.flat":"Bench.rising"));
+        if(cpu>=90)Note(string.Format(Tr("Bench.hot"),Percent(cpu)),()=>OpenBenchQueries(false),Tr("Queries by total time"));
+        if(wait>=10)Note(string.Format(Tr("Bench.io"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
+        if(ram>=90)Note(Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
+        bool pressure=notes.Children.Count>0;
+        if(!pressure)Note(Tr(gain<10?"Bench.flat":"Bench.rising"));
+        var resultPose=pressure?Pose.Hot:gain>=10&&!double.IsNaN(cpu)?Pose.Cheer:Pose.Inspect;
         var growth=Stack(Heading(Tr("Bench.compare"),"transactions",13),
             Pair(T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
         growth.VerticalAlignment=VerticalAlignment.Center;
         var advice=Stack(Heading(Tr("Bench.advice"),"cpu",14),notes);
         var line=new Grid{Margin=new Thickness(0,14,0,0)};
-        var art=new Viewbox{Child=BenchDragon(),Width=154,Height=132,Margin=new Thickness(12,-9,-6,-8)};
+        var art=new Viewbox{Child=BenchDragon(resultPose,out _),Width=154,Height=132,Margin=new Thickness(12,-9,-6,-8)};
         var layout=Pair(line,art);
         layout.SizeChanged+=(s,e)=>{
             bool compact=e.NewSize.Width<1100;
@@ -364,7 +409,7 @@ partial class MonitorWindow {
             Plot(Tr("Disk I/O"),"rdRate",Tr("Read"),Blue,BytesRate,"wrRate",Tr("Write"),Amber,samples:loadSamples),
             Plot(Tr("Network"),"rxRate",Tr("In"),Teal,BytesRate,"txRate",Tr("Out"),Violet,samples:loadSamples));
         var summary=new Border();
-        var liveArt=new Viewbox{Child=BenchDragon(),Width=98,Height=83,Margin=new Thickness(8,-4,0,-4)};
+        var liveArt=new Viewbox{Child=BenchDragon(Pose.Ready,out var showPose),Width=98,Height=83,Margin=new Thickness(8,-4,0,-4)};
         var summaryRow=Pair(summary,liveArt);
         string summaryState=null;
         TextBlock clock=null;
@@ -401,6 +446,7 @@ partial class MonitorWindow {
                 double highest=complete?finalStage.Select(r=>r.N(key)).Where(x=>x>=0&&x<=100).DefaultIfEmpty(double.NaN).Max():dialPeaks[i];
                 gauges[i].ShowReading(n,highest);
             }
+            if(!complete)showPose(benchState=="running"?livePose:benchState=="failed"||benchState=="done"?Pose.Inspect:Pose.Ready);
             if(last!=row||row==null||ended){
                 last=row;
                 if(!live||row==null){

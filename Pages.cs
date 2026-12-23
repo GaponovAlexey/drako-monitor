@@ -339,7 +339,16 @@ partial class MonitorWindow {
             toolbar,results,IndexPanel());
     }
     bool slowOnly;
-    int querySort=4,queryPage;
+    const int TotalTimeColumn=4,TempWritesColumn=7;
+    int querySort=TotalTimeColumn,queryPage;
+    bool fromBenchmark,openTopQuery;
+    void OpenBenchQueries(bool writes){
+        querySort=writes?TempWritesColumn:TotalTimeColumn;
+        queryPage=0;queryDescending=true;slowOnly=false;
+        selectedQuery=querySearch="";
+        fromBenchmark=openTopQuery=true;
+        SelectPage(4);
+    }
     bool queryDescending=true;
     string querySearch="",selectedQuery="";
     static string QueryAction(Row r){
@@ -391,6 +400,10 @@ partial class MonitorWindow {
                 (queryDescending?filtered.OrderByDescending(QueryLabel):filtered.OrderBy(QueryLabel)):
                 filtered.OrderBy(r=>double.IsNaN(Value(r,field))).ThenBy(r=>Value(r,field)*(queryDescending?-1:1));
             var list=sorted.ThenBy(Key,StringComparer.Ordinal).ToList();
+            if(openTopQuery&&list.Count>0){
+                openTopQuery=false;
+                if(Value(list[0],field)>0)selectedQuery=Key(list[0]);
+            }
             const int take=12;
             int last=Math.Max(0,(list.Count-1)/take);
             queryPage=Math.Min(last,Math.Max(0,queryPage));
@@ -403,6 +416,11 @@ partial class MonitorWindow {
             var range=T(list.Count==0?"0":(offset+1)+"–"+Math.Min(offset+take,list.Count)+" / "+list.Count,13,Muted,true);
             range.Margin=new Thickness(10,0,10,0);
             results.Children.Clear();
+            if(fromBenchmark){
+                var context=WrapText(Tr("Bench.queryScope"),14,Muted);
+                context.VerticalAlignment=VerticalAlignment.Center;
+                results.Children.Add(Card(Pair(context,Btn("‹  "+Tr("Stress test"),()=>SelectPage(9),true))));
+            }
             var values=new List<string[]>();
             var actions=new Dictionary<string[],Action>();
             var data=new Dictionary<string[],Row>();
@@ -468,16 +486,16 @@ partial class MonitorWindow {
             if(N("qcount")>records.Count)help+="  "+Tr("Queries by total time")+"  "+records.Count+" / "+V("qcount");
             results.Children.Add(Table(Tr(slowOnly?"Slow queries":"Queries"),help,labels,
                 new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:Line(previous,range,next),
-                sort:i=>{queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
+                sort:i=>{openTopQuery=false;queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
                 sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));
         }
-        void Filter(bool slow){slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
+        void Filter(bool slow){openTopQuery=false;slowOnly=slow;queryPage=0;selectedQuery="";ShowPage(false);}
         var toolbar=Pair(Line(Btn(Tr("All"),()=>Filter(false),!slowOnly),Btn(Tr("Slow queries")+" ≥ 100 "+Tr("ms"),()=>Filter(true),slowOnly),
             T("    "+Tr("Search")+"   ",13,Muted)),search);
         toolbar.ColumnDefinitions[0].Width=GridLength.Auto;
         toolbar.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
         toolbar.Margin=new Thickness(6);
-        search.TextChanged+=(s,e)=>{querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
+        search.TextChanged+=(s,e)=>{openTopQuery=false;querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
         Render();
         return Stack(Columns(4,
             Metric(Tr("Distinct queries"),V("qcount"),Tr("Over")+" "+Duration(N("qAge")),Violet),
