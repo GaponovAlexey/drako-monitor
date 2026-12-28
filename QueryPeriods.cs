@@ -94,7 +94,7 @@ partial class MonitorWindow {
                 return new{queryId=k,monitor=ownQueries.Contains(k),before=x,after=y,diff=x==null||y==null?null:Differences(x,y)};
             }).ToArray()});
     }
-    bool ShowRanges=>page<=3||page==4&&!comparingQueries;
+    bool ShowRanges=>page<=4;
     int queryRange=Profile.AllTime,queryRevision;
     bool readingRange;
     Row querySummary;
@@ -161,7 +161,7 @@ partial class MonitorWindow {
                 result["partial"]=Incomplete(frames,until.AddMinutes(-minutes),until);
             }
             double total=rows.Sum(x=>x.N("ms"));
-            var slow=rows.Where(x=>x.N("avg")>=100).ToArray();
+            var slow=rows.Where(SlowQuery).ToArray();
             result["queries"]=rows.ToArray();result["qcount"]=rows.Count;result["calls"]=rows.Sum(x=>x.N("calls"));
             result["execMs"]=total;result["slowN"]=slow.Length;result["slowShare"]=Pct(slow.Sum(x=>x.N("ms")),total);
         }catch(Exception){result=new Row();}
@@ -175,10 +175,26 @@ partial class MonitorWindow {
         }
     }
     bool comparingQueries;
-    UIElement PeriodView(){
+    // Keep the four inputs and results alive across sorting, paging and live snapshots.
+    sealed class PeriodBar {
+        public readonly WrapPanel Header=new WrapPanel();
+        public readonly StackPanel Details=Stack();
+        public readonly int Language=Loc.Index;
+        public void Collapse()=>Details.Visibility=Visibility.Collapsed;
+        static Border Attach(FrameworkElement element){
+            if(element.Parent is Border old)old.Child=null;
+            return new Border{Child=element};
+        }
+        public Border AttachHeader()=>Attach(Header);
+        public Border AttachDetails()=>Attach(Details);
+    }
+    PeriodBar periodBar;
+    PeriodBar InlineComparison(){
+        if(periodBar!=null&&periodBar.Language==Loc.Index)return periodBar;
+        var bar=periodBar=new PeriodBar();
         const string format="yyyy-MM-dd HH:mm";
         var output=Stack();
-        var boxes=Enumerable.Range(0,4).Select(i=>Entry(new TextBox{MaxLength=16,MinWidth=144,ToolTip=format})).ToArray();
+        var boxes=Enumerable.Range(0,4).Select(i=>Entry(new TextBox{MaxLength=16,Width=148,ToolTip=Tr("Period.local")+" · "+format})).ToArray();
         var note=WrapText("",13,Muted);
         var run=Btn(Tr("Period.compare"),()=>{},true);
         ArchiveResult current=null;
@@ -231,29 +247,74 @@ partial class MonitorWindow {
             current=null;output.Children.Clear();note.Text=Tr("Period.local")+"  ·  "+format;
         }
         var presets=new WrapPanel();
-        foreach(int length in new[]{5,60,1440,10080}){
-            presets.Children.Add(Btn(length==5?"5 "+Tr("min"):length==60?"1 "+Tr("h"):length/1440+" "+Tr("d"),()=>Preset(length)));
+        var days=new WrapPanel();
+        var close=Btn("×",bar.Collapse);
+        close.ToolTip=Tr("Close");
+        System.Windows.Automation.AutomationProperties.SetName(close,Tr("Close"));
+        var options=Pair(presets,close);
+        bar.Details.Children.Add(options);
+        bar.Details.Children.Add(days);
+        bar.Details.Children.Add(note);
+        bar.Details.Children.Add(output);
+        note.Margin=new Thickness(4,4,0,8);
+        int activeBox=-1;
+        void PickDay(int index){
+            activeBox=index;
+            bar.Details.Visibility=Visibility.Visible;
+            days.Children.Clear();
+            var box=boxes[index];
+            DateTime.TryParseExact(box.Text,format,CultureInfo.InvariantCulture,DateTimeStyles.None,out var selected);
+            var now=DateTime.Now;
+            var from=DateTime.UtcNow.AddDays(-30).ToLocalTime().Date;
+            for(var date=from;date<=now.Date;date=date.AddDays(1)){
+                var choice=date;
+                var button=Btn(choice.ToString("dd.MM"),()=>{
+                    var time=DateTime.TryParseExact(box.Text,format,CultureInfo.InvariantCulture,DateTimeStyles.None,out var old)
+                        ?old.TimeOfDay:TimeSpan.Zero;
+                    box.Text=choice.Add(time).ToString(format,CultureInfo.InvariantCulture);
+                    box.Focus();box.Select(11,5);
+                },choice==selected.Date);
+                button.ToolTip=choice.ToString("D");
+                button.FontSize=13;button.Height=30;button.Padding=new Thickness(7,0,7,0);
+                days.Children.Add(button);
+            }
         }
-        foreach(var box in boxes)box.TextChanged+=(s,e)=>Edit();
+        foreach(int length in new[]{5,60,1440,10080})
+            presets.Children.Add(Btn(length==5?"5 "+Tr("min"):length==60?"1 "+Tr("h"):length/1440+" "+Tr("d"),()=>{
+                Preset(length);days.Children.Clear();activeBox=-1;
+            }));
+        var heading=Heading(Tr("Queries"),"Queries");
+        heading.VerticalAlignment=VerticalAlignment.Center;
+        heading.Margin=new Thickness(0,0,12,0);
+        bar.Header.Children.Add(heading);
+        foreach(int start in new[]{0,2}){
+            string label=Tr(start==0?"Period.before":"Period.after");
+            var group=Line(T(label+"  ",12,start==0?Muted:Teal,true),boxes[start],T(" → ",12,Muted),boxes[start+1]);
+            group.Margin=new Thickness(0,2,9,2);
+            bar.Header.Children.Add(group);
+            for(int i=start;i<start+2;i++){
+                int index=i;
+                var box=boxes[i];
+                box.FontSize=13;box.MinHeight=34;
+                System.Windows.Automation.AutomationProperties.SetName(box,label+" "+(i-start+1)+" · "+format);
+                box.GotKeyboardFocus+=(s,e)=>PickDay(index);
+                box.PreviewMouseLeftButtonDown+=(s,e)=>{
+                    if(box.IsKeyboardFocused&&(activeBox!=index||!bar.Details.IsVisible))PickDay(index);
+                };
+                box.TextChanged+=(s,e)=>Edit();
+                box.PreviewKeyDown+=(s,e)=>{
+                    if(e.Key==System.Windows.Input.Key.Escape){bar.Collapse();e.Handled=true;}
+                    if(e.Key==System.Windows.Input.Key.Enter&&run.IsEnabled){run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));e.Handled=true;}
+                };
+            }
+        }
         Preset(60);
-        var controls=Line(Btn("‹  "+Tr("Queries"),()=>{comparingQueries=false;ShowPage(false);}),presets);
-        UIElement Inputs(int i,string title,string color){
-            var fields=new Grid{Margin=new Thickness(0,6,0,0)};
-            fields.ColumnDefinitions.Add(new ColumnDefinition());
-            fields.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-            fields.ColumnDefinitions.Add(new ColumnDefinition());
-            var arrow=T("  →  ",14,Muted);
-            Grid.SetColumn(arrow,1);Grid.SetColumn(boxes[i+1],2);
-            fields.Children.Add(boxes[i]);fields.Children.Add(arrow);fields.Children.Add(boxes[i+1]);
-            var group=Stack(T(Tr(title),14,color,true),fields);
-            group.Margin=i==0?new Thickness(0,0,14,0):new Thickness(14,0,0,0);
-            return group;
-        }
-        var dates=Columns(2,Inputs(0,"Period.before",Muted),Inputs(2,"Period.after",Teal));
-        dates.Margin=new Thickness(0,10,0,10);
-        var panel=Stack(Card(Stack(Pair(Heading(Tr("Period.compare")),controls),dates,Pair(note,run))),output);
+        bar.Header.Children.Add(run);
+        bar.Collapse();
         run.Click+=async(s,e)=>{
             Edit();
+            bar.Details.Visibility=Visibility.Visible;
+            days.Children.Clear();activeBox=-1;
             var t=new long[4];
             for(int i=0;i<4;i++){
                 if(!DateTime.TryParseExact(boxes[i].Text,format,CultureInfo.InvariantCulture,DateTimeStyles.None,out var dt)
@@ -261,7 +322,7 @@ partial class MonitorWindow {
                 t[i]=Minute(dt.ToUniversalTime());
             }
             if(!ValidWindow(t)){note.Text=Tr("Period.invalid");return;}
-            run.IsEnabled=controls.IsEnabled=dates.IsEnabled=false;
+            comparingQueries=true;bar.Header.IsEnabled=presets.IsEnabled=false;
             note.Text=Tr("Period.compare")+"…";
             try{
                 current=await ReadPeriods(t);
@@ -270,8 +331,8 @@ partial class MonitorWindow {
                 note.Text=Tr("Period.before")+"   "+Coverage(0)+"      "+Tr("Period.after")+"   "+Coverage(1);
                 pageNo=0;Render();
             }catch{note.Text=Tr("Period.missing");}
-            finally{run.IsEnabled=controls.IsEnabled=dates.IsEnabled=true;}
+            finally{bar.Header.IsEnabled=presets.IsEnabled=true;if(periodBar==bar)comparingQueries=false;}
         };
-        return panel;
+        return bar;
     }
 }

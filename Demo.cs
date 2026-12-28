@@ -94,8 +94,8 @@ partial class MonitorWindow {
             {"insertedRate",18},{"updatedRate",35},{"files",4},{"oldest",2},{"longest",1},{"deadlocks",0},{"sessionsLost",0}})latestRow[item.Key]=item.Value;
         latestRow["qcount"]=queries.Length;latestRow["calls"]=queries.Sum(x=>(int)x["calls"]);
         double total=queries.Sum(x=>(double)x["ms"]);
-        latestRow["execMs"]=total;latestRow["slowN"]=2;
-        latestRow["slowShare"]=100*queries.Where(x=>(double)x["avg"]>=100).Sum(x=>(double)x["ms"])/total;
+        latestRow["execMs"]=total;latestRow["slowN"]=queries.Count(SlowQuery);
+        latestRow["slowShare"]=100*queries.Where(SlowQuery).Sum(x=>(double)x["ms"])/total;
         for(int i=15;i>0;i--){
             var start=end.AddMinutes(-i);
             intervals.Add(new Interval{from=start,to=start.AddMinutes(1),values=queries.Select((q,k)=>{

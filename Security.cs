@@ -95,6 +95,15 @@ partial class MonitorWindow {
     }
     string openLogin;
     readonly Dictionary<string[],Action> loginActions=new Dictionary<string[],Action>();
+    static bool CloudExit(Row r)=>r.S("network").Contains("Cloudflare");
+    static string ExitLabel(Row r,string fallback=""){
+        if(CloudExit(r))return Tr("Device city unknown");
+        var region=r.S("region");
+        if(region=="")region=fallback;
+        if(region=="")region=r.S("country");
+        return region==""?"—":"≈ "+region;
+    }
+
     IEnumerable<(string key,DateTime utc,bool monitor,string[] cells)> LoginEntries(){
         var notes=LoginNotes(profile);
         var logins=d.Rows("logins").ToArray();
@@ -113,7 +122,7 @@ partial class MonitorWindow {
             if(region==""&&notes.TryGetValue(ip,out var place))region=place;
             var identity=r.S("group");
             var key=identity==""?Guid.NewGuid().ToString():string.Join("|",user,ip,r.S("method"),identity,monitor?"monitor":"other");
-            yield return (key,at.UtcDateTime,monitor,new[]{at.LocalDateTime.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),region==""?"—":region,
+            yield return (key,at.UtcDateTime,monitor,new[]{at.LocalDateTime.ToString("dd.MM.yyyy  HH:mm:ss"),user,device,r.S("network")==""?ip:ip+"\n"+r.S("network"),ExitLabel(r,region),
                 r.S("method")=="publickey"?Tr("SSH key"):r.S("method")});
         }
     }

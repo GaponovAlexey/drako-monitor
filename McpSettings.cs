@@ -33,8 +33,9 @@ partial class MonitorWindow {
         string id=GrantName();
         if(id==mcpProfile)return;
         mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
-        mcpProfile=id;reports.Clear();reportStats.Clear();
+        showRunHistory=false;runBefore=runAfter=null;mcpProfile=id;reports.Clear();reportStats.Clear();reportTimelines.Clear();savedFiles.Clear();detailRead=null;detailPath=null;
         if(profile.Host=="")return;
+        reportReads=RestoreReports(id);updateReads=RestoreUpdates(id);
         try{
             using var registry=Registry.CurrentUser.OpenSubKey(McpRegistry);
             if(registry?.GetValue(id) is byte[] data){
@@ -49,15 +50,16 @@ partial class MonitorWindow {
             System.Windows.Threading.DispatcherPriority.Normal,token).Task.Unwrap(),host=>Dispatcher.BeginInvoke(new Action(()=>{
                 if(mcpHost!=host)return;
                 mcpHost=null;mcpKey="";mcpLoad=false;
-                mcpFailed?.Invoke();Note(Tr("Mcp.error"));
+                ResetAgentMaintenance();mcpFailed?.Invoke();Note(Tr("Mcp.error"));
             })));
         mcpKey=key;mcpLoad=load;
     }
     void SetMcp(bool enabled,bool load){
         using var registry=Registry.CurrentUser.CreateSubKey(McpRegistry);
         if(!enabled){
+            logSnapshots.Clear();ResetAgentMaintenance();
             registry.DeleteValue(mcpProfile,false);
-            reports.Clear();reportStats.Clear();
+            // Disabling the transport does not erase local measurement history.
             mcpHost?.Dispose();mcpHost=null;mcpKey="";mcpLoad=false;
         }else{
             var data=new byte[33];
@@ -169,13 +171,21 @@ partial class MonitorWindow {
         return content;
     }
     void RememberReport(){
-        var info=new{snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
+        var peakCpu=benchSamples.Where(s=>s.N("cpu")>=0).OrderByDescending(s=>s.N("cpu")).FirstOrDefault();
+        var peakRam=benchSamples.Where(s=>s.N("ramPct")>=0).OrderByDescending(s=>s.N("ramPct")).FirstOrDefault();
+        double zero=benchSamples.FirstOrDefault().N("time");
+        var info=new{cpuPeakPct=Finite(peakCpu.N("cpu")),cpuPeakAtSec=Finite(peakCpu.N("time")-zero),
+            memoryPeakPct=Finite(peakRam.N("ramPct")),memoryPeakAtSec=Finite(peakRam.N("time")-zero),snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
             actions=runSize,seconds=runSeconds,complete=BenchmarkComplete,byAgent=agentRun};
-        // Materialize in the background so the archive retains only the compact report text.
+        // Materialize the text and second buckets once, without holding onto the original samples.
         _=reportSource.Value;
         reports.Insert(0,(runId,info,reportSource));
+        if(!showRunHistory)runBefore=runAfter=null;
         reportStats[runId]=ReportStats();
-        if(reports.Count>20){reportStats.Remove(reports[20].id);reports.RemoveAt(20);}
+        reportStats[runId]["startedUtc"]=info.startedUtc;
+        reportTimelines[runId]=currentTimeline;
+        SaveReport(mcpProfile,runId,info,reportStats[runId],reportSource.Value,currentTimeline);
+        if(reports.Count>ReportLimit){savedFiles.Remove(reports[ReportLimit].id);reportStats.Remove(reports[ReportLimit].id);reportTimelines.Remove(reports[ReportLimit].id);reports.RemoveAt(ReportLimit);}
     }
     async Task<string> McpCall(Row call,string scope,string key){
         bool Allowed()=>!quitting&&mcpHost!=null&&key==mcpKey&&scope==mcpProfile&&scope==GrantName();
@@ -185,7 +195,20 @@ partial class MonitorWindow {
         if(args==null)return "Error: Expected an arguments object.";
         bool Only(params string[] keys)=>args.Keys.All(k=>keys.Contains(k));
         int Number(string k,int missing=-1)=>args.TryGetValue(k,out var n)?n is int i?i:-1:missing;
+        if(call.S("name")=="monitor_timeline"||call.S("name")=="monitor_reports"||call.S("name")=="monitor_report"||args.ContainsKey("beforeRunId")||args.ContainsKey("afterRunId")){
+            await reportReads;
+            if(!Allowed())return "Error: Connection changed.";
+        }
         switch(call.S("name")){
+            case "monitor_update_reports" when Only("snapshotId","offset"):
+                await updateReads;
+                return Allowed()?UpdateHistoryReply(args.S("snapshotId"),Number("offset",0)):"Error: Access revoked.";
+            case "monitor_ubuntu" when Only("offset","snapshotId"):
+            case "monitor_updates" when Only("offset","snapshotId"):
+                return await AgentInventory(call.S("name")=="monitor_ubuntu",Number("offset",0),args.S("snapshotId"),Allowed);
+            case "monitor_maintenance_request" when Only("action","selection"):
+                return AgentRequest(args.S("action"),args.S("selection"));
+            case "monitor_maintenance_status" when Only():return AgentStatus();
             case "monitor_status" when Only():
                 bool connected=feed.Live&&!fresh&&!feed.Stopping;
                 var row=BenchmarkActive?benchSamples.LastOrDefault():connected?latestRow:null;
@@ -196,13 +219,42 @@ partial class MonitorWindow {
                     cpuPct=Metric("cpu"),memoryPct=Metric("ramPct"),diskUsedPct=Metric("diskPct"),diskBusyPct=Metric("ioBusy"),
                     ioWaitPct=Metric("cpuWait"),availableBytes=Metric("avail"),diskFreeBytes=Metric("diskFree"),
                     readBytesSec=Metric("rdRate"),writeBytesSec=Metric("wrRate"),rxBytesSec=Metric("rxRate"),txBytesSec=Metric("txRate"),
-                    testActionsSec=Metric("aps"),testP95ms=Metric("latency"),activeDbSessions=Metric("active"),waitingLocks=Metric("waiting")});
-            case "monitor_reports" when Only():return json.Serialize(reports.Select(r=>r.info).ToArray());
+                    testActionsSec=Metric("aps"),testP95ms=Metric("latency"),activeDbSessions=Metric("active"),waitingLocks=Metric("waiting"),
+                    sessions=SessionCounts(connected?latestRow:null),sessionsUtc=connected?StampUtc(latestRow):null,
+                    sessionsStale=!connected||Stale(latestRow),reportArchiveWarning,reportArchiveLoading=!reportReads.IsCompleted,reportSavePending=!reportWrites.IsCompleted||!updateWrites.IsCompleted});
+            case "monitor_db_budget" when Only("offset"):
+            case "monitor_query_cpu" when Only("offset"):
+            case "monitor_regressions" when Only("releaseIndex","offset"):
+            case "monitor_overhead" when Only("periodMinutes","offset"):
+                return AuditCall(call.S("name"),args,json);
+            case "monitor_errors" when Only("hours","level","offset","snapshotId"):
+            case "monitor_ssh_logins" when Only("offset"):
+            case "monitor_docker_logs" when Only("container","level","offset","snapshotId","sinceUtc","untilUtc"):
+                var session=opsSession;
+                var logs=await ReadMcpLogs(call.S("name"),args,json,session);
+                return Allowed()&&session==opsSession?logs:"Error: Connection changed.";
+            case "monitor_history" when Only("periodMinutes","endUtc","stepSeconds","offset"):
+                var source=cache;
+                string pageResult=await HistoryPage(args,json,source);
+                return Allowed()&&source==cache?pageResult:"Error: Connection changed.";
+            case "monitor_timeline" when Only("runId","offset"):{
+                string id=args.S("runId");
+                if(!reportStats.ContainsKey(id))return "Error: Unknown report. Use monitor_reports.";
+                var seconds=reportTimelines.TryGetValue(id,out var timeline)?await timeline:(await SavedDetails(id))?.Rows("timeline").ToArray();
+                if(seconds==null)return "Error: Report unavailable.";
+                if(!Allowed()||!reportStats.ContainsKey(id))return "Error: Access revoked.";
+                int index=Number("offset",0);
+                if(index<0||index>seconds.Length)return "Error: Invalid offset.";
+                return json.Serialize(new{runId=id,snapshotUtc=reportStats[id]["snapshotUtc"],stale=false,
+                    total=seconds.Length,items=seconds.Skip(index).Take(20).ToArray(),nextOffset=index+20<seconds.Length?(int?)(index+20):null});
+            }
+            case "monitor_reports" when Only("offset"):return json.Serialize(reports.Skip(Math.Max(0,Number("offset",0))).Take(20).Select(r=>r.info).ToArray());
             case "monitor_report" when Only("runId","offset"):
                 var report=reports.FirstOrDefault(r=>r.id==args.S("runId"));
-                if(report.source==null)return "Error: Unknown report. Use monitor_reports.";
+                if(report.id==null)return "Error: Unknown report. Use monitor_reports.";
                 int offset=Number("offset",0);
-                string text=await report.source.Value;
+                string text=report.source!=null?await report.source.Value:(await SavedDetails(report.id)).S("text");
+                if(string.IsNullOrEmpty(text))return "Error: Report unavailable.";
                 if(!Allowed()||!reportStats.ContainsKey(report.id))return "Error: Access revoked.";
                 if(offset<0||offset>=text.Length)return "Error: Invalid offset.";
                 int end=Math.Min(text.Length,offset+16000);

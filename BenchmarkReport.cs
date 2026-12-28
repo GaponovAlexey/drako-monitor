@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -17,6 +18,47 @@ partial class MonitorWindow {
     bool BenchmarkComplete=>benchState=="done"&&benchSteps.Count==4&&burstResult.N("actions")==runSize;
     Lazy<Task<string>> reportSource;
 
+    readonly Dictionary<string,Task<Row[]>> reportTimelines=new Dictionary<string,Task<Row[]>>();
+    Task<Row[]> currentTimeline;
+    static Row[] SecondsOfTest(Row[] samples){
+        double start=samples.FirstOrDefault().N("time");
+        double prevCpu=double.NaN,prevRam=double.NaN;
+        int last=-2;
+        Row prior=null;
+        var result=new List<Row>();
+        foreach(var g in samples.Where(s=>s.N("time")>=start).GroupBy(s=>(int)Math.Floor(s.N("time")-start))){
+            var points=g.ToArray();
+            double Mean(string key)=>points.Select(p=>p.N(key)).Where(v=>!double.IsNaN(v)).DefaultIfEmpty(double.NaN).Average();
+            Row Peak(string key)=>points.Where(p=>!double.IsNaN(p.N(key))).OrderByDescending(p=>p.N(key)).FirstOrDefault();
+            var cpu=Peak("cpu");var ram=Peak("ramPct");var disk=Peak("ioBusy");
+            double meanCpu=Mean("cpu"),meanRam=Mean("ramPct"),jump=0;
+            Row from=null,to=null;
+            foreach(var point in points){
+                double dt=point.N("time")-prior.N("time"),rise=point.N("cpu")-prior.N("cpu");
+                if(dt>0&&dt<=.5&&rise>jump){jump=rise;from=prior;to=point;}
+                prior=point;
+            }
+            var row=new Row{{"second",g.Key},{"sampleCount",points.Length}};
+            void Add(string name,double value)=>row[name]=Finite(value);
+            Add("cpuMeanPct",meanCpu);Add("cpuDeltaPp",last+1==g.Key?meanCpu-prevCpu:double.NaN);
+            Add("cpuPeakPct",cpu.N("cpu"));Add("cpuPeakAtSec",cpu.N("time")-start);Add("clientsAtCpuPeak",cpu.N("clients"));
+            Add("cpuJumpPp",to.N("cpu")-from.N("cpu"));Add("cpuJumpFromPct",from.N("cpu"));Add("cpuJumpToPct",to.N("cpu"));
+            Add("cpuJumpFromSec",from.N("time")-start);Add("cpuJumpAtSec",to.N("time")-start);
+            Add("memoryMeanPct",meanRam);Add("memoryDeltaPp",last+1==g.Key?meanRam-prevRam:double.NaN);
+            Add("memoryPeakPct",ram.N("ramPct"));Add("memoryPeakAtSec",ram.N("time")-start);
+            Add("diskPeakPct",disk.N("ioBusy"));Add("diskPeakAtSec",disk.N("time")-start);
+            Add("ioWaitMeanPct",Mean("cpuWait"));Add("stealMeanPct",Mean("steal"));Add("load1",Mean("load1"));
+            Add("runnableTasksMean",Mean("runQueue"));Add("availableBytesMean",Mean("avail"));Add("swapUsedBytesMean",Mean("swapUsed"));
+            Add("linuxCachedBytesMean",Mean("linuxCached"));Add("buffersBytesMean",Mean("linuxBuffers"));
+            Add("dirtyBytesMean",Mean("dirty"));Add("writebackBytesMean",Mean("writeback"));Add("reclaimableBytesMean",Mean("reclaimable"));
+            Add("readBytesSecMean",Mean("rdRate"));Add("writeBytesSecMean",Mean("wrRate"));Add("diskOpsSecMean",Mean("opsRate"));
+            Add("rxBytesSecMean",Mean("rxRate"));Add("txBytesSecMean",Mean("txRate"));
+            Add("actionsSecMean",Mean("aps"));Add("queriesSecMean",Mean("qps"));Add("worstWindowP95Ms",Peak("latency").N("latency"));
+            result.Add(row);prevCpu=meanCpu;prevRam=meanRam;last=g.Key;
+        }
+        return result.ToArray();
+    }
+
     // Keep the measurements from this run, even if the next refresh replaces the live records.
     void CaptureReport(){
         var samples=benchSamples.ToArray();
@@ -28,10 +70,11 @@ partial class MonitorWindow {
         string state=BenchmarkComplete?"complete":benchState=="cancelled"?"cancelled":"incomplete";
         double gain=benchSteps.Count==4?BenchGain():double.NaN;
         string findings=BenchmarkComplete?string.Join(" ",BenchmarkAdvice().Select(a=>a.text)):"NA";
-        reportSource=new Lazy<Task<string>>(()=>Task.Run(()=>BuildReport(samples,stages,db,origin,size,seconds,weights,state,gain,findings)));
+        var timeline=currentTimeline=Task.Run(()=>SecondsOfTest(samples));
+        reportSource=new Lazy<Task<string>>(()=>Task.Run(async()=>BuildReport(samples,stages,db,origin,size,seconds,weights,state,gain,findings,await timeline)));
     }
 
-    static string BuildReport(Row[] samples,Row[] stages,Row db,DateTime origin,int size,int seconds,int[] weights,string state,double gain,string findings){
+    static string BuildReport(Row[] samples,Row[] stages,Row db,DateTime origin,int size,int seconds,int[] weights,string state,double gain,string findings,Row[] timeline){
         var output=new StringBuilder();
         void Line(params string[] cells)=>output.AppendLine(string.Join("\t",cells));
         string F(double n)=>double.IsNaN(n)||double.IsInfinity(n)?"NA":n.ToString("0.######",CultureInfo.InvariantCulture);
@@ -51,8 +94,8 @@ partial class MonitorWindow {
         Line("Monitor observations at 16 connections",findings);
         Line("NA = unavailable. Host metrics include other workloads. Rates are per second. Times below are milliseconds unless noted.");
         Line("\n[Stages] Queue times include waiting from the first start. Query counts exclude transaction boundaries.");
-        Line("phase","clients","elapsed_s","actions","queries","actions_s","queries_s","mean_ms","p95_ms","max_ms");
-        foreach(var s in stages)Line(Phase(s),Fields(s,"clients","span","actions","queries","aps","qps","mean","p95","peak"));
+        Line("phase","clients","elapsed_s","actions","queries","actions_s","queries_s","mean_ms","p95_ms","max_ms","test_cache_hit_pct","test_blocks_hit","test_blocks_read");
+        foreach(var s in stages)Line(Phase(s),Fields(s,"clients","span","actions","queries","aps","qps","mean","p95","peak","benchHitPct","benchHits","benchReads"));
         Line("\n[Action execution excluding queue wait]");
         Line("phase","clients","operation","actions","mean_ms","p95_ms","max_ms");
         foreach(var s in stages)foreach(var a in s.Rows("breakdown")){
@@ -66,9 +109,16 @@ partial class MonitorWindow {
             string StatsFor(string key)=>F(StageMean(rows,key))+"\t"+F(rows.Select(r=>r.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max());
             Line(F(group.Key),rows.Count.ToString(),StatsFor("cpu"),StatsFor("ramPct"),StatsFor("ioBusy"),StatsFor("cpuWait"));
         }
+        Line("\n[Observed seconds] Sample means. Delta = change from previous second in percentage points. Jump = largest positive CPU step within 0.5 s. Peak times relative to first sample.");
+        Line("Linux Cached is system memory. Test cache above uses isolated PostgreSQL 15+ stage counters. No production database reads during load.");
+        if(timeline.Length>0){
+            var columns=timeline[0].Keys.ToArray();
+            Line(columns);
+            foreach(var sec in timeline)Line(Fields(sec,columns));
+        }
         Line("\n[Server and workload timeline] t_s since first sample. Per-window P95 excludes queue wait.");
-        Line("t_s","phase","clients","actions_s","queries_s","p95_ms","cpu_pct","io_wait_pct","steal_pct","ram_pct","available_B","swap_used_B","disk_busy_pct","read_B_s","write_B_s","ops_s","rx_B_s","tx_B_s","load1","disk_free_B");
-        var keys=new[]{"clients","aps","qps","latency","cpu","cpuWait","steal","ramPct","avail","swapUsed","ioBusy","rdRate","wrRate","opsRate","rxRate","txRate","load1","diskFree"};
+        Line("t_s","phase","clients","actions_s","queries_s","p95_ms","cpu_pct","io_wait_pct","steal_pct","ram_pct","available_B","swap_used_B","disk_busy_pct","read_B_s","write_B_s","ops_s","rx_B_s","tx_B_s","load1","disk_free_B","linux_cached_B","buffers_B","reclaimable_B","dirty_B","writeback_B","runnable_tasks");
+        var keys=new[]{"clients","aps","qps","latency","cpu","cpuWait","steal","ramPct","avail","swapUsed","ioBusy","rdRate","wrRate","opsRate","rxRate","txRate","load1","diskFree","linuxCached","linuxBuffers","reclaimable","dirty","writeback","runQueue"};
         foreach(var r in samples)Line(F(r.N("time")-zero),Phase(r),Fields(r,keys));
         Line("\n[Host]","logical_cores","ram_B","swap_B","root_disk_B");
         Line("Configuration",Fields(samples.FirstOrDefault(),"cores","ram","swap","disk"));

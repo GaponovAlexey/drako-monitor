@@ -17,9 +17,15 @@ def sql(q,db=None):
     statement = """BEGIN READ ONLY;
     SET LOCAL statement_timeout='2200ms';
     SET LOCAL lock_timeout='300ms';
-    SET LOCAL search_path=pg_catalog,extensions,public;
+    SET LOCAL search_path=pg_catalog;
     """ + "/*drako-monitor*/ " + q + "; COMMIT;"
     return json.loads(run(*psql,"-d",db or database,data=statement))
+
+stats_schema=None
+def stats_sql(q):
+    global stats_schema
+    if stats_schema is None:stats_schema=sql(stats_schema_sql)
+    return sql(q.replace("@STATS@",stats_schema))
 
 def discover():
     global database,psql,version
@@ -52,7 +58,10 @@ def discover():
     return False
 
 main_sql = """
-WITH a AS (
+WITH sessions AS MATERIALIZED (
+  SELECT datname,pid,state,wait_event_type,xact_start,query_start,query_id,backend_start
+  FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()
+), a AS (
   SELECT count(*) AS clients,
     count(*) FILTER(WHERE state='active') AS active,
     count(*) FILTER(WHERE state='idle') AS idle,
@@ -60,25 +69,25 @@ WITH a AS (
     count(*) FILTER(WHERE wait_event_type='Lock') AS waiting,
     coalesce(extract(epoch FROM now()-min(xact_start)),0) AS oldest,
     coalesce(extract(epoch FROM now()-min(query_start) FILTER(WHERE state='active')),0) AS longest
-  FROM pg_stat_activity WHERE datname=current_database()
-    AND backend_type='client backend' AND pid<>pg_backend_pid()
+  FROM sessions WHERE datname=current_database()
 )
 SELECT json_build_object(
  'activity',(SELECT coalesce(json_agg(x),'[]'::json) FROM (
-    SELECT pid,query_id::text AS id,state='active' AS active,
+    SELECT pid,CASE WHEN state='active' OR xact_start IS NOT NULL THEN query_id::text END AS id,
+      state='active' AS active,state AS session_state,wait_event_type AS wait_type,
+      extract(epoch FROM clock_timestamp()-backend_start) AS age_sec,
       CASE WHEN state='active' THEN extract(epoch FROM now()-query_start)*1000 END AS duration,
       extract(epoch FROM now()-xact_start)*1000 AS transaction,
       CASE WHEN wait_event_type='Lock' THEN pg_blocking_pids(pid) ELSE '{}'::integer[] END AS blockers
-    FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
-      AND backend_type='client backend' AND (state='active' OR xact_start IS NOT NULL)
-    ORDER BY xact_start NULLS LAST
+    FROM sessions WHERE datname=current_database()
+    ORDER BY xact_start NULLS LAST,pid
  ) x),
  'clients',clients,'active',active,'idle',idle,'idleTx',idle_tx,'waiting',waiting,
  'oldest',oldest,'longest',longest,'limit',current_setting('max_connections')::int,
- 'clusterClients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
+ 'clusterClients',(SELECT count(*) FROM sessions),
  'pgVersion',current_setting('server_version_num')::int,
  'pgUp',extract(epoch FROM now()-pg_postmaster_start_time()),
- 'dbSize',pg_database_size(current_database()), 'commits',xact_commit,'rolls',xact_rollback,
+ 'dbSize',coalesce(SIZE_BYTES::bigint,pg_database_size(current_database())), 'commits',xact_commit,'rolls',xact_rollback,
  'buffers',pg_size_bytes(current_setting('shared_buffers')), 'hits',blks_hit,'reads',blks_read,'returned',tup_returned,'fetched',tup_fetched,
  'inserted',tup_inserted,'updated',tup_updated,'deleted',tup_deleted,
  'temp',temp_bytes,'files',temp_files,'deadlocks',deadlocks,'conflicts',conflicts,
@@ -93,28 +102,67 @@ SELECT json_build_object(
 ) FROM pg_stat_database d, a, pg_stat_wal, pg_stat_bgwriter, pg_stat_archiver
 WHERE d.datname=current_database()
 """
+# Current sessions are live. Size is an expensive directory walk, shared for at most one minute.
+size_at=0
+size_bytes=None
+def database_sample():
+    global size_at,size_bytes
+    stamp=int(time.time())
+    fresh=size_bytes is not None and 0<=stamp-size_at<60
+    result=sql(main_sql.replace("SIZE_BYTES",str(size_bytes) if fresh else "NULL"))
+    if not fresh:
+        size_at,size_bytes=stamp,result.get("dbSize")
+    result["dbSizeAt"]=size_at
+    return result
+
 tables_sql = """
 WITH t AS MATERIALIZED (
  SELECT s.relid,s.schemaname||'.'||s.relname AS name, n_live_tup AS live,n_dead_tup AS dead,
   seq_scan AS scans,coalesce(idx_scan,0) AS indexes,seq_scan+coalesce(idx_scan,0) AS reads,
   n_tup_ins+n_tup_upd+n_tup_del AS writes,
   extract(epoch from now()-greatest(last_autovacuum,last_vacuum)) AS age,
-  LAST_SCAN AS lastscan
- FROM pg_stat_user_tables s
-), listed AS (SELECT * FROM t ORDER BY relid LIMIT 3000)
+  LAST_SCAN AS lastscan, jsonb_build_array(c.relfilenode,c.relpages,n_tup_ins,n_tup_upd,n_tup_del,
+   vacuum_count,autovacuum_count,c.xmin::text,i.files) AS signature
+ FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid
+ LEFT JOIN (SELECT indrelid,array_agg(ic.relfilenode ORDER BY indexrelid) files
+    FROM pg_index JOIN pg_class ic ON ic.oid=indexrelid GROUP BY indrelid) i ON i.indrelid=s.relid
+), listed AS (SELECT * FROM t ORDER BY relid LIMIT 3000),
+sized AS MATERIALIZED (
+ SELECT l.*, CASE WHEN old.value IS DISTINCT FROM l.signature THEN pg_table_size(l.relid) END AS heap,
+ CASE WHEN old.value IS DISTINCT FROM l.signature THEN pg_indexes_size(l.relid) END AS idx
+ FROM listed l LEFT JOIN jsonb_each('SIZE_CACHE'::jsonb) old ON old.key=l.relid::text)
 SELECT json_build_object('databaseOid',(SELECT oid FROM pg_database WHERE datname=current_database()),'tablesN',count(*),'live',sum(live),'dead',sum(dead),
  'tracking',current_setting('track_counts')='on',
  'resetAt',(SELECT extract(epoch from stats_reset) FROM pg_stat_database WHERE datname=current_database()),
- 'tables',(SELECT json_agg(x) FROM (SELECT listed.*,pg_total_relation_size(relid) AS bytes,
- pg_indexes_size(relid) AS idx FROM listed) x))
+ 'tables',(SELECT json_agg(sized ORDER BY relid) FROM sized))
 FROM t
 """
 scan_state={}
 scan_reset=None
+sizes={}
+size_refresh=0
 def table_sample():
-    global scan_state,scan_reset
+    global scan_state,scan_reset,sizes,size_refresh
     last="extract(epoch from greatest(last_seq_scan,last_idx_scan))" if version>=160000 else "NULL::numeric"
-    result=sql(tables_sql.replace("LAST_SCAN",last))
+    refresh=time.monotonic()>=size_refresh
+    prior={} if refresh else {k:v[0] for k,v in sizes.items()}
+    encoded=json.dumps(prior,separators=(",",":"),allow_nan=False)
+    if not re.fullmatch(r'[0-9":{},.\[\]nul-]+',encoded):encoded="{}"
+    result=sql(tables_sql.replace("LAST_SCAN",last).replace("SIZE_CACHE",encoded))
+    current={}
+    reused=0
+    for row in result["tables"] or []:
+        key=str(row["relid"])
+        signature=row.pop("signature")
+        heap=row.pop("heap")
+        if heap is None and key in sizes and sizes[key][0]==signature:
+            _,heap,row["idx"]=sizes[key]
+            reused+=1
+        row["bytes"]=heap+row["idx"] if heap is not None and row["idx"] is not None else None
+        if row["bytes"] is not None and result["tracking"]:current[key]=(signature,heap,row["idx"])
+    result["tableSizesReused"]=reused
+    sizes=current
+    if refresh:size_refresh=time.monotonic()+600
     observed=int(time.time())
     new={}
     for row in result["tables"] or []:
@@ -162,10 +210,94 @@ def shape(text):
 
 query_meta={}
 meta_at=float("-inf")
+# Optional capabilities are detected independently. No CREATE EXTENSION or changes to the app.
+budget_sql = """
+WITH latest AS (SELECT trigger,started_at,finished_at,status,steps_total,steps
+ FROM public.server_e2e_runs WHERE finished_at IS NOT NULL AND trigger IN ('release','schedule')
+ ORDER BY started_at DESC LIMIT 8)
+SELECT coalesce(json_agg(json_build_object('at',extract(epoch FROM started_at)::bigint,
+ 'trigger',trigger,'status',status,'total',steps_total,
+ 'steps',(SELECT json_agg(json_build_object('step',item->>'step','db',item->'db','code',item->>'code',
+ 'ms',item->'ms','ok',item->'ok','held',item->'held_ms','leases',coalesce(item->'leases',item->'open_leases'),'budget',item->'db_budget'))
+ FROM jsonb_array_elements(steps::jsonb) item)) ORDER BY started_at DESC),'[]') FROM latest
+"""
+def audit_sample():
+    status=dict(auditAt=int(time.time()))
+    try:
+        # Only a plain table is read: a view would run its functions with the rights of this connection.
+        if not sql("""SELECT to_json(EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname='public' AND c.relname='server_e2e_runs' AND c.relkind='r'))"""):raise ValueError
+        runs=sql(budget_sql)
+        status["checks"]=[]
+        for r in runs:
+            if r["trigger"] not in ("release","schedule"):continue
+            status["checks"].append(dict(at=r["at"],trigger=r["trigger"],total=r["total"],status=r["status"] if re.fullmatch(r"[a-z_]{1,24}",r["status"] or "") else "other"))
+            for s in r["steps"] or []:
+                if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}",s["step"] or ""):continue
+                if s["code"] not in ("DB_BUDGET","DB_REGRESSION",None):s["code"]="other"
+                s["at"]=r["at"]
+                status.setdefault("dbSteps",[]).append(s)
+    except Exception:status["checksUnavailable"]=True
+    return status
+
+cpu_previous={}
+cpu_clock=0
+cpu_supported=None
+def query_resources(snap):
+    global cpu_supported,cpu_previous,cpu_clock
+    if cpu_supported is None:
+        try:
+            cpu_supported=sql("""SELECT coalesce((SELECT to_json(n.nspname) FROM pg_extension e
+              JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_kcache'
+              AND n.nspname IN ('public','drako_monitor_stats')
+              AND current_setting('pg_stat_kcache.track',true) IN ('top','all')),'null'::json)""") or False
+        except Exception:cpu_supported=False
+    result=dict(cpuSource="unavailable",resourceAt=int(time.time()))
+    if not cpu_supported:return result
+    try:
+        values=sql(f"""SELECT coalesce(json_agg(json_build_array(queryid::text,userid,
+         exec_user_time*1000,exec_system_time*1000)),'[]') FROM {cpu_supported}.pg_stat_kcache()
+         WHERE top AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())""")
+        totals={}
+        current={(k,u):(user,sys) for k,u,user,sys in values}
+        for key,(user,system) in current.items():
+            if key not in cpu_previous:continue
+            x,y=cpu_previous[key]
+            if user<x or system<y:continue
+            t=totals.setdefault(key[0],[0,0])
+            t[0]+=user-x
+            t[1]+=system-y
+        if cpu_clock:
+            result.update(cpuSource="pg_stat_kcache",resourceFrom=cpu_clock,
+                cpuRows=[dict(id=k,user=round(x,4),system=round(y,4)) for k,(x,y) in totals.items() if x+y>0])
+        else:result["cpuSource"]="warming"
+        cpu_previous=current
+        cpu_clock=result["resourceAt"]
+    except Exception:result["cpuSource"]="unreadable"
+    return result
+
 meta_epoch=None
-def query_sample():
-    global meta_at,meta_epoch
-    snap=sql(queries_sql)
+last_query_at=0
+def shared_sample():
+    global size_at,size_bytes
+    # Read the privileged history through the same owner-dropping helper as the archive.
+    if not database or not (sudo or os.geteuid()==0) or not os.path.isfile("/usr/local/lib/drako-minute/.owned"):
+        return None
+    try:
+        import hashlib
+        tag=hashlib.sha256(json.dumps([options.get(k,"") for k in ("database","role","port")]).encode()).hexdigest()
+        stamp,snap,measured,size=json.loads(run(*sudo,"/usr/bin/python3","-I","-",tag,data=baseline_export,limit=2))
+        now=int(time.time())
+        if not (last_query_at<stamp<=now and now-stamp<65):return None
+        if type(size) is int and 0<=size<2**63 and type(measured) is int and size_at<measured<=now and now-measured<60:
+            size_at,size_bytes=measured,size
+        return stamp,snap
+    except Exception:return None
+
+def query_sample(shared):
+    global meta_at,meta_epoch,last_query_at
+    stamp,snap=shared if shared else (int(time.time()),stats_sql(queries_sql))
+    last_query_at=stamp
     items=sorted(snap["items"] or [],key=lambda x:-x[3])
     ids={x[0] for x in items[:5000]}
     if meta_epoch!=snap["epoch"]:
@@ -180,8 +312,9 @@ def query_sample():
     if (refresh and missing) or any(x[0] in missing for x in items[:200]):
         try:
             names={tuple(x) for x in sql(catalog_sql)}
-            texts=sql("""SELECT json_agg(json_build_array(queryid::text,left(query,65537))) FROM pg_stat_statements(true)
-             WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND queryid IS NOT NULL AND calls>0""")
+            targets=",".join(str(int(k)) for k in missing)
+            texts=stats_sql("""SELECT json_agg(json_build_array(queryid::text,left(query,65537))) FROM @STATS@.pg_stat_statements(true)
+             WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND queryid IS NOT NULL AND calls>0 AND queryid=ANY('{TARGETS}'::bigint[])""".replace("TARGETS",targets))
             for k,text in texts or []:
                 if k not in missing or k in query_meta or not text: continue
                 prefix=text[:2048].strip().lower()
@@ -190,7 +323,7 @@ def query_sample():
                 op=prefix.split(None,1)[0] if prefix else ""
                 if op not in "select insert update delete with copy vacuum analyze create alter drop begin commit rollback show set explain call merge truncate".split(): op=None
                 if "pg_database_size(" in text.lower() and "pg_stat_activity" in prefix: op="dbstats"
-                elif "pg_total_relation_size(" in prefix and "pg_stat_user_tables" in prefix: op="tablestats"
+                elif "pg_stat_user_tables" in prefix and ("pg_table_size(" in prefix or "pg_total_relation_size(" in prefix): op="tablestats"
                 elif "pg_stat_statements(" in prefix: op="querystats"
                 label,fn=None,None
                 for m in re.finditer(r"\b(?:from|join|into|update|copy|vacuum|analyze|select|call|truncate)\s+([a-z_][a-z_0-9$.]*)(\s*\()?",prefix):
@@ -210,9 +343,28 @@ def query_sample():
     for k,u,c,t,p,n,w in items:
         rows.append(dict(id=k,userid=u,calls=c,ms=t,avg=t/c,peak=p,rows=n,spill=w*snap["block"],**query_meta.get(k,{})))
     slow=[x for x in rows if x["avg"]>=100]
-    return dict(queries=rows[:5000],shapes=shapes,qEpoch=snap["epoch"],qcount=len(rows),slowN=len(slow),
+    return dict(**query_resources(snap),queryAt=stamp,sharedQuerySample=bool(shared),queries=rows[:5000],shapes=shapes,qEpoch=snap["epoch"],qcount=len(rows),slowN=len(slow),
                 slowMs=sum(x["ms"] for x in slow),calls=sum(x["calls"] for x in rows),
                 execMs=sum(x["ms"] for x in rows),qAge=time.time()-snap["epoch"])
+
+def local_disk_dir(path,root):
+    import stat
+    try:
+        info=os.lstat(path)
+        return stat.S_ISDIR(info.st_mode) and info.st_dev==root
+    except PermissionError:
+        # Docker's parent is normally private. Use the same existing read context
+        # as du, for these two fixed directory descriptors only.
+        if sudo and path=="/var/lib/docker/containers":
+            try:
+                pair=run(*sudo,"stat","-c","%d %f","--","/var/lib/docker",path,limit=.5).splitlines()
+                return len(pair)==2 and all(int(dev)==root and stat.S_ISDIR(int(mode,16))
+                                            for dev,mode in (line.split() for line in pair))
+            except (OSError,ValueError,subprocess.SubprocessError):
+                pass
+    except OSError:
+        pass
+    return False
 
 def disk_parts(groups):
     # Only fixed, local directories. Never follow links or scan the whole volume.
@@ -220,7 +372,7 @@ def disk_parts(groups):
     paths={}
     for key,items in groups.items():
         try:
-            local=[p for p in items if os.path.isdir(p) and not os.path.islink(p) and os.stat(p).st_dev==root]
+            local=[p for p in items if local_disk_dir(p,root)]
             if local:
                 paths[key]=local
         except OSError:
@@ -241,6 +393,8 @@ def disk_totals():
     sizes=disk_parts({"logBytes":["/var/log"],"cacheBytes":["/var/cache"],
                       "backupBytes":["/var/backups","/var/lib/pgbackrest"]})
     # Keep permission errors and slow temporary trees isolated from core totals.
+    sizes.update(disk_parts({"monitorBytes":["/var/lib/drako-minute"]}))
+    sizes.update(disk_parts({"containerBytes":["/var/lib/docker/containers"]}))
     sizes.update(disk_parts({"updateBytes":["/var/lib/apt/lists","/var/lib/snapd/snaps"]}))
     sizes.update(disk_parts({"tempBytes":["/tmp","/var/tmp"]}))
     return sizes
@@ -277,7 +431,7 @@ def processes():
             continue
     previous=current
     process_time=now
-    return {"processes":sorted(grouped.values(),key=lambda v:(v["cpu"] or 0,v["mem"]),reverse=True)[:12]}
+    return {"processes":list(grouped.values())}
 
 def docker_storage():
     if not shutil.which("docker"):
@@ -303,7 +457,7 @@ def disk_operations():
         return {}
     now=int(time.time())
     start=max(now-86400,operation_since-60)
-    pattern=r'COMMAND=/(usr/)?bin/(rm [^\n]{0,500}precheck-|(ba)?sh [^\n]{0,1500}precheck-|pgbackrest |docker ((system|builder|image|volume|container|buildx) prune|rmi |build |pull )|apt(-get)? |journalctl --vacuum)|msg="image created"|^Started drako-noble-upgrade-'
+    pattern=r'COMMAND=/(usr/)?bin/(rm [^\n]{0,500}precheck-|(ba)?sh [^\n]{0,1500}precheck-|pgbackrest |docker ((system|builder|image|volume|container|buildx) prune|rmi |build |pull )|apt(-get)? |journalctl --vacuum)|msg="image created"|^Started drako-noble-upgrade-|^(Starting|Started) (logrotate|systemd-tmpfiles-clean)\.service\b'
     try:
         lines=run(*sudo,"journalctl","--no-pager","--quiet","--since=@"+str(start),
                   "-n","250","--grep="+pattern,"--output-fields=MESSAGE,_COMM","-o","json",
@@ -324,6 +478,9 @@ def disk_operations():
             kind=5
         elif comm=="systemd" and re.match(r"Started drako-noble-upgrade-",msg):
             kind=6
+        elif comm=="systemd" and re.match(r"^(Starting|Started) (logrotate|systemd-tmpfiles-clean)\.service\b",msg):
+            unit=msg.split()[1]
+            kind={"logrotate.service":11,"systemd-tmpfiles-clean.service":12}.get(unit,0)
         elif comm=="sudo" and "COMMAND=" in msg:
             cmd=msg.split("COMMAND=",1)[1]
             if re.search(r"(?:^|[;&\s])(?:/usr/bin/|/bin/)?rm\s+[^;&|]*\s/var/lib/postgresql/precheck-[\w.-]+(?=['\s;]|$)",cmd):
@@ -372,21 +529,56 @@ def operation_sample():
         operation_thread.start()
     return result
 
+# A month of Docker logs takes several seconds of CPU to search, longer than a sample may wait.
+# Search it once per connection, at low priority and outside the sample path, then only what is new.
+image_since=0
+image_found=set()
+image_results=queue.Queue()
+image_thread=None
+image_due=0
 def image_events():
     # A creation event on this host, not an image build timestamp from a registry.
-    if not shutil.which("journalctl") or not shutil.which("docker"):
-        return {}
+    global image_since
+    now=int(time.time())
     try:
-        lines=run(*sudo,"journalctl","-u","docker.service","--since=-30days","-n","80",
-                  "--grep=image created","-o","json","--output-fields=MESSAGE","--no-pager",limit=1.5)
-        events=[]
-        for line in lines.splitlines():
-            entry=json.loads(line)
-            if 'msg="image created"' in entry.get("MESSAGE",""):
-                events.append({"utc":int(entry["__REALTIME_TIMESTAMP"])//1000000})
-        return {"imageEvents":events}
-    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
-        return {}
+        lines=run(*sudo,*(["nice","-n","19"] if shutil.which("nice") else []),
+                  "journalctl","-u","docker.service","--since=@"+str(max(now-30*86400,image_since-60)),"-n","80",
+                  "--grep=image created","-o","json","--output-fields=MESSAGE","--no-pager",limit=60)
+    except subprocess.CalledProcessError as err:
+        if err.returncode!=1 or err.stderr.strip():
+            return {}
+        lines="" # no matches
+    for line in lines.splitlines():
+        entry=json.loads(line)
+        msg=entry.get("MESSAGE")
+        if isinstance(msg,str) and 'msg="image created"' in msg:
+            image_found.add(int(entry["__REALTIME_TIMESTAMP"])//1000000)
+    image_since=now
+    recent=sorted(t for t in image_found if t>=now-30*86400)[-80:]
+    image_found.clear()
+    image_found.update(recent)
+    return {"imageEvents":[{"utc":t} for t in recent]}
+
+def read_images():
+    try:
+        image_results.put(image_events())
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        image_results.put({})
+
+def image_sample():
+    global image_thread,image_due
+    result={}
+    if not shutil.which("journalctl") or not shutil.which("docker"):
+        return result
+    if image_thread is None or not image_thread.is_alive():
+        if not image_results.empty():
+            result=image_results.get_nowait()
+        if time.monotonic()<image_due:
+            return result
+        image_due=time.monotonic()+120
+        image_thread=threading.Thread(target=read_images,daemon=True)
+        image_thread.start()
+    return result
 
 def services():
     fmt="{{.Name}} {{.Id}} {{.State.Status}} {{.RestartCount}}"
@@ -396,7 +588,7 @@ def services():
         for line in run(*sudo,"docker","inspect","--type=container","--format",fmt,*ids).splitlines():
             name,ident,status,restarts=line.split()
             base="/sys/fs/cgroup/system.slice/docker-"+ident+".scope/"
-            item=dict(name=name.lstrip("/"),status=status,restarts=int(restarts))
+            item=dict(name=name.lstrip("/"),status=status,restarts=int(restarts),log_id=ident)
             if status=="running":
                 try:
                     item["mem"]=int(read(base+"memory.current"))
@@ -548,9 +740,9 @@ def annotate_geo(rows,country_only=False):
                         row["dbip"]=1
                     if city.is_file() and place.location.latitude is not None and place.location.longitude is not None:
                         row.update(lat=round(place.location.latitude),lon=round(place.location.longitude),country=code)
-                    if country_only:
-                        row["country"]=code
-                    elif city.is_file():
+                    row["country"]=code
+                    if country_only:continue
+                    if city.is_file():
                         area=place.subdivisions.most_specific
                         parts=(place.city.name,area.iso_code or area.name,code)
                         row["region"]=", ".join(dict.fromkeys(x for x in parts if x))
@@ -701,7 +893,7 @@ def logins():
                 continue
     recent=accepted[-25:][::-1]
     annotate_logins(recent)
-    return dict(logins=recent,accepted=len(accepted),failed=failed,limited=len(lines)>5000)
+    return dict(loginAt=int(time.time()),logins=recent,accepted=len(accepted),failed=failed,limited=len(lines)>5000)
 
 def system():
     result={}
@@ -761,6 +953,31 @@ if os.getuid()==0:
     os.setgroups([])
     os.setgid(info.st_gid)
     os.setuid(info.st_uid)
+"""
+baseline_export=history_reader+r"""
+import gzip,io
+def read_one(file,q):
+    db=sqlite3.connect("file:"+base+"/"+file+".sqlite?mode=ro",uri=True,timeout=.3)
+    try:
+        db.execute("PRAGMA trusted_schema=off")
+        return db.execute(q,(sys.argv[1],)).fetchone()
+    finally:db.close()
+stamp,blob=read_one("queries","SELECT stamp,data FROM baseline WHERE id=1 AND tag=? AND length(data)<=4194304")
+with gzip.GzipFile(fileobj=io.BytesIO(blob)) as f:
+    body=f.read(8388609)
+    if len(body)>8388608:sys.exit(1)
+    snap=json.loads(body)
+if type(stamp)!=int or type(snap["epoch"]) not in (int,float) or type(snap["block"])!=int:sys.exit(1)
+seen=set()
+for r in snap["items"] or []:
+    if len(r)!=7 or type(r[0])!=str or str(int(r[0]))!=r[0] or not -(2**63)<=int(r[0])<2**63:sys.exit(1)
+    # PostgreSQL's JSON conversion may encode an OID as a decimal string.
+    if type(r[1]) not in (str,int) or str(int(r[1]))!=str(r[1]) or not 0<=int(r[1])<2**32:sys.exit(1)
+    key=(r[0],int(r[1]))
+    if key in seen or any(type(x) not in (float,int) for x in r[2:]):sys.exit(1)
+    seen.add(key)
+raw=json.loads(read_one("history","SELECT raw FROM samples WHERE tag=? ORDER BY t DESC LIMIT 1")[0])
+print(json.dumps([stamp,snap,raw.get("at",0),raw.get("dbSize")],allow_nan=False,separators=(",",":")))
 """
 minute_export=history_reader+r"""
 db=sqlite3.connect("file:"+base+"/history.sqlite?mode=ro",uri=True,timeout=1)
@@ -970,12 +1187,16 @@ def send_packet(packet):
     with output_lock:
         print(json.dumps(packet,separators=(",",":"),allow_nan=False),flush=True)
 
+def bench_check():
+    if dbstate!="ok":return "database",""
+    if os.geteuid()==0:return "root",""
+    folder=Path("/usr/lib/postgresql")/str(version//10000)/"bin"
+    missing=[x for x in ("initdb","pg_ctl","postgres","psql","pgbench") if not os.access(folder/x,os.X_OK)]
+    return ("tools",", ".join(missing)) if missing else ("",str(folder))
+
 def bench_tools():
-    folder = Path("/usr/lib/postgresql")/str(version//10000)/"bin"
-    if dbstate!="ok" or os.geteuid()==0 or not all(os.access(folder/x,os.X_OK) for x in
-            ("initdb","pg_ctl","postgres","psql","pgbench")):
-        return None
-    return str(folder)
+    reason,folder=bench_check()
+    return None if reason else folder
 
 def relay_benchmark(worker):
     terminal={"state":"failed"}
@@ -1002,6 +1223,13 @@ def benchmark(command):
         return
     match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?) (12|20|40|60|120)",command)
     if not match or sum(map(int,match.groups()[1:4]))!=100:
+        send_packet({"bench":{"state":"failed"}})
+        return
+    try:
+        if maintenance_busy() or release_session():
+            send_packet({"bench":{"state":"busy"}})
+            return
+    except (OSError,subprocess.SubprocessError):
         send_packet({"bench":{"state":"failed"}})
         return
     folder=bench_tools()
@@ -1033,13 +1261,229 @@ def benchmark(command):
     except Exception:
         send_packet({"bench":{"state":"failed"}})
 
-# Local desktop controls only. No shell, arbitrary arguments or log data in samples.
+# Fixed desktop operations. Monitor MCP exposes only filtered reads. No log messages in samples.
 ops_lock = threading.Lock()
 log_stop = None
+
+def os_info():
+    try:
+        fields=dict(line.split("=",1) for line in read("/etc/os-release").splitlines() if "=" in line)
+        return fields.get("PRETTY_NAME","Linux").strip('"')[:96],fields.get("ID","").strip('"')=="ubuntu"
+    except OSError:
+        return "Linux",False
+
+os_name,ubuntu=os_info()
+apt_available=bool(shutil.which("apt-get") and shutil.which("apt"))
+package_offer=None
+can_manage=bool(sudo or os.geteuid()==0)
+can_reboot=can_manage and bool(shutil.which("systemctl")) and Path("/run/systemd/system").is_dir()
+can_install=can_reboot and bool(shutil.which("systemd-run")) and apt_available
+reboot_key=os.urandom(16).hex()
+maintenance_unit="drako-monitor-apt.service"
+
+def maintenance_busy():
+    if not can_reboot:return False
+    state=run("systemctl","list-units","--no-legend","--no-pager","--plain",
+              "--state=activating,active,reloading,deactivating",maintenance_unit,limit=5)
+    return bool(state.strip())
+
+def package_locks():
+    # Inspect kernel locks, never delete or unlock APT files.
+    ids=set()
+    for path in ("/var/lib/dpkg/lock","/var/lib/dpkg/lock-frontend","/var/cache/apt/archives/lock","/var/lib/apt/lists/lock"):
+        try:info=os.stat(path)
+        except FileNotFoundError:continue
+        ids.add((os.major(info.st_dev),os.minor(info.st_dev),info.st_ino))
+    for line in read("/proc/locks").splitlines():
+        parts=line.split()
+        if len(parts)<6 or parts[1]=="->":continue
+        dev=parts[5].split(":")
+        if len(dev)==3 and (int(dev[0],16),int(dev[1],16),int(dev[2])) in ids:return True
+    return False
+
+def release_offer():
+    if not ubuntu or not shutil.which("do-release-upgrade"):return ""
+    try:
+        check=subprocess.run(["do-release-upgrade","-c"],stdin=subprocess.DEVNULL,
+            capture_output=True,text=True,errors="replace",env={**os.environ,"LC_ALL":"C"},timeout=30)
+        match=re.search(r"New release '([0-9]+\.[0-9]+(?:\.[0-9]+)?(?: LTS)?)' available",check.stdout)
+        if match:return match[1]
+        if "No new release found" in check.stdout:return "none"
+    except (OSError,subprocess.TimeoutExpired):
+        pass
+    return ""
+
+def package_candidates():
+    # Only installed package names and versions leave the server. Never return repository URLs.
+    listing=subprocess.run(["apt","list","--upgradable"],stdin=subprocess.DEVNULL,capture_output=True,
+        check=True,text=True,errors="replace",env={**os.environ,"LC_ALL":"C"},timeout=30)
+    rows=[]
+    for line in listing.stdout.splitlines():
+        if not line or line.startswith("Listing"):continue
+        m=re.fullmatch(r"([a-z0-9][a-z0-9+.-]*)/(\S+) (\S+) ([a-z0-9-]+) \[upgradable from: ([^] ]+)\]",line)
+        if not m:raise ValueError("APT listing")
+        name,suites,new,arch,old=m.groups()
+        if not re.fullmatch(r"[a-zA-Z0-9.+:~-]+",new):raise ValueError("APT version")
+        rows.append(dict(name=name if arch=="all" else name+":"+arch,current=old,candidate=new,
+                         security=any(x.endswith("-security") for x in suites.split(","))))
+    if len(rows)>4096:raise ValueError("Too many updates")
+    return sorted(rows,key=lambda x:(not x["security"],x["name"]))
+
+# Desktop-only release workflow. No command text or target version comes from the client.
+release_ticket=None
+release_name="drako-ubuntu-release"
+def release_session():
+    if not ubuntu:return ""
+    if shutil.which("tmux") and subprocess.run(["tmux","has-session","-t","="+release_name],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4).returncode==0:
+        return "tmux"
+    if shutil.which("screen"):
+        ls=subprocess.run(["screen","-ls"],stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=4)
+        if re.search(r"^\s*\d+\.drako-ubuntu-release\s",ls.stdout,re.M):return "screen"
+    return ""
+
+compat_script=None  # @COMPAT@
+def release_status():
+    def passes(*args):
+        try:
+            run(*args,limit=15)
+            return True
+        except (OSError,subprocess.SubprocessError):
+            return False
+    free=shutil.disk_usage("/").free
+    boot=shutil.disk_usage("/boot").free
+    var=shutil.disk_usage("/var").free
+    target=release_offer()
+    try:
+        inventory=json.loads(run("/usr/bin/python3","-I","-c",compat_script,target,limit=35))
+    except (OSError,ValueError,subprocess.SubprocessError):
+        inventory=dict(third=-1,compat=[],indexes={})
+    tools=shutil.which("tmux") or shutil.which("screen")
+    auth=can_manage and (not sudo or passes(*sudo,"-l","/usr/bin/do-release-upgrade"))
+    ssh=can_manage and passes(*sudo,"/usr/sbin/sshd","-t")
+    busy=maintenance_busy() or package_locks()
+    healthy=False
+    pending=held=-1
+    if can_manage and not busy:
+        try:
+            healthy=not run(*sudo,"dpkg","--audit",limit=15) and passes("apt-get","-s","check")
+            pending=len(package_candidates())
+            held=len(run("apt-mark","showhold",limit=15).splitlines())
+        except (OSError,ValueError,subprocess.SubprocessError):
+            healthy=False
+    reboot=Path("/run/reboot-required").exists()
+    space=free>=5*1024**3 and var>=3*1024**3 and boot>=300*1024**2
+    ready=bool(target not in ("","none") and tools and auth and ssh and not busy and
+               healthy and pending==0 and held==0 and not reboot and space)
+    return dict(**inventory,target=target,free=free,boot=boot,var=var,space=space,ssh=ssh,auth=auth,
+                tools=bool(tools),healthy=healthy,pending=pending,held=held,reboot=reboot,busy=busy,
+                backup=health_data.get("copyAt") if health_data.get("repoStatus")==0 else None,ready=ready)
+
+# Wait for a human at the attached terminal. Never feed answers to Ubuntu's installer.
+release_console=r"""
+import os,sys,time,subprocess,re
+target=sys.argv[1]
+start=time.monotonic()
+print("Ubuntu -> "+target+" | SSH and services may stop. Review the installer before proceeding.")
+if input("Type "+target+" to start, or press Enter to cancel: ").strip()!=target:
+    sys.exit(0)
+offer=subprocess.run(["/usr/bin/do-release-upgrade","-c"],capture_output=True,text=True,
+                     env={**os.environ,"LC_ALL":"C"},timeout=45)
+if time.monotonic()-start>300 or ("New release '"+target+"' available") not in offer.stdout or os.path.exists("/run/reboot-required"):
+    input("Release check expired or changed. Press Enter to close.")
+    sys.exit(1)
+code=subprocess.call(sys.argv[2:])
+input("Ubuntu installer exit code: "+str(code)+". Press Enter to close.")
+"""
+
+def release_request(arg):
+    global release_ticket,package_offer
+    if not ubuntu or not apt_available:return dict(error="unavailable")
+    if bench_proc is not None and bench_proc.poll() is None:return dict(error="busy")
+    active=release_session()
+    if active:return dict(session=active)
+    if arg=="audit":return release_status()
+    ticket=release_ticket
+    release_ticket=None
+    if arg!="check":
+        if not ticket or arg!="start:"+ticket[0] or time.monotonic()-ticket[1]>300:return dict(error="expired")
+        if maintenance_busy() or package_locks():return dict(error="maintenance")
+        # Refresh metadata only after consent. Pending packages invalidate the confirmation.
+        run(*sudo,"apt-get","-o","Acquire::Retries=0","--error-on=any","update",limit=120)
+    report=release_status()
+    if arg=="check":
+        if report["ready"]:
+            report["ticket"]=os.urandom(16).hex()
+            release_ticket=(report["ticket"],time.monotonic(),report["target"])
+        return report
+    if not report["ready"] or report["target"]!=ticket[2]:return dict(error="expired")
+    package_offer=None
+    engine="tmux" if shutil.which("tmux") else "screen"
+    launcher=["tmux","new-session","-d","-s",release_name] if engine=="tmux" else ["screen","-dmS",release_name]
+    run(*launcher,"/usr/bin/python3","-I","-c",release_console,ticket[2],*sudo,"/usr/bin/do-release-upgrade",limit=10)
+    return dict(session=engine)
+
+def package_request(arg):
+    global package_offer,health_data,reboot_key
+    if bench_proc is not None and bench_proc.poll() is None:return dict(error="busy")
+    if arg.startswith("reboot:"):
+        if not can_reboot or arg!="reboot:"+reboot_key:return dict(error="expired")
+        if maintenance_busy() or package_locks():return dict(error="maintenance")
+        reboot_key=os.urandom(16).hex()
+        run(*sudo,"systemctl","--no-block","reboot",limit=15)
+        return dict(ok=True)
+    if not apt_available or not can_manage:return dict(error="unavailable")
+    if maintenance_busy():return dict(error="maintenance")
+    apt=[*sudo,"apt-get","-o","Acquire::Retries=0","-o","Acquire::http::Timeout=15","-o","Acquire::https::Timeout=15"]
+    if arg=="check":
+        package_offer=None
+        run(*apt,"--error-on=any","update",limit=120)
+        rows=package_candidates()
+        release=release_offer()
+        key=os.urandom(12).hex()
+        package_offer=(key,time.monotonic(),rows)
+        health_data={**health_data,"updates":len(rows),"securityUpdates":sum(x["security"] for x in rows)}
+        return dict(items=rows,key=key,release=release,ok=True)
+    install=arg.startswith("install:")
+    if install:arg=arg[len("install:"):]
+    match=re.fullmatch(r"([a-f0-9]{24}):(security|all|[0-9]{1,4})",arg)
+    if not match or not package_offer:return dict(error="expired")
+    key,stamp,rows=package_offer
+    if match[1]!=key or time.monotonic()-stamp>900 or package_candidates()!=rows:return dict(error="expired")
+    choice=match[2]
+    selected=[r for i,r in enumerate(rows) if choice=="all" or choice==str(i) or (choice=="security" and r["security"])]
+    if not selected:return dict(error="expired")
+    targets=[x["name"]+"="+x["candidate"] for x in selected]
+    if install:
+        if not can_install:return dict(error="unavailable")
+        if package_locks():return dict(error="maintenance")
+        package_offer=None
+        # A transient system service keeps dpkg alive even if SSH is restarted.
+        # Keep existing local configuration. Never force removals, held packages or downgrades.
+        command=[*sudo,"systemd-run","--quiet","--wait","--collect","--unit="+maintenance_unit,
+                 "--property=Type=exec","--setenv=DEBIAN_FRONTEND=noninteractive",
+                 "/usr/bin/apt-get","-o","Dpkg::Options::=--force-confold",
+                 "--only-upgrade","--no-remove","-y","install",*targets]
+        try:
+            run(*command,limit=3600)
+            remaining=package_candidates()
+            health_data={**health_data,"updates":len(remaining),"securityUpdates":sum(x["security"] for x in remaining),
+                         "reboot":int(Path("/run/reboot-required").exists())}
+            return dict(ok=True,count=len(targets),reboot=health_data["reboot"],remaining=len(remaining),
+                        security=health_data["securityUpdates"])
+        except (OSError,subprocess.SubprocessError,ValueError):
+            return dict(error="verify")
+    run(*apt,"--download-only","--only-upgrade","--no-remove","-y","install",*targets,limit=300)
+    return dict(ok=True,count=len(targets))
 
 def desktop_request(command):
     try:
         action,arg=command.split()
+        if action=="updates" and arg=="list" and apt_available:return dict(items=package_candidates())
+        if action=="release":return release_request(arg)
+        if action=="packages":
+            if release_session():return dict(error="maintenance")
+            return package_request(arg)
         if action in ("journal","journal-services","journal-errors","journal-warnings","journal-warnings-services") and arg in ("1","24","168"):
             flags=[r"--grep=^(?!\[UFW (?:BLOCK|REJECT)\])"] if action.endswith("-services") else []
             priority="err" if action=="journal-errors" else "warning..warning" if "warnings" in action else "warning"
@@ -1065,6 +1509,40 @@ def desktop_request(command):
                 rows.append(dict(at=when,level=level,source=str(source)[:100],
                     text=msg[:2048]+("…" if len(msg)>2048 else "")))
             return dict(items=rows)
+        if action=="log-snapshot" and re.fullmatch(r"[a-f0-9]{64}(?::[0-9]{10}:[0-9]{10})?",arg):
+            cid,*bounds=arg.split(":")
+            flags=[]
+            cap=100
+            if bounds:
+                a,b=map(int,bounds)
+                if not time.time()-604810<=a<b<=time.time()+60 or b-a>86400:return dict(error="range")
+                flags=["--since",bounds[0],"--until",bounds[1]]
+                cap=1000
+            import selectors
+            # Bound both the raw stream and time spent on this read, independent of follow mode.
+            with subprocess.Popen([*sudo,"docker","logs","--timestamps",*flags,"--tail",str(cap+1),cid],
+                    stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,cwd="/tmp") as proc:
+                deadline=time.monotonic()+6
+                data=bytearray()
+                try:
+                    with selectors.DefaultSelector() as events:
+                        events.register(proc.stdout,selectors.EVENT_READ)
+                        while True:
+                            remaining=deadline-time.monotonic()
+                            if remaining<=0 or not events.select(remaining):return dict(error="timeout")
+                            chunk=os.read(proc.stdout.fileno(),16384)
+                            if not chunk:break
+                            data.extend(chunk)
+                            if len(data)>4194304:return dict(error="oversize")
+                    if proc.wait(timeout=max(.1,deadline-time.monotonic())):return dict(error="failed")
+                finally:
+                    if proc.poll() is None:proc.kill()
+            rows=[]
+            lines=data.decode("utf8","replace").splitlines()
+            for line in lines[-cap:]:
+                match=re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{1,9}Z) (.*)",line)
+                if match:rows.append(dict(utc=match[1],text=match[2][:2048]))
+            return dict(items=rows,limited=len(lines)>cap or len(rows)<min(len(lines),cap))
         if action=="containers" and arg=="all":
             rows=[]
             for line in run(*sudo,"docker","ps","-a","--no-trunc","--format","{{.ID}}|{{.Names}}|{{.State}}|{{.Image}}|{{.Status}}",limit=10).splitlines():
@@ -1154,12 +1632,17 @@ while True:
         benchmark(request)
         continue
     now=time.monotonic()
-    data={"benchReady":bool(bench_tools()),"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
+    reason,detail=bench_check()
+    data={"benchReady":not reason,"benchReason":reason,"missingTools":detail if reason=="tools" else "",
+          "canInstall":can_install,"rebootKey":reboot_key if can_reboot else "",
+          "osName":os_name,"aptAvailable":apt_available,"ubuntu":ubuntu,"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
-    for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",lambda:sql(main_sql),0),
-                       ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_events,120),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",query_sample,60)]:
-        if key in ("db","queries","tables","indexes") and dbstate!="ok":
+    durations={}
+    shared=shared_sample() if dbstate=="ok" and ("queries" not in cache or now-cache["queries"][0]>=60) else None
+    for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",database_sample,0),
+                       ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_sample,0),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
+                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:query_sample(shared),60),("audit",audit_sample,120)]:
+        if key in ("db","queries","tables","indexes","audit") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):
             continue
@@ -1167,10 +1650,14 @@ while True:
             continue
         try:
             if not ttl or key not in cache or now-cache[key][0]>=ttl:
+                began=time.monotonic()
+                if key=="host":
+                    data["diskUtc"]=int(time.time())
                 cache[key]=(now,fn())
+                durations[key]=round(1000*(time.monotonic()-began),2)
             elif key in ("tables","queries"):
                 data["reuseTables" if key=="tables" else "reuseQueries"]=True
-                data.update({k:v for k,v in cache[key][1].items() if k!=key and k!="shapes"})
+                data.update({k:v for k,v in cache[key][1].items() if k!=key and k not in ("shapes","cpuRows")})
                 continue
             data.update(cache[key][1])
         except Exception as e:
@@ -1178,6 +1665,7 @@ while True:
     if dbstate=="ok":
         try:data.update(archived_queries())
         except Exception:pass # older installations only have host history
+    data["collectorMs"]=durations
     data["errors"]=errors
     data["took"]=round((time.monotonic()-now)*1000)
     send_packet(data)

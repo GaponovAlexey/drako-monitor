@@ -40,6 +40,7 @@ static class Stats {
         var dt=diff("time");
         d["dt"]=dt;
         d["timestamp"]=DateTime.UtcNow;
+        if(n("diskUtc")>0)d["diskOffset"]=n("diskUtc")-new DateTimeOffset((DateTime)d["timestamp"]).ToUnixTimeSeconds();
         d["busyRam"]=n("ram")-n("avail");
         d["ramPct"]=Pct(n("busyRam"),n("ram"));
         d["diskPct"]=Pct(n("diskUsed"),n("disk"));
@@ -76,8 +77,17 @@ sealed class Feed {
     bool busy;
     string options;
     const string Lost="SSH disconnected. Check the address, port and sign-in method.";
-    volatile string fail;
-    volatile bool blocked;
+    // Diagnostics belong to one SSH process. A late stderr line must never
+    // change the retry decision for another connection.
+    sealed class Attempt {
+        internal volatile string Failure=Lost;
+        internal volatile bool Blocked;
+        internal bool Ready;
+        internal readonly TaskCompletionSource<bool> Exited=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> ErrorsEnded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    Attempt attempt;
+    const string BadSample="Cannot read metrics. Please reconnect.";
     public bool MayRetry {get;private set;}
     const string Timeout="Server not responding. Check your network and reconnect.";
     internal static string Reason(string line){
@@ -111,7 +121,9 @@ sealed class Feed {
     }
     public void Start(Profile profile){
         if(Live||Stopping)return;
-        fail=Lost;blocked=false;MayRetry=false;
+        var current=attempt=new Attempt();
+        outgoing=Task.CompletedTask;
+        MayRetry=false;
         var p=new Process();
         try{
             p.StartInfo=profile.Command();
@@ -121,28 +133,31 @@ sealed class Feed {
             si.StandardOutputEncoding=si.StandardErrorEncoding=new UTF8Encoding(false);
         }catch(Exception ex){p.Dispose();report(ex.Message);return;}
         proc=p;
+        p.Exited+=(s,e)=>{
+            current.Exited.TrySetResult(true);
+            Dispatch(p,()=>Stop(Lost));
+        };
         p.OutputDataReceived+=(s,e)=>Dispatch(p,()=>OnLine(e.Data));
         p.ErrorDataReceived+=(s,e)=>{
-            if(e.Data==null||blocked)return;
+            if(e.Data==null){current.ErrorsEnded.TrySetResult(true);return;}
+            if(current.Blocked)return;
             var line=e.Data.ToLowerInvariant();
             var reason=Reason(line);
             if(reason==null)return;
-            if(!new[]{"could not resolve","name or service not known","connection refused","timed out","timeout","no route","network is unreachable"}.Any(line.Contains))blocked=true;
-            fail=reason;
+            if(!new[]{"could not resolve","name or service not known","connection refused","timed out","timeout","no route","network is unreachable"}.Any(line.Contains))current.Blocked=true;
+            current.Failure=reason;
         };
         try {
-            p.Start(); p.BeginErrorReadLine();p.BeginOutputReadLine();
+            p.Start(); p.BeginErrorReadLine();p.BeginOutputReadLine();p.EnableRaisingEvents=true;
             using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("collect.py"))){
                 options=profile.CollectorOptions();
                 using var common=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("counters.py"));
                 using var bench=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bench.py"));
+                using var compat=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("compat.py"));
                 var counters=common.ReadToEnd();
                 var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters);
-                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("\r","");
-                Task.Run(()=>{
-                    try{Write(p,"exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");}
-                    catch{Dispatch(p,()=>Stop(Lost));}
-                });
+                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("None  # @COMPAT@",new JavaScriptSerializer().Serialize(compat.ReadToEnd())).Replace("\r","");
+                SendCommand("exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");
             }
             busy=true; started=DateTime.UtcNow;timer.Start();
         }catch{ Stop(Tr("Cannot start SSH. Check your SSH client and settings.")); }
@@ -207,10 +222,10 @@ sealed class Feed {
     void OnLine(string line){
         if(line==null){Stop(Lost);return;}
         if(line=="CONFIG" && options!=null){
-            try{Write(proc,options+"\n");options=null;}catch{Stop(Lost);}
+            SendCommand(options+"\n");options=null;
             return;
         }
-        if(line=="READY"){busy=false;timer.Stop();Request();if(Live)timer.Start();return;}
+        if(line=="READY"){attempt.Ready=true;busy=false;timer.Stop();Request();if(Live)timer.Start();return;}
         if(!line.StartsWith("{"))return;
         try{
             var data=new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<Row>(line);
@@ -237,7 +252,7 @@ sealed class Feed {
             busy=false;
             if(!data.ContainsKey("time"))throw new FormatException();
             receive(data);
-        }catch{Stop(Tr("Cannot read metrics. Please reconnect."));}
+        }catch{Stop(BadSample);}
     }
     public void Stop(string message=null){
         if(Stopping)return;
@@ -247,23 +262,26 @@ sealed class Feed {
         var p=proc;proc=null;busy=testing=false;
         if(p==null){if(message!=null)report(message);return;}
         Stopping=true;
-        try{p.StandardInput.BaseStream.Close();}catch{}
-        Closed=Task.Run(()=>{
-            bool done=false;
+        var current=attempt;
+        // Closing a pipe while a write is blocked must not stall the dispatcher.
+        _=Task.Run(()=>{try{p.StandardInput.BaseStream.Close();}catch{}});
+        Closed=Task.Run(async ()=>{
             try{
-                done=p.WaitForExit(5000);
-                if(!done){p.Kill();done=p.WaitForExit(2000);}
-            }catch(InvalidOperationException){done=true;}catch{}
-            if(done){
-                // Wait for redirected error output before choosing a message.
-                try{p.WaitForExit();}catch(InvalidOperationException){}
-                p.Dispose();
-            }
-            if(!ui.HasShutdownStarted)ui.BeginInvoke(new Action(()=>{
-                Stopping=!done;
-                if(!done){report(Tr("Waiting for SSH to close before another sign-in."));return;}
-                MayRetry=!blocked&&(message==Lost||message==Timeout);
-                if(message!=null)report(message==Lost?Tr(fail):message==Timeout?Tr(Timeout):message);
+                if(!p.WaitForExit(5000)){
+                    try{p.Kill();}catch(System.ComponentModel.Win32Exception){}
+                    // No second login while the old process is still alive.
+                    if(!p.WaitForExit(2000))await current.Exited.Task.ConfigureAwait(false);
+                }
+                // WSL descendants can keep a redirected pipe open after wsl.exe exits.
+                if(!current.Ready&&message==Lost)
+                    await Task.WhenAny(current.ErrorsEnded.Task,Task.Delay(750)).ConfigureAwait(false);
+            }catch(InvalidOperationException){}
+            finally{p.Dispose();}
+            if(!ui.HasShutdownStarted)_=ui.BeginInvoke(new Action(()=>{
+                Stopping=false;
+                bool transient=current.Ready||!current.Blocked;
+                MayRetry=transient&&(message==Lost||message==Timeout||message==BadSample);
+                if(message!=null)report(message==Lost?Tr(current.Ready?Lost:current.Failure):Tr(message));
             }));
         });
     }

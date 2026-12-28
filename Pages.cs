@@ -58,10 +58,15 @@ partial class MonitorWindow {
     Border Connections()=>Plot(Tr("Database connections"),"clients",Tr("Total"),Violet,Count,"active",Tr("Active"),Teal);
     Border Transactions()=>Plot(Tr("Transactions"),"commitsRate",Tr("Commits"),Blue,Rate,"rollsRate",Tr("Rollbacks"),Amber);
     Border Memory()=>Plot(Tr("Memory"),"ramPct",Tr("Used")+"  "+B("busyRam")+" "+Tr("of")+" "+B("ram")+"  ·",Violet,Percent,cap:100);
-    static readonly string[] operationLabels={"","Temporary PostgreSQL copy removal","PostgreSQL test restore","PostgreSQL restore","Docker cleanup","Docker image creation","System update","Package cleanup","Log cleanup","Docker build or pull","PostgreSQL backup"};
-    static bool FitsDiskChange(int kind,double delta){
-        return delta<0?(kind==1||kind==4||kind==7||kind==8):
-               delta>0&&(kind==2||kind==3||kind==5||kind==6||kind==9||kind==10);
+    static readonly string[] operationLabels={"","Temporary PostgreSQL copy removal","PostgreSQL test restore","PostgreSQL restore","Docker cleanup","Docker image creation","System update","Package cleanup","Log cleanup","Docker build or pull","PostgreSQL backup","Disk.rotate","Disk.cleanup"};
+    static readonly (string Label,string Key)[] diskCategories={
+        ("System logs","logBytes"),("System cache","cacheBytes"),("Local backups","backupBytes"),
+        ("Temp folders","tempBytes"),("System packages","updateBytes"),
+        ("Disk.monitor","monitorBytes"),("Disk.containers","containerBytes")
+    };
+    static DateTime DiskTime(Row row){
+        double offset=row.N("diskOffset");
+        return Math.Abs(offset)<86400?Stamp(row).AddSeconds(offset):Stamp(row);
     }
     DateTime? selectedChange;
     void DescribeChange(StackPanel panel,List<Row> rows,int i,int jump){
@@ -74,9 +79,10 @@ partial class MonitorWindow {
             panel.Children.Add(WrapText(Tr("Select a point on the disk chart."),14));
             return;
         }
-        var prev=rows[i-1];var next=rows[i];
-        var time=((DateTime)next["timestamp"]).ToLocalTime();
-        var then=((DateTime)prev["timestamp"]).ToLocalTime();
+        var next=rows[i];
+        var prev=next.TryGetValue("diskPrevious",out var prior)?(Row)prior:rows[i-1];
+        var time=DiskTime(next).ToLocalTime();
+        var then=DiskTime(prev).ToLocalTime();
         if(next.ContainsKey("compact")?next.ContainsKey("gap"):History.Break(prev,next)){
             panel.Children.Add(WrapText(Tr("No sample"),14));return;
         }
@@ -87,32 +93,22 @@ partial class MonitorWindow {
         var header=Pair(T(then.ToString("dd.MM  HH:mm:ss")+"  →  "+time.ToString("HH:mm:ss"),13,Muted),
             T(total==0?SignedSize(total):string.Format(Tr(total>0?"Used {0} more":"Freed {0}"),Size(Math.Abs(total))),14,Teal,true));
         header.Margin=new Thickness(0,5,0,4);panel.Children.Add(header);
-        var parts=new[]{
-            ("PostgreSQL","dbSize"),("System logs","logBytes"),("System cache","cacheBytes"),
-            ("Local backups","backupBytes"),("Temp folders","tempBytes"),("System packages","updateBytes")
-        }.Select(p=>new {Label=Tr(p.Item1),Before=prev.N(p.Item2),After=next.N(p.Item2)})
-         .Select(p=>new {p.Label,p.Before,p.After,Diff=p.After-p.Before})
-         .OrderByDescending(p=>Math.Abs(p.Diff)).ToArray();
+        var parts=diskCategories.Select(p=>new {Label=Tr(p.Label),Before=prev.N(p.Key),After=next.N(p.Key)})
+            .Select(p=>new {p.Label,p.Before,p.After,Diff=p.After-p.Before})
+            .OrderByDescending(p=>Math.Abs(p.Diff)).ToArray();
         var known=parts.Where(p=>!double.IsNaN(p.Diff)).ToArray();
-        var lead=known.FirstOrDefault(p=>p.Diff*total>0);
-        double residual=total-known.Sum(p=>p.Diff);
-        // Concurrent counters may overlap or live on other volumes. Never infer a process.
-        var image=total>=32*1048576?cache?.NearbyImage(time):null;
-        string summary;
-        if(total==0)summary=Tr("Used space stayed the same.");
-        else if(lead!=null&&Math.Abs(residual)<=Math.Abs(total)*.5){
-            summary=string.Format(Tr("Largest matching change in {0} ({1})."),lead.Label,SignedSize(lead.Diff));
-            if(residual!=0)summary+=" "+string.Format(Tr("Unexplained difference {0}."),SignedSize(residual));
-        }else if(image.HasValue)
-            summary=string.Format(Tr("Docker created an image at {0}. The build may explain the increase."),image.Value.ToString("HH:mm:ss"));
-        else summary=Tr("No measured category explains most of this change.");
-        var matches=cache?.Operations((DateTime)prev["timestamp"],(DateTime)next["timestamp"])
-            .Where(e=>FitsDiskChange(e.Kind,total)).ToList();
-        if(matches!=null&&matches.Count>0){
-            string clues=string.Join(" · ",matches.GroupBy(e=>e.Kind).Take(3)
-                .Select(g=>g.First().Time.ToString("HH:mm:ss")+"  "+Tr(operationLabels[g.Key])));
-            var message=string.Format(Tr("Possible cause based on time: {0}."),clues);
-            summary=lead!=null&&Math.Abs(residual)<=Math.Abs(total)*.5?message+" "+summary:message;
+        double measured=known.Sum(p=>p.Diff),residual=total-measured;
+        string summary=known.Length==0?Tr("No sample"):
+            string.Format(Tr("Disk.balance"),SignedSize(measured),SignedSize(residual));
+        // Journal entries document activity, not the success or disk impact of a command.
+        var from=DiskTime(prev);var to=DiskTime(next);
+        var matches=cache?.Operations(from,to).ToList();
+        if(matches!=null){
+            var image=cache.IntervalImage(from,to);
+            if(image.HasValue&&!matches.Any(e=>e.Kind==5))matches.Add((image.Value,5));
+            if(matches.Count>0)summary+="  "+Tr("Disk.concurrent")+"  "+string.Join(" · ",
+                matches.OrderBy(e=>e.Time).GroupBy(e=>e.Kind).Select(g=>g.First().Time.ToString("HH:mm:ss")+"  "+
+                    Tr(operationLabels[g.Key])+(g.Count()>1?" ×"+g.Count():"")));
         }
         int end=i;
         while(end+1<rows.Count){
@@ -129,11 +125,15 @@ partial class MonitorWindow {
         }
         var note=WrapText(summary,13,Ink,true);
         note.Margin=new Thickness(0,0,0,5);panel.Children.Add(note);
-        foreach(var part in known){
+        foreach(var part in known.Where(p=>p.Diff!=0)){
             var line=Pair(T(part.Label,13,Muted),T(SignedSize(part.Diff),13,part.Diff<0?Teal:Ink,true));
             line.ToolTip=SpaceValue(part.Before)+"  →  "+SpaceValue(part.After);
             line.Margin=new Thickness(0,1,0,1);panel.Children.Add(line);
         }
+        // Database size is cached for a minute and can span other volumes.
+        double dbDelta=next.N("dbSize")-prev.N("dbSize");
+        if(!double.IsNaN(dbDelta)&&dbDelta!=0)
+            panel.Children.Add(Pair(T(Tr("Disk.db"),12,Muted),T(SignedSize(dbDelta),12,Violet,true)));
         if(known.Length<parts.Length){
             var missing=parts.Where(p=>double.IsNaN(p.Diff)).Select(p=>p.Label);
             var hint=WrapText(string.Format(Tr("Not measured — {0}."),string.Join(", ",missing)),12);
@@ -150,7 +150,7 @@ partial class MonitorWindow {
         return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
-            Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));
+            Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))),PackagePanel());
     }
     UIElement Server()=>Stack(Capacity(),ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),
             double.IsNaN(N("dbSize"))?Plot(Tr("Disk operations"),"opsRate",Tr("Total"),Violet,Rate):Growth()),
@@ -164,9 +164,40 @@ partial class MonitorWindow {
         Tr("Received"),B("rx"),Tr("Sent"),B("tx"),Tr("Dropped packets"),V("drops")),
         Facts(Tr("System disk"),Tr("Total"),B("disk"),Tr("System reserve"),Size(Math.Max(0,N("disk")-N("diskUsed")-N("diskFree"))),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree"),Tr("Utilization"),Percent(N("ioBusy")),
         Tr("Operations"),Rate(N("opsRate")),Tr("Written"),B("wr"))),
-        Table(Tr("Processes"),Tr("Processes are grouped by name. CPU is per core. Memory shows the largest process in each group."),
-        new[]{"Process","Count","CPU","Memory"},new double[]{3,1,1.2,1.3},
-        d.Rows("processes").Select(x=>new[]{x.S("name"),x.S("count"),Percent(x.N("cpu")),Size(x.N("mem"))})));
+        ProcessTable(),PackagePanel());
+    int processSort=2,processPage;
+    bool processDescending=true;
+    UIElement ProcessTable(){
+        const int size=12;
+        var host=new Border();
+        var rows=d.Rows("processes").ToArray();
+        var keys=new[]{"name","count","cpu","mem"};
+        void Render(){
+            string key=keys[processSort];
+            var ordered=processSort==0
+                ?(processDescending?rows.OrderByDescending(r=>r.S(key),StringComparer.OrdinalIgnoreCase):
+                    rows.OrderBy(r=>r.S(key),StringComparer.OrdinalIgnoreCase))
+                :rows.OrderBy(r=>double.IsNaN(r.N(key))).ThenBy(r=>r.N(key)*(processDescending?-1:1));
+            var list=ordered.ThenByDescending(r=>r.N("mem")).ThenBy(r=>r.S("name"),StringComparer.Ordinal).ToArray();
+            int last=Math.Max(0,(list.Length-1)/size);
+            processPage=Math.Max(0,Math.Min(last,processPage));
+            int start=processPage*size;
+            var prev=Btn("‹",()=>{processPage--;Render();});
+            var next=Btn("›",()=>{processPage++;Render();});
+            prev.IsEnabled=processPage>0;next.IsEnabled=processPage<last;
+            System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Previous page"));
+            System.Windows.Automation.AutomationProperties.SetName(next,Tr("Next page"));
+            var range=T("   "+(start+1)+"–"+Math.Min(start+size,list.Length)+" / "+list.Length+"   ",13,Muted,true);
+            host.Child=Table(Tr("Processes"),Tr("Processes are grouped by name. CPU is per core. Memory shows the largest process in each group."),
+                new[]{"Process","Count","CPU","Memory"},new double[]{3,1,1.2,1.3},
+                list.Skip(start).Take(size).Select(x=>new[]{x.S("name"),x.S("count"),Percent(x.N("cpu")),Size(x.N("mem"))}),
+                tools:last>0?Line(prev,range,next):null,sort:i=>{
+                    processDescending=i==processSort?!processDescending:i!=0;
+                    processPage=0;processSort=i;Render();
+                },sorted:processSort,descending:processDescending);
+        }
+        Render();return host;
+    }
     UIElement Database()=>Stack(Columns(4,
         Metric(Tr("Database size"),B("dbSize"),V("tablesN")+( " "+Tr("tables")),Blue),
         Metric(Tr("PostgreSQL cache"),Percent(N("cache")),Tr("Since statistics reset"),Teal),
@@ -183,7 +214,7 @@ partial class MonitorWindow {
         Tr("Checkpoints"),V("checkpoints"),Tr("Requested"),V("forced"),Tr("Vacuum workers"),V("vacuum"),Tr("Lock waits"),V("locks"),Tr("Replicas"),V("replicas"))));
     UIElement CacheDetails(){
         var items=Stack(Columns(2,
-            Plot(Tr("Cache hits"),"intervalCache",Tr("PostgreSQL cache"),Teal,Percent,cap:100),
+            Plot(Tr("Cache hits"),"intervalCache",Tr("PostgreSQL cache"),Teal,n=>Num(n," %","0.###"),cap:100),
             Plot(Tr("Block reads"),"hitsRate",Tr("Cached blocks"),Teal,Rate,"readsRate",Tr("Blocks read"),Amber)));
         bool sessions=!double.IsNaN(N("authChecks"));
         items.Children.Insert(0,Columns(3,
@@ -338,6 +369,7 @@ partial class MonitorWindow {
             Metric(Tr("Live rows"),V("live"),Tr("PostgreSQL estimate"),Teal),Metric(Tr("Dead tuples"),V("dead"),Tr("Awaiting vacuum"),Violet)),
             toolbar,results,IndexPanel());
     }
+    static bool SlowQuery(Row row)=>row.N("avg")>=100;
     enum QueryFilter { All, Slow, Temp, Stats, Top }
     QueryFilter queryFilter;
     const int TotalTimeColumn=4,TempWritesColumn=7;
@@ -426,13 +458,14 @@ partial class MonitorWindow {
         return panel;
     }
     UIElement Queries(){
-        if(comparingQueries)return PeriodView();
+
         bool limited=queryRange!=Profile.AllTime;
         if(limited&&querySummary==null){
             RefreshQueryRange();
             return Card(T(Tr("Queries")+" …",15,Muted));
         }
         Row summary=limited?querySummary:d;
+        var comparison=InlineComparison();
         var records=summary.Rows("queries").ToList();
         string Key(Row row)=>row.S("userid")+"/"+row.S("id");
         var fields=new[]{"op","calls","avg","peak","ms","share","rows","spill"};
@@ -468,7 +501,7 @@ partial class MonitorWindow {
                 void Pick(Row row){if(row!=null&&!picks.Contains(row)&&picks.Count<5)picks.Add(row);}
                 var ranked=scope.OrderByDescending(x=>x.N("ms")).ToArray();
                 Pick(ranked.FirstOrDefault());
-                Pick(scope.Where(x=>x.N("avg")>=100).OrderByDescending(x=>x.N("avg")).FirstOrDefault());
+                Pick(scope.Where(SlowQuery).OrderByDescending(x=>x.N("avg")).FirstOrDefault());
                 Pick(scope.Where(x=>x.N("spill")>0).OrderByDescending(x=>x.N("spill")).FirstOrDefault());
                 foreach(var row in ranked.Take(5))Pick(row);
                 foreach(var r in picks){
@@ -476,7 +509,7 @@ partial class MonitorWindow {
                     if(!long.TryParse(id,out _))continue;
                     var reasons=new List<string>();
                     if(ranked.Take(3).Contains(r))reasons.Add("top total time");
-                    if(r.N("avg")>=100)reasons.Add("mean >=100 ms");
+                    if(SlowQuery(r))reasons.Add("mean >=100 ms");
                     if(r.N("spill")>0)reasons.Add("temp writes");
                     if(reasons.Count==0)reasons.Add("top 5 total time");
                     buf.AppendLine("ID "+id+" | "+(single?"selected":string.Join(", ",reasons))+" | monitor="+ownQueries.Contains(id));
@@ -493,9 +526,10 @@ partial class MonitorWindow {
         bool Statistics(Row r)=>r.S("monitor")=="True"||ownQueries.Contains(r.S("id"));
         var leaders=records.Where(r=>r.N("ms")>0).OrderByDescending(r=>r.N("ms")).ThenBy(Key,StringComparer.Ordinal).Take(3).ToArray();
         double leaderShare=Pct(leaders.Sum(r=>r.N("ms")),summary.N("execMs"));
+        var chips=new Dictionary<QueryFilter,Button>();
         bool Match(Row r){
             switch(queryFilter){
-                case QueryFilter.Slow:return r.N("avg")>=100;
+                case QueryFilter.Slow:return SlowQuery(r);
                 case QueryFilter.Temp:return r.N("spill")>0;
                 case QueryFilter.Stats:return Statistics(r);
                 case QueryFilter.Top:return leaders.Contains(r);
@@ -567,7 +601,7 @@ partial class MonitorWindow {
                 foreach(var text in grid.Children.OfType<TextBlock>()){
                     int col=Grid.GetColumn(text);
                     if(col==querySort){text.Foreground=Paint(Teal);text.FontWeight=FontWeights.SemiBold;}
-                    if(col==2&&row.N("avg")>=100){
+                    if(col==2&&SlowQuery(row)){
                         text.Foreground=Paint(Amber);text.FontWeight=FontWeights.SemiBold;
                         text.ToolTip=Tr("Slow queries")+" ≥ 100 "+Tr("ms");
                     }
@@ -640,26 +674,37 @@ partial class MonitorWindow {
             }
             results.Children.Add(Table(Tr("Queries"),help,labels,
                 new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:tools,
+                customHeading:comparison.AttachHeader(),filters:comparison.AttachDetails(),
                 sort:i=>{openTopQuery=false;queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
                 sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));
             if(list.Count>0)results.Children.Add(Pair(Heading(Tr("SQL.report"),"saved",14),QueryExport(list,false)));
         }
-        void Filter(QueryFilter choice){
+        void Filter(QueryFilter choice,bool clearSearch=false){
+            comparison.Collapse();
             openTopQuery=false;queryFilter=choice;queryPage=0;selectedQuery="";
-            if(choice==QueryFilter.Top){querySearch="";querySort=TotalTimeColumn;queryDescending=true;}
-            ShowPage(false);
+            foreach(var pair in chips){
+                bool active=pair.Key==choice;
+                pair.Value.Background=Paint(active?"#D9F4ED":Bg);
+                pair.Value.Foreground=Paint(active?Teal:Muted);
+            }
+            if(choice==QueryFilter.Top){querySort=TotalTimeColumn;queryDescending=true;}
+            if((clearSearch||choice==QueryFilter.Top)&&search.Text.Length>0){
+                search.Clear(); // TextChanged renders the new filter once.
+                return;
+            }
+            Render();
         }
         Button Chip(string label,QueryFilter choice,string hint){
-            var b=Btn(label,()=>Filter(choice),queryFilter==choice);
-            b.ToolTip=hint;
-            return b;
+            var button=Btn(label,()=>Filter(choice),queryFilter==choice);
+            button.ToolTip=hint;
+            return chips[choice]=button;
         }
         var filters=new WrapPanel();
         filters.Children.Add(Chip(Tr("All"),QueryFilter.All,Tr("Queries")));
         filters.Children.Add(Chip(Tr("SQL.slow")+" ≥ 100 "+Tr("ms"),QueryFilter.Slow,Tr("Slow queries")));
         filters.Children.Add(Chip(Tr("Temporary writes"),QueryFilter.Temp,Tr("Column.Temporary writes")));
         filters.Children.Add(Chip(Tr("SQL.stats"),QueryFilter.Stats,Tr("SQL.statsHint")));
-        filters.Children.Add(Btn(Tr("Period.compare"),()=>{comparingQueries=true;ShowPage(true);}));
+
         var searchBox=Pair(T(Tr("Search")+"   ",13,Muted),search);
         searchBox.ColumnDefinitions[0].Width=GridLength.Auto;
         searchBox.ColumnDefinitions[1].Width=new GridLength(1,GridUnitType.Star);
@@ -670,12 +715,24 @@ partial class MonitorWindow {
         toolbar.Margin=new Thickness(6);
         search.TextChanged+=(s,e)=>{openTopQuery=false;querySearch=search.Text;queryPage=0;selectedQuery="";Render();};
         Render();
+        // Use the exact rows this table can show. Cumulative data can be capped at 5,000.
+        int visibleSlow=records.Count(SlowQuery);
+        double totalSlow=summary.N("slowN");
+        string slowCount=double.IsNaN(totalSlow)?Num(totalSlow):Num(visibleSlow);
+        if(totalSlow>visibleSlow)slowCount+=" / "+Num(totalSlow);
+        var slowCard=Btn("",()=>Filter(QueryFilter.Slow,true),stretch:true);
+        slowCard.Height=double.NaN;slowCard.Margin=slowCard.Padding=new Thickness(0);
+        slowCard.Background=System.Windows.Media.Brushes.Transparent;
+        slowCard.Content=Metric(Tr("Slow queries"),slowCount,Tr("Share of execution time")+" · "+Percent(summary.N("slowShare")),Amber);
+        slowCard.ToolTip=Tr("SQL.slow")+" ≥ 100 "+Tr("ms");
+        slowCard.IsEnabled=!double.IsNaN(totalSlow);
+        System.Windows.Automation.AutomationProperties.SetName(slowCard,Tr("Slow queries")+" · "+slowCount);
         string coverage=limited?QueryCoverage():Tr("Cumulative statistics");
         return Stack(Columns(4,
             Metric(Tr("Distinct queries"),Num(summary.N("qcount")),Tr("Over")+" "+Duration(summary.N("qAge")),Violet),
             Metric(Tr("Calls"),Num(summary.N("calls")),coverage,Blue),
             Metric(Tr("Average time"),QueryTime(summary.N("execMs")/summary.N("calls")),Tr("Execution time only"),Teal),
-            Metric(Tr("Slow queries"),Num(summary.N("slowN")),Tr("Share of execution time")+" · "+Percent(summary.N("slowShare")),Amber)),
+            slowCard),
             toolbar,results);
     }
     UIElement Services(){

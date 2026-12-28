@@ -9,6 +9,7 @@ partial class MonitorWindow {
     void SelectPage(int n){
         if(n==12&&page==12&&logName!=""){LeaveLogViewer();return;}
         if(n!=page){
+            packageChoice="";packagePrompt++;selectedUpdate="";CloseRelease();
             if(logName!="")StopLogs();
             operation=target=opsError="";
             showContainers=false;
@@ -16,13 +17,14 @@ partial class MonitorWindow {
             if(n==12)machines=null;
         }
         if(n==4&&page!=4&&queryRange!=Profile.AllTime)querySummary=null;
-        if(n!=4)comparingQueries=false;
+        if(n!=4)periodBar?.Collapse();
         if(n!=4)fromBenchmark=openTopQuery=false;
         page=n;
         if(DetailOnly&&archive!=null){ReturnToLive();return;}
         Menu();ShowPage(true);
     }
     void ShortcutKey(object sender,KeyEventArgs e){
+        if(settingsStage!=null)return;
         if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&logField?.IsVisible==true&&IsEnabled){
             logField.Focus();logField.SelectAll();e.Handled=true;return;
         }
@@ -99,11 +101,15 @@ partial class MonitorWindow {
     }
     void Preferences()=>OpenPreferences(false);
     void OpenPreferences(bool openLanguage){
-        if(feed.Stopping||!IsEnabled)return;
-        var dialog=new Window{Owner=this,Icon=Icon,Title="Drako Monitor  ·  "+Tr("Settings"),
-            Width=ActualWidth,Height=ActualHeight,ShowInTaskbar=false,WindowStyle=WindowStyle.None,
-            AllowsTransparency=true,ResizeMode=ResizeMode.NoResize,Background=Brushes.Transparent,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        Typography(dialog);
+        if(feed.Stopping||!IsEnabled||settingsStage!=null||blockPicker!=null)return;
+        CloseVpnMenu();
+        WarmTiles(appearance.Current(DateTime.Now));
+        var previous=Keyboard.FocusedElement;
+        var dialog=new Grid{Focusable=true};
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(dialog,true);
+        KeyboardNavigation.SetTabNavigation(dialog,KeyboardNavigationMode.Cycle);
+        KeyboardNavigation.SetControlTabNavigation(dialog,KeyboardNavigationMode.Cycle);
+        KeyboardNavigation.SetDirectionalNavigation(dialog,KeyboardNavigationMode.Contained);
         var dock=new DockPanel{Background=Paint(Bg)};
         var shade=new Grid{Background=Paint("#66112338")};
         const double radius=22;
@@ -111,14 +117,16 @@ partial class MonitorWindow {
             MaxHeight=844,MaxWidth=730,Margin=new Thickness(24),VerticalAlignment=VerticalAlignment.Center};
         dock.SizeChanged+=(s,e)=>dock.Clip=new RectangleGeometry(new Rect(e.NewSize),radius,radius);
         shade.Children.Add(panel);
-        var duration=new Duration(TimeSpan.FromMilliseconds(160));
         bool closing=false;
+        Button mainClose=null;
         void Dismiss(){
             if(closing||!dialog.IsEnabled)return;
-            closing=true;shade.IsHitTestVisible=false;
-            var fade=new System.Windows.Media.Animation.DoubleAnimation(0,duration);
-            fade.Completed+=(s,e)=>dialog.Close();
-            shade.BeginAnimation(OpacityProperty,fade);
+            closing=true;
+            windowStage.Children.Remove(dialog);
+            settingsStage=null;
+            root.IsEnabled=true;
+            if(previewing){previewing=false;SyncAppearance();}
+            if(IsActive&&previous is UIElement prior&&prior.IsVisible&&prior.IsEnabled)prior.Focus();
         }
         var backplate=new Button{Background=Brushes.Transparent,Focusable=false,IsTabStop=false};
         var hit=new FrameworkElementFactory(typeof(Border));
@@ -130,57 +138,65 @@ partial class MonitorWindow {
         Button theme=null;
         string ThemeCaption()=>(appearance.Mode==0?Tr(skins[appearance.Single].Name):Tr(modes[appearance.Mode]))+"   ›";
         Grid layer=null;
-        bool fading=false;
+        Action closeLayer=null;
         void HideLayer(Action after=null){
-            if(layer==null||fading)return;
-            fading=true;layer.IsHitTestVisible=false;
-            var fade=new System.Windows.Media.Animation.DoubleAnimation(0,duration);
-            fade.Completed+=(s,e)=>{
-                if(layer==null)return;
-                shade.Children.Remove(layer);layer=null;fading=false;panel.IsEnabled=true;backplate.IsEnabled=true;
-                previewing=false;SyncAppearance();
-                if(dialog.IsVisible)after?.Invoke();
-            };
-            layer.BeginAnimation(OpacityProperty,fade);
+            if(layer==null||closing)return;
+            shade.Children.Remove(layer);layer=null;closeLayer=null;
+            panel.Visibility=Visibility.Visible;
+            shade.Background=Paint("#66112338");
+            panel.IsEnabled=true;backplate.IsEnabled=true;
+            if(previewing){previewing=false;SyncAppearance();}
+            after?.Invoke();
         }
         void ShowLayer(bool language,bool mcp=false){
             if(layer!=null||closing)return;
             var prior=Keyboard.FocusedElement;
             panel.IsEnabled=false;backplate.IsEnabled=false;
-            layer=new Grid{Background=Paint("#66112338")};
-            void Cancel()=>HideLayer(()=>Keyboard.Focus(prior));
+            bool gallery=!language&&!mcp;
+            if(gallery){
+                panel.Visibility=Visibility.Hidden;
+                shade.Background=Brushes.Transparent;
+            }
+            layer=new Grid{Background=gallery?Paint("#14112338"):Paint("#66112338")};
+            void ClosePanel(){
+                if(gallery)Dismiss();
+                else HideLayer(()=>Keyboard.Focus(prior));
+            }
+            closeLayer=ClosePanel;
             var dismiss=new Button{Template=backplate.Template,Focusable=false,IsTabStop=false};
             System.Windows.Automation.AutomationProperties.SetName(dismiss,Tr("Close"));
-            dismiss.Click+=(s,e)=>Cancel();
+            dismiss.Click+=(s,e)=>ClosePanel();
             layer.Children.Add(dismiss);
             var box=new Border{CornerRadius=new CornerRadius(20),Background=Paint(Surface),Margin=new Thickness(26),
                 MaxWidth=language?484:632,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(20)};
             var inner=new DockPanel();
-            var exit=Btn(Tr("Close"),Cancel);
-            var title=Pair(Heading(mcp?"MCP":Tr(language?"Language":"Theme"),mcp?"Queries":language?"language":"theme",18),exit);
+            var exit=Btn(Tr("Close"),ClosePanel);
+            var title=Pair(Heading(mcp?"MCP":Tr(language?"Language":"Wall.appearance"),mcp?"Queries":language?"language":"theme",18),exit);
             title.Margin=new Thickness(4,0,3,14);DockPanel.SetDock(title,Dock.Top);inner.Children.Add(title);
             var view=Scroller();
-            view.Content=mcp?McpSettings():language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();})):ThemeChooser(()=>theme.Content=ThemeCaption());
-            inner.Children.Add(view);box.Child=inner;layer.Children.Add(box);
+            view.Content=mcp?McpSettings():language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();mainClose.Focus();})):ThemeChooser(()=>theme.Content=ThemeCaption());
+            inner.Children.Add(view);
+            if(gallery){
+                var backdrop=new Border{CornerRadius=box.CornerRadius,Opacity=.24,IsHitTestVisible=false};
+                backdrop.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){Source=root});
+                var surface=new Grid();
+                surface.Children.Add(backdrop);
+                inner.Margin=box.Padding;box.Padding=new Thickness(0);
+                surface.Children.Add(inner);box.Child=surface;
+            }else box.Child=inner;
+            layer.Children.Add(box);
             KeyboardNavigation.SetTabNavigation(layer,KeyboardNavigationMode.Cycle);
             shade.Children.Add(layer);exit.Focus();
-            layer.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
         }
-        dialog.Closed+=(s,e)=>{if(previewing){previewing=false;SyncAppearance();}};
         dialog.PreviewKeyDown+=(s,e)=>{
-            if(e.Key==Key.Escape){e.Handled=true;if(layer!=null)HideLayer();else Dismiss();}
+            if(e.Key==Key.Escape){e.Handled=true;if(closeLayer!=null)closeLayer();else Dismiss();}
             if(e.Key==Key.L&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;ShowLayer(true);}
         };
-        dialog.Loaded+=(s,e)=>{
-            shade.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,duration));
-            if(openLanguage)ShowLayer(true);
-        };
         void Build(){
-        dialog.Title="Drako Monitor  ·  "+Tr("Settings");
         dock.Children.Clear();
         System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
 
-        var close=Btn(Tr("Close"),Dismiss);
+        var close=mainClose=Btn(Tr("Close"),Dismiss);
         var head=Pair(Heading(Tr("Settings"),"gear",19),close);
         var bar=new Border{Child=head,CornerRadius=new CornerRadius(radius,radius,0,0),Padding=new Thickness(24,15,18,15),Background=Paint(Surface)};
         DockPanel.SetDock(bar,Dock.Top);dock.Children.Add(bar);
@@ -196,12 +212,12 @@ partial class MonitorWindow {
         var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
         if(!demo&&!Profile.FirstRun)content.Children.Add(Card(Pair(Heading(Tr("Mcp.agents"),"Queries",16),Btn("MCP   ›",()=>ShowLayer(false,true),true))));
         var protection=Stack(Heading("VPN","VPN",16));
-        if(!demo){try{if(vpn==null)vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}
+        if(!demo){try{if(vpn==null){vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}
         if(!Profile.FirstRun){
             var boot=Switch(Tr("Connect in the tray at Windows sign-in"),StartupEnabled());
             OnSwitch(boot,(s,e)=>{
                 try{SetStartup(boot.IsChecked==true);}
-                catch{boot.IsChecked=StartupEnabled();MessageBox.Show(dialog,Tr("Could not change startup settings."));}
+                catch{boot.IsChecked=StartupEnabled();MessageBox.Show(this,Tr("Could not change startup settings."));}
             });
             general.Children.Add(boot);
             if(!demo&&(Vpn.Configured||ModeService.Installed)){
@@ -212,7 +228,7 @@ partial class MonitorWindow {
                     string action=modes.IsChecked==true?"install-modes":"remove-modes";
                     try{
                         if(await System.Threading.Tasks.Task.Run(()=>Vpn.Admin(action))!=0)throw new InvalidOperationException();
-                    }catch{if(dialog.IsVisible)MessageBox.Show(dialog,Tr("VPN setup failed"));}
+                    }catch{if(dialog.IsVisible)MessageBox.Show(this,Tr("VPN setup failed"));}
                     finally{modes.IsChecked=ModeService.Installed;dialog.IsEnabled=modes.IsEnabled=true;}
                 });
                 protection.Children.Add(modes);
@@ -230,7 +246,7 @@ partial class MonitorWindow {
                 var caption=p.Label!=""?p.Label:p.Host;
                 var address=(p.User==""?"":p.User+"@")+p.Host+" · "+p.Port+(p.Database!=""?" · "+p.Database:"");
                 var connect=Btn(active?Tr("Connected"):feed.Live?Tr("Switch"):Tr("Connect via SSH"),()=>{
-                    dialog.Close();SwitchServer(p);
+                    Dismiss();SwitchServer(p);
                 },true);
                 connect.IsEnabled=!active;
                 var edit=Btn(Tr("Edit"),()=>{EditConnection(p,true);Rebuild();});
@@ -245,7 +261,7 @@ partial class MonitorWindow {
         if(!demo&&!Profile.FirstRun){
             Rebuild();content.Children.Add(Card(connections));
         }else if(Profile.FirstRun&&!demo&&!feed.Live){
-            content.Children.Add(Card(Btn(Tr("Set up SSH"),()=>{dialog.Close();Settings();},true)));
+            content.Children.Add(Card(Btn(Tr("Set up SSH"),()=>{Dismiss();Settings();},true)));
         }
         var hints=Columns(2);
         hints.SizeChanged+=(s,e)=>{int count=e.NewSize.Width>=590?2:1;if(hints.Columns!=count)hints.Columns=count;};
@@ -261,6 +277,13 @@ partial class MonitorWindow {
         content.Children.Add(Card(keys));
         Hint("Exit","Ctrl + Q");
         }
-        Build();settingsStage=new Grid();settingsStage.Children.Add(shade);dialog.Content=settingsStage;try{dialog.ShowDialog();}finally{settingsStage=null;}
+        Build();
+        dialog.Children.Add(shade);
+        Panel.SetZIndex(dialog,11);
+        settingsStage=dialog;
+        root.IsEnabled=false;
+        windowStage.Children.Add(dialog);
+        mainClose.Focus();
+        if(openLanguage)ShowLayer(true);
     }
 }

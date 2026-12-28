@@ -12,6 +12,8 @@ def host():
     return dict(ticks=sum(cpu),rest=cpu[3]+cpu[4],iow=cpu[4],stolen=cpu[7],cores=os.cpu_count(),
         up=float(read("/proc/uptime").split()[0]),load1=float(load[0]),load5=float(load[1]),load15=float(load[2]),
         tasks=int(load[3].split("/")[1]),ram=mem["MemTotal"],avail=mem["MemAvailable"],
+        linuxCached=mem.get("Cached"),linuxBuffers=mem.get("Buffers"),reclaimable=mem.get("SReclaimable"),
+        dirty=mem.get("Dirty"),writeback=mem.get("Writeback"),runQueue=int(load[3].split("/")[0]),
         swap=mem["SwapTotal"],swapFree=mem["SwapFree"],disk=fs.f_blocks*fs.f_frsize,
         diskFree=fs.f_bavail*fs.f_frsize,diskUsed=(fs.f_blocks-fs.f_bfree)*fs.f_frsize)
 
@@ -32,10 +34,13 @@ def api_times(times):
     return dict(apiPeak=round(max(times)*1000),apiAvg=round(sum(times)*1000/len(times),2),
                 apiSlow=sum(t>=1 for t in times))
 
+# The extension schema comes from the catalog, so nothing outside pg_catalog is ever searched by name.
+stats_schema_sql = """SELECT to_json(quote_ident(n.nspname)) FROM pg_extension e
+ JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_statements'"""
 queries_sql = """
-SELECT json_build_object('epoch',(SELECT extract(epoch FROM stats_reset) FROM pg_stat_statements_info),
+SELECT json_build_object('epoch',(SELECT extract(epoch FROM stats_reset) FROM @STATS@.pg_stat_statements_info),
  'block',current_setting('block_size')::int,
  'items',json_agg(json_build_array(queryid::text,userid,calls,total_exec_time,max_exec_time,rows,temp_blks_written)))
- FROM pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+ FROM @STATS@.pg_stat_statements(false) WHERE toplevel AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
  AND queryid IS NOT NULL AND calls>0
 """

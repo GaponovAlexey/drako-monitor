@@ -27,6 +27,9 @@ static class Portable {
         foreach(string name in new[]{p.Config,p.Key,p.KnownHosts})
             if(name!=""&&!Regex.IsMatch(name,@"\A/(?:root|home/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)/\.ssh/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                 throw new FormatException(Tr("Portable profiles require SSH files in the Linux user's .ssh folder."));
+        // SSH writes the server key into this file, so a received profile may not point it at config or authorized_keys.
+        if(p.KnownHosts!=""&&!Regex.IsMatch(p.KnownHosts,@"/known_hosts(?:[._-][a-zA-Z0-9_.-]+)?\z"))
+            throw new FormatException(Tr("Portable profiles require SSH files in the Linux user's .ssh folder."));
     }
     // Only after the user asks to sign in. No server contact or key contents.
     public static Task CheckLocalFiles(Profile p){

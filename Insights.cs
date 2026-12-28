@@ -74,7 +74,10 @@ partial class MonitorWindow {
         var button=Btn(stamp,()=>{
             var samples=archive??older.Concat(history);
             var match=samples.OrderBy(x=>Math.Abs((Stamp(x)-time).TotalSeconds)).FirstOrDefault();
-            if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){inspect=match;ShowPage(true);}
+            if(match!=null&&Math.Abs((Stamp(match)-time).TotalSeconds)<65){
+                if(label!=null&&label.StartsWith(Tr("Disk space")+"  ",StringComparison.Ordinal))selectedChange=Stamp(match);
+                inspect=match;ShowPage(true);
+            }
             else Note(Tr("No data to display"));
         },stretch:true);
         QuietAction(button);
@@ -206,23 +209,53 @@ partial class MonitorWindow {
         }
         return Card(box);
     }
-    UIElement Timeline(){
-        var end=Stamp(d);var begin=end.AddHours(-24);
-        var box=Stack();
-        OverviewLogins(box,begin,end);
+    Row timelineSource;
+    int timelineLanguage;
+    List<(DateTime time,string label,string color)> timelineEvents;
+    static List<(DateTime time,string label,string color)> TimelineEvents(IEnumerable<Row> rows,DateTime begin,DateTime end){
         var events=new List<(DateTime time,string label,string color)>();
         Row prev=null;string lastId=null;
-        foreach(var r in archive??history){
+        foreach(var r in rows){
             var time=Stamp(r);
             if(time<begin||time>end)continue;
             var warning=Findings(r,null).FirstOrDefault();
             if(warning!=null&&lastId!=warning.Id)events.Add((time,warning.Title,warning.Cost>=25?Red:Amber));
             lastId=warning?.Id;
             if(prev!=null&&r.N("up")<prev.N("up"))events.Add((time,Tr("Restart"),Blue));
+            if(prev!=null&&!History.Break(prev,r)){
+                double change=r.N("diskUsed")-prev.N("diskUsed");
+                if(Math.Abs(change)>=512*1024){
+                    var biggest=diskCategories.Select(c=>(c.Label,delta:r.N(c.Key)-prev.N(c.Key)))
+                        .Where(c=>c.delta*change>0).OrderByDescending(c=>Math.Abs(c.delta)).FirstOrDefault();
+                    var text=Tr("Disk space")+"  "+SignedSize(change);
+                    if(biggest.Label!=null)text+="  ·  "+Tr(biggest.Label)+"  "+SignedSize(biggest.delta);
+                    events.Add((time,text,change>0?Amber:Teal));
+                }
+            }
             prev=r;
         }
         events.Reverse();
-        var recent=EventList(Tr("Events"),"Server",events,eventPage,n=>eventPage=n,Tr("No recorded events in this period."));
+        return events;
+    }
+    UIElement Timeline(){
+        var end=Stamp(d);var begin=end.AddHours(-24);
+        var box=Stack();
+        OverviewLogins(box,begin,end);
+        var recent=new Border();
+        var snapshot=d;
+        int language=Loc.Index;
+        void Present(List<(DateTime time,string label,string color)> events){
+            timelineSource=snapshot;timelineLanguage=language;timelineEvents=events;
+            recent.Child=EventList(Tr("Events"),"Server",events,eventPage,n=>eventPage=n,Tr("No recorded events in this period."));
+        }
+        // The event list always covers 24 hours. A range change only affects disk operations.
+        if(timelineSource==snapshot&&timelineLanguage==language)Present(timelineEvents);
+        else if(chartBatch!=null){
+            var rows=(archive??history).ToArray();
+            List<(DateTime time,string label,string color)> events=null;
+            chartBatch.Prepare.Add(()=>events=TimelineEvents(rows,begin,end));
+            chartBatch.Finish.Add(()=>Present(events));
+        }else Present(TimelineEvents(archive??history,begin,end));
         var start=archiveDay??(period==Profile.AllTime?DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime:end.AddMinutes(-period));
         var operations=new List<(DateTime time,string label,string color)>();
         if(cache!=null)foreach(var e in cache.Operations(start,end))
@@ -439,7 +472,7 @@ partial class MonitorWindow {
             viewport.ReleaseMouseCapture();e.Handled=true;
             if(!dragging&&picked!=null&&(e.GetPosition(viewport)-down).Length<5)Open(picked);
         };
-        var groups=rows.Where(x=>Math.Abs(x.N("lat"))<=90&&Math.Abs(x.N("lon"))<=180)
+        var groups=rows.Where(x=>(x.ContainsKey("packets")||!CloudExit(x))&&Math.Abs(x.N("lat"))<=90&&Math.Abs(x.N("lon"))<=180)
             .GroupBy(x=>new{x=x.N("lon"),y=x.N("lat"),fw=x.ContainsKey("packets")})
             .Select(r=>new{r.Key,n=r.Sum(x=>r.Key.fw?x.N("packets"):1),code=r.First().S("country")})
             .OrderBy(r=>r.Key.fw).ThenByDescending(r=>r.n).Take(400).Reverse();
@@ -462,6 +495,7 @@ partial class MonitorWindow {
         void Leaders(bool fw){
             string color=fw?Amber:Teal;
             string Place(Row r){
+                if(!fw)return CloudExit(r)?r.S("network"):ExitLabel(r);
                 if(r.S("country")!="")return Country(r.S("country"));
                 if(r.S("region")!="")return r.S("region");
                 return r.S("network")!=""?r.S("network"):"—";
@@ -472,6 +506,8 @@ partial class MonitorWindow {
             var title=T(fw?"●  UFW":"●  SSH",14,color,true);
             title.Margin=new Thickness(0,fw?16:0,0,5);
             ranking.Children.Add(title);
+            if(!fw&&rows.Any(x=>!x.ContainsKey("packets")&&CloudExit(x)))
+                ranking.Children.Add(WrapText(Tr("Relay address only. SSH does not report device location."),12,Muted));
             if(countries.Length==0)ranking.Children.Add(T("—",13,Muted));
             foreach(var item in countries){
                 var name=T(item.Key,13,Ink);

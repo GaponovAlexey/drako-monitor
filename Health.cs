@@ -108,10 +108,39 @@ partial class MonitorWindow {
         tray.ShowBalloonTip(6000,"Drako Monitor · "+(profile.Label!=""?profile.Label:profile.Host),
             string.Join("\n",messages),System.Windows.Forms.ToolTipIcon.Warning);
     }
+    Row healthSource;
+    int healthLanguage;
+    List<Finding> healthIssues;
+    double healthGrowth,healthTypical;
     UIElement SummaryLine(){
-        var rows=archive??history;
-        var reference=ReferenceMinutes(rows,Stamp(d));
-        var issues=Findings(d,reference).OrderByDescending(f=>f.Cost).ToList();
+        // The health baseline and forecast depend on the sample, not the selected range.
+        var sample=d;
+        if(healthSource==sample&&healthLanguage==Loc.Index)return HealthCards(healthIssues,healthGrowth,healthTypical);
+        var rows=new List<Row>(archive??history);
+        int language=Loc.Index;
+        List<Finding> findings=null;
+        double growth=double.NaN,typical=double.NaN;
+        void Prepare(){
+            var reference=ReferenceMinutes(rows,Stamp(sample));
+            findings=Findings(sample,reference).OrderByDescending(f=>f.Cost).ToList();
+            growth=DailyGrowth(sample,rows);
+            if(findings.Count==0){
+                var cpu=UsualValues(reference,"cpu");
+                if(cpu.Length>=20)typical=Median(cpu);
+            }
+        }
+        UIElement Finish(){
+            healthSource=sample;healthLanguage=language;healthIssues=findings;
+            healthGrowth=growth;healthTypical=typical;
+            return HealthCards(findings,growth,typical);
+        }
+        if(chartBatch==null){Prepare();return Finish();}
+        var slot=new Border();
+        chartBatch.Prepare.Add(Prepare);
+        chartBatch.Finish.Add(()=>slot.Child=Finish());
+        return slot;
+    }
+    UIElement HealthCards(List<Finding> issues,double growth,double typical){
         int score=Math.Max(0,100-issues.Sum(f=>f.Cost));
         var missing=new[]{"cpu","ramPct","diskPct"}.Where(k=>!(N(k)>=0)).ToArray();
         bool stale=!demo&&archive==null&&Stale(d);
@@ -132,7 +161,7 @@ partial class MonitorWindow {
             body=pair;
         }
         var health=Card(body);
-        double growth=DailyGrowth(d,rows),free=N("diskFree");
+        double free=N("diskFree");
         string eta=double.IsNaN(growth)?Tr("Need 6 h of samples"):Tr("No sustained growth");
         if(free==0)eta=Tr("Low disk space");
         else if(growth>0){
@@ -145,8 +174,7 @@ partial class MonitorWindow {
         var details=Stack(Heading(Tr("Diagnostics"),"Server",13));
         if(issues.Count==0)details.Children.Add(WrapText(Tr(rated?"No threshold exceeded":"Missing core metrics"),14,Muted));
         if(issues.Count==0){
-            var cpu=UsualValues(reference,"cpu");
-            details.Children.Add(WrapText(cpu.Length>=20?Tr("Typical CPU")+" · "+Percent(Median(cpu)):Tr("Learning baseline"),13,Muted));
+            details.Children.Add(WrapText(!double.IsNaN(typical)?Tr("Typical CPU")+" · "+Percent(typical):Tr("Learning baseline"),13,Muted));
         }
         foreach(var f in issues){
             details.Children.Add(WrapText("−"+f.Cost+"   "+f.Title,14,f.Cost>=25?Red:Amber,true));

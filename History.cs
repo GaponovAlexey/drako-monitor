@@ -14,12 +14,24 @@ sealed class History {
     static readonly string[] v2=legacy.Concat(new[]{"logBytes","cacheBytes","backupBytes"}).ToArray();
     static readonly string[] v3=v2.Concat(new[]{"tempBytes","updateBytes"}).ToArray();
     static readonly string[] v4=v3.Concat(new[]{"buffers","hitsRate","readsRate","authChecks","authSaved","authPct","intervalCache","slowN","slowShare"}).ToArray();
-    static readonly string[] fields=v4.Concat(new[]{"apiAvg","apiPeak","apiSlow"}).ToArray();
-    static readonly string[][] schemas={legacy,v2,v3,v4,fields};
+    static readonly string[] v5=v4.Concat(new[]{"apiAvg","apiPeak","apiSlow"}).ToArray();
+    static readonly string[] fields=v5.Concat(new[]{"monitorBytes","containerBytes","diskOffset","diskLow"}).ToArray();
+    static readonly string[][] schemas={legacy,v2,v3,v4,v5,fields};
+    // Preserve block-sized deltas above the single-precision range without rewriting old files.
+    static float Stored(Row r,string key){
+        if(key!="diskLow")return (float)r.N(key);
+        double used=r.N("diskUsed");
+        return (float)(used-(double)(float)used);
+    }
+    static void RestoreDisk(Row r){
+        if(r.ContainsKey("diskLow")&&r.ContainsKey("diskUsed")){
+            r["diskUsed"]=r.N("diskUsed")+r.N("diskLow");r.Remove("diskLow");
+        }
+    }
     static readonly int record=9+4*fields.Length;
     readonly string folder;
     public History(Profile profile){folder=profile.CachePath();}
-    string PathFor(DateTime day,int version=5)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v"+version);
+    string PathFor(DateTime day,int version=6)=>Path.Combine(folder,day.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".v"+version);
     IEnumerable<string> Files(DateTime day)=>Enumerable.Range(1,schemas.Length).Select(v=>PathFor(day,v)).Where(File.Exists);
     static string[] Schema(string name)=>schemas[int.Parse(Path.GetExtension(name).Substring(2),CultureInfo.InvariantCulture)-1];
     public Dictionary<DateTime,double[]> Hourly(){
@@ -79,13 +91,14 @@ sealed class History {
             foreach(var r in additions.OrderBy(r=>(DateTime)r["timestamp"])){
                 w.Write(((DateTime)r["timestamp"]).Ticks);
                 w.Write((byte)(r.ContainsKey("minute")?2:r.ContainsKey("gap")?1:0));
-                foreach(var name in fields)w.Write((float)r.N(name));
+                foreach(var name in fields)w.Write(Stored(r,name));
             }
             w.Flush();file.Flush(true);
         }
         if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
         return added;
     }
+    static readonly string[] DiskFields={"diskUsed","diskOffset","logBytes","cacheBytes","backupBytes","tempBytes","updateBytes","monitorBytes","containerBytes","dbSize"};
     public static bool Break(Row a,Row b){
         bool minute=a.ContainsKey("minute")||b.ContainsKey("minute");
         return (DateTime)b["timestamp"]<=(DateTime)a["timestamp"]||(!minute&&b.ContainsKey("gap"))||((DateTime)b["timestamp"]-(DateTime)a["timestamp"]).TotalSeconds>(minute?91:25);
@@ -97,35 +110,44 @@ sealed class History {
         using(var w=new BinaryWriter(f)){
             f.Position=f.Length-f.Length%record;
             w.Write(utc.Ticks);w.Write(r.ContainsKey("gap"));
-            foreach(var name in fields)w.Write((float)r.N(name));
+            foreach(var name in fields)w.Write(Stored(r,name));
             w.Flush();f.Flush(true);
         }
     }
     void ReadDay(DateTime day,List<Row> rows){
         foreach(string name in Files(day))ReadFile(day,name,rows);
     }
-    void ReadFile(DateTime day,string name,List<Row> rows){
+    public IEnumerable<Row> Between(DateTime start,DateTime end){
+        if(end<=start)yield break;
+        foreach(var day in Days().Where(d=>d>=start.Date&&d<=end.Date)){
+            var rows=new List<Row>();
+            foreach(string file in Files(day))ReadFile(day,file,rows,start.Ticks,end.Ticks);
+            foreach(var row in rows.OrderBy(r=>(DateTime)r["timestamp"]))yield return row;
+        }
+    }
+    void ReadFile(DateTime day,string name,List<Row> rows,long after=0,long through=long.MaxValue,System.Threading.CancellationToken stop=default){
         var schema=Schema(name);
         int record=9+4*schema.Length;
         if(!File.Exists(name))return;
         using(var f=new FileStream(name,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
         using(var reader=new BinaryReader(f)){
             while(f.Length-f.Position>=record){
+                stop.ThrowIfCancellationRequested();
                 long ticks=reader.ReadInt64();
-                if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks){f.Position+=record-8;continue;}
+                if(ticks<=after||ticks>through||ticks<day.Ticks||ticks>=day.AddDays(1).Ticks){f.Position+=record-8;continue;}
                 Row r=new Row{{"timestamp",new DateTime(ticks,DateTimeKind.Utc)}};
                 byte flags=reader.ReadByte();if(flags==1)r["gap"]=true;else if(flags==2)r["minute"]=true;
                 foreach(var key in schema){
                     var n=reader.ReadSingle();
                     if(!float.IsNaN(n)&&!float.IsInfinity(n))r[key]=(double)n;
                 }
-                rows.Add(r);
+                RestoreDisk(r);rows.Add(r);
             }
         }
     }
     public List<Row> Load(DateTime? day=null){
         if(!day.HasValue&&File.Exists(ActivityFile))foreach(var line in File.ReadLines(ActivityFile).Take(4096))
-            if(long.TryParse(line,out long code)&&code>=100&&code<25340230079900L&&code%100>=1&&code%100<=10)activity.Add(code);
+            if(long.TryParse(line,out long code)&&code>=100&&code<25340230079900L&&code%100>=1&&code%100<=12)activity.Add(code);
         if(File.Exists(ImageFile))foreach(string line in File.ReadLines(ImageFile).Take(512))
             if(long.TryParse(line,out var t)&&t>0&&t<253402300799)images.Add(t);
         var rows=new List<Row>();var days=Days();
@@ -147,7 +169,7 @@ sealed class History {
         bool changed=false;
         foreach(var row in sample.Rows("diskEvents")){
             var t=row.N("utc");var k=row.N("kind");
-            if(t>0&&t<253402300799&&k>=1&&k<=10)changed|=activity.Add((long)t*100+(int)k);
+            if(t>0&&t<253402300799&&k>=1&&k<=12)changed|=activity.Add((long)t*100+(int)k);
         }
         if(!changed)return;
         while(activity.Count>4096)activity.Remove(activity.Min);
@@ -158,15 +180,17 @@ sealed class History {
     }
     public IEnumerable<(DateTime Time,int Kind)> Operations(DateTime start,DateTime end){
         long from=new DateTimeOffset(start).ToUnixTimeSeconds(),to=new DateTimeOffset(end).ToUnixTimeSeconds();
-        if(to<from)yield break;
-        foreach(var value in activity.GetViewBetween(from*100,to*100+99).Reverse())
+        if(to<=from)yield break;
+        foreach(var value in activity.GetViewBetween((from+1)*100,to*100+99).Reverse())
             yield return (DateTimeOffset.FromUnixTimeSeconds(value/100).LocalDateTime,(int)(value%100));
     }
     string ImageFile=>Path.Combine(folder,"images.times");
     readonly SortedSet<long> images=new SortedSet<long>();
-    public DateTime? NearbyImage(DateTime time){
+    public DateTime? IntervalImage(DateTime start,DateTime time){
         long at=new DateTimeOffset(time.ToUniversalTime()).ToUnixTimeSeconds();
-        var nearby=images.GetViewBetween(at-10,at+90);
+        long from=new DateTimeOffset(start).ToUnixTimeSeconds();
+        if(at<=from)return null;
+        var nearby=images.GetViewBetween(from+1,at);
         return nearby.Count==0?(DateTime?)null:DateTimeOffset.FromUnixTimeSeconds(nearby.Min).LocalDateTime;
     }
     public void RememberImages(Row sample){
@@ -206,7 +230,7 @@ sealed class History {
         if(days.Length==0)return rows;
         var from=minutes==Profile.AllTime?days[0]:latest.AddMinutes(-minutes);
         long stride=Math.Max(1,(before-from).Ticks/480);
-        int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).Concat(new[]{"http","rps","error","bad","apiAvg","apiPeak","apiSlow"}.Select(key=>Array.IndexOf(fields,key))).ToArray();
+        int[] plotted=Enumerable.Range(0,15).Concat(new[]{26,32,33}).Concat(new[]{"http","rps","error","bad","apiAvg","apiPeak","apiSlow","hitsRate","readsRate","intervalCache"}.Select(key=>Array.IndexOf(fields,key))).ToArray();
         int[] values=plotted.Concat(new[]{21,24,25,27,Array.IndexOf(fields,"limit")}).Concat(Enumerable.Range(legacy.Length,fields.Length-legacy.Length)).Distinct().ToArray();
         long bin=-1;
         Row previous=null;
@@ -242,6 +266,12 @@ sealed class History {
                 if(min[i]==null||v<(double)min[i][key])min[i]=row;
                 if(max[i]==null||v>(double)max[i][key])max[i]=row;
             }
+            // Never retain a chain of all raw samples through predecessor references.
+            if(!gap&&row.ContainsKey("diskUsed")&&previous.ContainsKey("diskUsed")){
+                var prior=new Row{{"timestamp",previous["timestamp"]}};
+                foreach(var key in DiskFields)if(previous.TryGetValue(key,out var val))prior[key]=val;
+                row["diskPrevious"]=prior;
+            }
             if(!gap)for(int k=0;k<2;k++){
                 string key=k==0?"diskUsed":"dbSize";
                 if(!row.TryGetValue(key,out var curr)||!previous.TryGetValue(key,out var last))continue;
@@ -258,7 +288,7 @@ sealed class History {
             if(files.Length>1){
                 // Backfilled minutes in a newer schema can precede the older file.
                 var mixed=new List<Row>();
-                foreach(var file in files){stop.ThrowIfCancellationRequested();ReadFile(day,file,mixed);}
+                foreach(var file in files){stop.ThrowIfCancellationRequested();ReadFile(day,file,mixed,from.Ticks-1,before.Ticks-1,stop);}
                 foreach(var row in mixed.OrderBy(x=>(DateTime)x["timestamp"]).ThenBy(x=>x.ContainsKey("minute"))){
                     var stamp=(DateTime)row["timestamp"];
                     if(stamp>=from&&stamp<before&&(previous==null||stamp>(DateTime)previous["timestamp"]))Include(row);
@@ -283,7 +313,7 @@ sealed class History {
                         long ticks=BitConverter.ToInt64(buf,pos);
                         if(ticks<day.Ticks||ticks>=day.AddDays(1).Ticks||ticks<from.Ticks||ticks>=before.Ticks)continue;
                         var at=new DateTime(ticks,DateTimeKind.Utc);
-                        var row=new Row(24){{"timestamp",at},{"compact",true}};
+                        var row=new Row(values.Length+8){{"timestamp",at},{"compact",true}};
                         if(buf[pos+8]==2)row["minute"]=true;
                         if(buf[pos+8]==1)row["gap"]=true;
                         foreach(int i in values){
@@ -291,7 +321,7 @@ sealed class History {
                             float v=BitConverter.ToSingle(buf,pos+9+4*i);
                             if(!float.IsNaN(v)&&!float.IsInfinity(v))row[fields[i]]=(double)v;
                         }
-                        Include(row);
+                        RestoreDisk(row);Include(row);
                     }
                 }
             }

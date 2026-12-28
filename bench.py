@@ -96,6 +96,16 @@ COMMIT;"""
 def stage(clients, burst=False):
     if shutil.disk_usage(".").free < 1024**3:
         raise RuntimeError()
+    def db_blocks():
+        # Only the private test cluster, between measured stages. No production SQL.
+        try:
+            sql="SELECT blks_hit,blks_read FROM pg_stat_database WHERE datname=current_database() AND current_setting('server_version_num')::int>=150000"
+            result=subprocess.check_output([str(bindir/"psql"),"-X","-w","-At","-c",sql],
+                env=env,stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=1,text=True)
+            hits,reads=map(int,result.strip().split("|"))
+            return hits,reads
+        except (subprocess.SubprocessError,ValueError,OSError):
+            return None
     emit("running", clients=clients, burst=burst)
     files = []
     for i,(weight,sql) in enumerate(zip(weights,scripts)):
@@ -140,6 +150,7 @@ def stage(clients, burst=False):
         elif not values:
             snapshot(clients=clients,burst=burst,aps=0,qps=0)
     duration=["-t",str(burst_size//clients)] if burst else ["-T",str(stage_seconds)]
+    cache_before=db_blocks()
     run("pgbench", "-n", "-M", "prepared", "-c", str(clients), "-j", str(min(2,clients)),
         *duration, "-l", "--log-prefix="+prefix, *files, "postgres", limit=12 if burst else stage_seconds+9,progress=collect)
     if cancel.is_set():
@@ -162,7 +173,13 @@ def stage(clients, burst=False):
         count=len(durations)
         breakdown.append(dict(kind=kind, actions=count, mean=sum(durations)/count/1000,
                               p95=durations[(count*95-1)//100]/1000, peak=durations[-1]/1000))
-    emit("stage", breakdown=breakdown, span=span, queries=queries, burst=burst, clients=clients, actions=len(times), aps=len(times)/span, qps=queries/span,
+    cache={}
+    after=db_blocks() if cache_before and not cancel.is_set() else None
+    if after:
+        hits,reads=after[0]-cache_before[0],after[1]-cache_before[1]
+        if min(hits,reads)>=0 and hits+reads:
+            cache=dict(benchHitPct=100*hits/(hits+reads),benchHits=hits,benchReads=reads)
+    emit("stage", **cache, breakdown=breakdown, span=span, queries=queries, burst=burst, clients=clients, actions=len(times), aps=len(times)/span, qps=queries/span,
          mean=sum(times)/len(times)/1000, p95=times[(len(times)*95-1)//100]/1000, peak=times[-1]/1000)
 
 def main():

@@ -1,7 +1,7 @@
 """One minute, no listener. Only numeric snapshots and counter baselines."""
 import json, os, sqlite3, subprocess, sys, time, hashlib
 from pathlib import Path
-from counters import queries_sql, host, network, io, api_times
+from counters import queries_sql, stats_schema_sql, host, network, io, api_times
 
 root=Path("/var/lib/drako-minute")
 def web(r,prev,dt):
@@ -45,10 +45,11 @@ def query_history(cmd,tag,slot):
         lease=binary.open("rb")
         fcntl.flock(lease,fcntl.LOCK_SH|fcntl.LOCK_NB)
         leases.append(lease)
-    q="""BEGIN READ ONLY; SET LOCAL statement_timeout='1500ms';
-    SET LOCAL search_path=pg_catalog,extensions,public;
-    /*drako-monitor*/ """+queries_sql+"; COMMIT;"
-    snap=json.loads(subprocess.run(cmd,input=q,text=True,capture_output=True,timeout=4,check=True).stdout)
+    def read(statement):
+        q="""BEGIN READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL search_path=pg_catalog;
+        /*drako-monitor*/ """+statement+"; COMMIT;"
+        return json.loads(subprocess.run(cmd,input=q,text=True,capture_output=True,timeout=4,check=True).stdout)
+    snap=read(queries_sql.replace("@STATS@",read(stats_schema_sql)))
     now=int(time.time())
     def pack(obj):
         return gzip.compress(json.dumps(obj,separators=(",",":"),allow_nan=False).encode(),1)

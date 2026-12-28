@@ -3,6 +3,7 @@ using static Stats;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -16,8 +17,32 @@ partial class MonitorWindow {
     static readonly int[] burstSizes=MonitorMcp.Sizes;
     static readonly string[] mixes={"Bench.mixed","Read","Search","Write"};
     static readonly int[][] mixWeights={new[]{60,25,15},new[]{90,5,5},new[]{15,80,5},new[]{30,10,60}};
-    int chosenSeconds=12,runSeconds=12;
+    int chosenSeconds=20,runSeconds=20;
     int chosenSize=1000,chosenMix,runSize=1000,runMix;
+    static string BenchmarkOptionsPath=>Path.Combine(Profile.Root,"benchmark-options.txt");
+    void LoadBenchmarkOptions(){
+        if(demo||!File.Exists(BenchmarkOptionsPath))return;
+        try{
+            var fields=File.ReadAllText(BenchmarkOptionsPath).Split(',');
+            if(fields.Length!=3)return;
+            int mix=Array.IndexOf(MonitorMcp.Profiles,fields[0]);
+            if(mix>=0)chosenMix=mix;
+            if(int.TryParse(fields[1],out int size)&&burstSizes.Contains(size))chosenSize=size;
+            if(int.TryParse(fields[2],out int seconds)&&testDurations.Contains(seconds))chosenSeconds=seconds;
+        }catch(IOException){Note(Tr("Bench.optionsError"));}
+         catch(UnauthorizedAccessException){Note(Tr("Bench.optionsError"));}
+    }
+    // Only manual choices are preferences. Agent runs and archived results have separate settings.
+    void SaveBenchmarkOptions(){
+        if(demo)return;
+        try{
+            Directory.CreateDirectory(Profile.Root);
+            string path=BenchmarkOptionsPath,temp=path+".new";
+            File.WriteAllText(temp,MonitorMcp.Profiles[chosenMix]+","+chosenSize+","+chosenSeconds);
+            if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+        }catch(IOException){Note(Tr("Bench.optionsError"));}
+         catch(UnauthorizedAccessException){Note(Tr("Bench.optionsError"));}
+    }
     readonly List<Row> burstHistory=new List<Row>();
     static string BurstTitle(int n)=>Tr("Bench.burst")+"  ·  "+Num(n);
     static string MixText(int i){
@@ -88,14 +113,19 @@ partial class MonitorWindow {
             benchBurst=stage.S("burst")=="True";
         }else{
             benchState=state;
-            if(benchSamples.Count>0||benchSteps.Count>0){CaptureReport();if(mcpHost!=null)RememberReport();}
+            if(benchSamples.Count>0||benchSteps.Count>0){CaptureReport();if(!demo&&!Profile.FirstRun&&mcpProfile!=""&&mcpProfile==GrantName()&&runId!="")RememberReport();}
         }
         if(page==9&&IsVisible)refreshBenchmark?.Invoke();
     }
-    bool BenchReady=>!feed.Comparing&&feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
+    bool BenchReady=>!packageBusy&&!feed.Comparing&&feed.Live&&!feed.Stopping&&!fresh&&!demo&&archive==null&&d.S("dbState")=="ok"&&d.S("benchReady")=="True";
     string BenchStatus(){
         if(!feed.Live||feed.Stopping||fresh||demo||archive!=null)return Tr("Bench.online");
-        if(!BenchReady)return Tr("Bench.missing");
+        if(packageBusy)return Tr("System update")+"…";
+        if(feed.Comparing)return Tr("Period.compare")+"…";
+        if(d.S("dbState")!="ok")return Tr("PostgreSQL unavailable. Check psql, the database name and read permissions.");
+        if(d.S("benchReason")=="root")return Tr("Bench.root");
+        if(d.S("missingTools")!="")return Tr("Bench.tools")+"  "+d.S("missingTools");
+        if(!BenchReady)return Tr("Bench.online");
         if(benchState=="running"&&benchClients>0)return Tr("Bench.running")+"   ·   "+
             (benchBurst?BurstTitle(runSize):Tr("Bench.clients")+"  "+benchClients+"   /   16");
         return benchState==""?"":Tr("Bench."+benchState);
@@ -380,7 +410,12 @@ partial class MonitorWindow {
     }
     UIElement BenchmarkPanel(){
         var status=T("",14,Teal,true);
-        var action=Btn(Tr("Bench.start"),()=>StartBenchmark(chosenMix,chosenSize,chosenSeconds,false),false,true);
+        var action=Btn(Tr("Bench.start"),()=>{
+            if(!StartBenchmark(chosenMix,chosenSize,chosenSeconds,false)){
+                string reason=BenchStatus();
+                Note(reason==""?Tr("Bench.busy"):reason);
+            }
+        },false,true);
         var stop=Btn(Tr("Cancel"),StopBenchmark);
         stop.Foreground=Paint(Amber);
         stop.MinWidth=125;
@@ -407,7 +442,7 @@ partial class MonitorWindow {
             var buttons=Columns(names.Length);
             for(int i=0;i<names.Length;i++){
                 int idx=i;
-                var btn=Btn(names[i],()=>{if(!BenchmarkActive){choose(idx);Selected();}},radius:6);
+                var btn=Btn(names[i],()=>{if(!BenchmarkActive){choose(idx);Selected();SaveBenchmarkOptions();}},radius:6);
                 btn.Padding=new Thickness(2,0,2,0);btn.Height=34;btn.FontSize=14;
                 btn.ToolTip=names[i];buttons.Children.Add(btn);
                 options.Add(Tuple.Create(btn,(Func<bool>)(()=>picked(idx))));
@@ -424,13 +459,14 @@ partial class MonitorWindow {
         times.Margin=new Thickness(8,0,10,0);
         times.VerticalAlignment=VerticalAlignment.Center;
         foreach(int seconds in testDurations){
-            var choice=Btn(Duration(seconds),()=>{if(!BenchmarkActive){chosenSeconds=seconds;Selected();if(benchState=="")refreshBenchmark?.Invoke();}},radius:6);
+            var choice=Btn(Duration(seconds),()=>{if(!BenchmarkActive){chosenSeconds=seconds;Selected();SaveBenchmarkOptions();refreshBenchmark?.Invoke();}},radius:6);
             choice.Padding=new Thickness(7,0,7,0);choice.Height=34;choice.FontSize=14;
             choice.ToolTip=string.Format(Tr("Bench.durationHelp"),Duration(seconds/4));
             times.Children.Add(choice);
             options.Add(Tuple.Create(choice,(Func<bool>)(()=>(BenchmarkActive?runSeconds:chosenSeconds)==seconds)));
         }
-        var bar=Pair(status,Line(times,stop,action));
+        var past=Btn(Tr("Runs.history"),()=>{showRunHistory=true;runPicker=0;ShowPage(true);},true);
+        var bar=Pair(status,Line(past,times,stop,action));
         bar.Margin=new Thickness(12,7,10,0);
         var top=Card(Stack(controls,bar));
         top.Padding=new Thickness(6,12,6,9);
@@ -474,10 +510,11 @@ partial class MonitorWindow {
             bool live=BenchmarkActive;
             bool ended=previousActive&&!live;
             if(previousActive!=live){previousActive=live;Selected();}
-            action.IsEnabled=BenchReady&&!live;
+            past.IsEnabled=!live;
             stop.Content=Tr(benchState=="stopping"?"Bench.stopping":"Cancel");
             stop.IsEnabled=live&&benchState!="stopping";
             string text=BenchStatus();
+            action.ToolTip=live||!BenchReady?text:string.Format(Tr("Bench.durationHelp"),Duration(chosenSeconds/4));
             status.Text=text==""?Tr("Bench.preview"):text;
             if(benchState!=""&&!live)status.Text+="   ·   "+Tr(mixes[runMix])+"   ·   "+Duration(runSeconds)+"   ·   "+BurstTitle(runSize);
             bool complete=BenchmarkComplete;

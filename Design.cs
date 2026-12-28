@@ -19,6 +19,98 @@ partial class MonitorWindow {
         w.Resources[typeof(ToolTip)]=new Style(typeof(ToolTip)){Setters={
             new Setter(Control.FontFamilyProperty,Inter),new Setter(Control.FontSizeProperty,14.0)}};
     }
+    Action refreshNotice;
+    Grid HeaderIdentity(FrameworkElement brand){
+        // Both faces share the caption slot. A long notice must never resize the dock.
+        var slot=new Grid{Height=48,VerticalAlignment=VerticalAlignment.Center};
+        AutomationProperties.SetAutomationId(brand,"MonitorIdentity");
+        slot.Children.Add(brand);
+        var notice=new DockPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,10,0)};
+        var dragon=Brand(56,poses.Value[(int)Pose.Inspect]);
+        dragon.Margin=new Thickness(-5,-4,1,-4);
+        notice.Children.Add(dragon);
+        var paper=SystemParameters.HighContrast?SystemColors.WindowBrush:Paint("#EAF0F5");
+        var ink=SystemParameters.HighContrast?SystemColors.WindowTextBrush:Paint(Ink);
+        var accent=SystemParameters.HighContrast?ink:Paint(Amber);
+        var tail=new Path{Data=Geometry.Parse("M11,0 Q8,5 0,7 Q6,13 11,14 Z"),Fill=paper,
+            Width=11,Height=14,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,-2,0)};
+        notice.Children.Add(tail);
+        message.Foreground=ink;
+        message.TextWrapping=TextWrapping.Wrap;
+        message.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;
+        message.LineHeight=18;message.MaxHeight=36;
+        var content=new DockPanel();
+        var dot=new Ellipse{Width=7,Height=7,Fill=accent,Margin=new Thickness(0,0,10,0)};
+        var arrow=new Path{Data=Geometry.Parse("M1,1 L5,5 9,1"),Stroke=ink,StrokeThickness=1.6,
+            StrokeLineJoin=PenLineJoin.Round,Width=10,Height=6,Margin=new Thickness(12,0,0,0),
+            VerticalAlignment=VerticalAlignment.Center,Opacity=.75,RenderTransformOrigin=new Point(.5,.5)};
+        DockPanel.SetDock(arrow,Dock.Right);
+        content.Children.Add(dot);content.Children.Add(arrow);content.Children.Add(message);
+        var bubble=new Border{Background=paper,CornerRadius=new CornerRadius(15),Child=content,
+            BorderBrush=ink,BorderThickness=new Thickness(SystemParameters.HighContrast?1:0),
+            Padding=new Thickness(13,4,13,4),MinHeight=36};
+        var full=WrapText("",14,Ink);full.Foreground=ink;full.LineHeight=22;
+        var scroll=Scroller();scroll.MaxHeight=225;scroll.Content=full;
+        scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        var detail=new Border{Child=scroll,Background=paper,Padding=new Thickness(16,12,16,12),
+            CornerRadius=new CornerRadius(13),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
+            BorderBrush=SystemParameters.HighContrast?ink:Paint(Teal),BorderThickness=new Thickness(1),
+            Visibility=Visibility.Collapsed};
+        AutomationProperties.SetAutomationId(detail,"NoticeDetails");
+        Panel.SetZIndex(detail,9);
+        windowStage.Children.Add(detail);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(detail,true);
+        void Collapse(){
+            detail.Visibility=Visibility.Collapsed;
+            arrow.RenderTransform=Transform.Identity;
+        }
+        Button button=null;
+        void Toggle(){
+            if(detail.IsVisible){Collapse();return;}
+            var origin=button.TranslatePoint(new Point(0,button.ActualHeight),windowStage);
+            detail.Margin=new Thickness(origin.X,origin.Y+6,12,0);
+            detail.Width=Math.Max(1,Math.Min(600,windowStage.ActualWidth-origin.X-14));
+            detail.Visibility=Visibility.Visible;
+            scroll.ScrollToTop();
+            arrow.RenderTransform=new RotateTransform(180);
+        }
+        button=Btn("",Toggle,stretch:true);
+        button.HorizontalAlignment=HorizontalAlignment.Left;
+        button.Height=double.NaN;button.Margin=button.Padding=new Thickness(0);
+        button.Content=bubble;button.Background=Brushes.Transparent;
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(button,true);
+        AutomationProperties.SetAutomationId(button,"HeaderNotice");
+        AutomationProperties.SetLiveSetting(button,AutomationLiveSetting.Polite);
+        notice.Children.Add(button);
+        slot.Children.Add(notice);
+        PreviewMouseDown+=(s,e)=>{if(detail.IsVisible&&!button.IsMouseOver&&!detail.IsMouseOver)Collapse();};
+        PreviewKeyDown+=(s,e)=>{
+            if(!detail.IsVisible)return;
+            if(e.Key==System.Windows.Input.Key.Escape){Collapse();button.Focus();e.Handled=true;}
+            else if(System.Windows.Input.Keyboard.Modifiers==System.Windows.Input.ModifierKeys.Control)Collapse();
+        };
+        Deactivated+=(s,e)=>Collapse();
+        SizeChanged+=(s,e)=>Collapse();
+        refreshNotice=()=>{
+            bool show=message.Text.Length>0;
+            bool changed=show!=(notice.Visibility==Visibility.Visible);
+            if(!show)Collapse();
+            else{
+                full.Text=message.Text.Replace("      ·      ",Environment.NewLine);
+                AutomationProperties.SetName(button,full.Text);
+            }
+            if(!changed)return;
+            brand.Visibility=show?Visibility.Hidden:Visibility.Visible;
+            notice.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            if(IsVisible&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast){
+                var face=show?notice:brand;
+                face.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0,1,
+                    TimeSpan.FromMilliseconds(140)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
+            }
+        };
+        refreshNotice();
+        return slot;
+    }
     Action refreshCaption;
     StackPanel WindowControls(Window window,double height){
         bool resize=window.ResizeMode==ResizeMode.CanResize;
@@ -60,6 +152,7 @@ partial class MonitorWindow {
         Refresh();
         return controls;
     }
+    static readonly System.Collections.Generic.Dictionary<string,Geometry> iconShapes=new System.Collections.Generic.Dictionary<string,Geometry>();
     static FrameworkElement Symbol(string id,double size,string color=Teal){
         string main,detail=null;
         switch(Loc.English(id)){
@@ -104,7 +197,7 @@ partial class MonitorWindow {
         }
         var grid=new Grid{Width=24,Height=24};
         void Draw(string data,string ink){
-            var shape=Geometry.Parse(data);shape.Freeze();
+            if(!iconShapes.TryGetValue(data,out var shape)){shape=Geometry.Parse(data);shape.Freeze();iconShapes[data]=shape;}
             grid.Children.Add(new Path{Data=shape,Stroke=Paint(ink),StrokeThickness=size>30?1.65:1.9,
                 StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
         }

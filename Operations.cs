@@ -25,9 +25,9 @@ partial class MonitorWindow {
     readonly StringBuilder shellBuffer=new StringBuilder(),logBuffer=new StringBuilder();
     bool OpsReady=>!demo&&feed.Live&&!feed.Stopping&&!fresh;
     void ResetOperations(){
-        opsSession++;opsBusy=false;showContainers=false;
+        opsSession++;opsBusy=false;showContainers=false;ResetPackages();ResetAgentMaintenance();
         StopLogs();CloseShell();
-        machines=null;journal=null;operation=target=logName=opsError=logSearch=containerSearch=commandDraft=shellStatus="";
+        ResetAudit();logSnapshots.Clear();machines=null;journal=null;operation=target=logName=opsError=logSearch=containerSearch=commandDraft=shellStatus="";
         shellView=null;consoleInput=null;schemeButton=null;schemePopup=null;shellBuffer.Clear();
     }
     void RedrawOps(){
@@ -157,7 +157,12 @@ partial class MonitorWindow {
         if(session!=opsSession)return null;
         opsBusy=false;
         if(result==null||result.S("error")!=""){
-            opsError=Tr(result.S("error")=="timeout"?"Ops.timeout":"Ops.denied");
+            opsError=Tr(command.StartsWith("release ")&&result.S("error")=="expired"?"Ubuntu.expired":
+                (command.StartsWith("packages ")||command.StartsWith("release "))&&result.S("error")=="maintenance"?"Pkg.busy":
+                command.StartsWith("packages ")&&result.S("error")=="verify"?"Pkg.verify":
+                result.S("error")=="timeout"?"Ops.timeout":
+                command.StartsWith("packages ")&&result.S("error")=="expired"?"Pkg.expired":
+                command.StartsWith("packages ")&&result.S("error")=="unavailable"?"Pkg.unavailable":"Ops.denied");
             RedrawOps();return null;
         }
         return result;
