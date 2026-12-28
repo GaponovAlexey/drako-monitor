@@ -142,7 +142,11 @@ partial class MonitorWindow {
     static UIElement RunCharts(Row a,Row b){
         bool comparable=SameRunSettings(a,b)&&a.S("complete")=="True"&&b.S("complete")=="True";
         var panel=Stack();
-        var stages=new[]{"1","4","8","16"};
+        // Middle steps of a realistic run follow its own limit. Only the common first load and full speed compare.
+        bool real=a.S("scenario")=="real"||b.S("scenario")=="real";
+        var rates=real?new[]{"16"}:new[]{"1","4","8","16"};
+        var stages=!real?rates:a.N("c1Target")==b.N("c1Target")?new[]{"1","16"}:rates;
+        string Name(string stage)=>!real?stage:stage=="16"?"MAX":Times(a.N("c1Target"));
         double Change(string key)=>RelativeChange(a.N(key),b.N(key)) is double d?d:double.NaN;
         string Span(Row run,string prefix){
             double seconds=run.N(prefix+"SpanSec");
@@ -157,7 +161,7 @@ partial class MonitorWindow {
             Grid Value(Row run,double n,bool before,int i){
                 string color=before?Blue:Teal;
                 string legend=Tr(before?"Period.before":"Period.after");
-                if(direction!=0&&!queueChart)legend+="  ·  "+Span(run,"c"+stages[i]);
+                if(direction!=0&&!queueChart)legend+="  ·  "+Span(run,new string(keys[i].TakeWhile(ch=>ch=='c'||char.IsDigit(ch)).ToArray()));
                 var tag=T(legend,12,Muted);tag.Width=direction==0||queueChart?72:120;tag.ToolTip=legend;
                 var track=new Grid{Height=7,VerticalAlignment=VerticalAlignment.Center};
                 double fraction=n>0?Math.Min(1,n/max):0;
@@ -189,7 +193,7 @@ partial class MonitorWindow {
             stack.Children.Add(caption);
             return Card(stack);
         }
-        string[] Keys(string suffix)=>stages.Select(s=>"c"+s+suffix).ToArray();
+        string[] Keys(string suffix,string[] steps)=>steps.Select(s=>"c"+s+suffix).ToArray();
         string Ms(double n)=>Num(n," "+Tr("ms"),"0.000");
         void Group(Border first,Border second){
             var grid=Columns(2,first,second);
@@ -200,8 +204,8 @@ partial class MonitorWindow {
             panel.Children.Add(grid);
         }
         Group(
-            Chart(Tr("Bench.aps")+" ↑   ·   "+Tr("Bench.clients"),Tr("Runs.stage"),Keys("ActionsSec"),stages,n=>Num(n),1),
-            Chart("P95 ↓   ·   "+Tr("Bench.execution"),Tr("Runs.delay"),Keys("P95Ms"),stages,Ms,-1));
+            Chart(Tr("Bench.aps")+" ↑   ·   "+Tr(real?"Bench.realFull":"Bench.clients"),Tr(real?"Runs.realRate":"Runs.stage"),Keys("ActionsSec",rates),rates.Select(Name).ToArray(),n=>Num(n),1),
+            Chart("P95 ↓   ·   "+Tr("Bench.execution"),Tr(real?"Runs.realDelay":"Runs.delay"),Keys("P95Ms",stages),stages.Select(Name).ToArray(),Ms,-1));
         string queue=Num(a.N("actions"))+(a.N("actions")==b.N("actions")?"":" → "+Num(b.N("actions")));
         Group(
             Chart(Tr("Bench.burst")+"  ·  "+queue+" ↓",Tr("Runs.queueHelp"),new[]{"queueP95Ms","queueSpanSec"},new[]{"P95",Tr("Runs.full")},Ms,-1),
@@ -220,8 +224,8 @@ partial class MonitorWindow {
             (good?better:worse).Children.Add(line);
         }
         foreach(string stage in stages){
-            string label=Tr("Bench.clients")+"  ·  "+stage;
-            Explain("c"+stage+"ActionsSec",label,"Runs.more","Runs.less",true);
+            string label=Tr(real?"Bench.load":"Bench.clients")+"  ·  "+Name(stage);
+            if(rates.Contains(stage))Explain("c"+stage+"ActionsSec",label,"Runs.more","Runs.less",true);
             Explain("c"+stage+"P95Ms",label,"Runs.faster","Runs.slower");
         }
         Explain("queueP95Ms",Tr("Bench.burst"),"Runs.faster","Runs.slower");
@@ -235,7 +239,7 @@ partial class MonitorWindow {
         if(shared!=null){
             double rate=Change("c"+shared+"ActionsSec"),delay=Change("c"+shared+"P95Ms");
             if(Math.Abs(rate)>=.05&&Math.Abs(delay)>=.05){
-                string context=Tr("Bench.clients")+"  ·  "+shared+"     ";
+                string context=Tr(real?"Bench.load":"Bench.clients")+"  ·  "+Name(shared)+"     ";
                 string throughput=string.Format(Tr(rate>0?"Runs.more":"Runs.less"),Num(Math.Abs(rate)," %","0.0"));
                 string latency=string.Format(Tr(delay<0?"Runs.faster":"Runs.slower"),Num(Math.Abs(delay)," %","0.0"));
                 var lead=WrapText(context+throughput+". "+latency+".",14,Ink,true);

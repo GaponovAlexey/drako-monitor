@@ -109,23 +109,24 @@ partial class MonitorWindow {
         if(screenshots)Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(ExportDemo));
     }
     void DemoBenchmark(DateTime end,Random rng,double mb){
-        benchState="done";benchOrigin=end.AddSeconds(-12);
+        runMix=chosenMix=0;benchState="done";benchOrigin=end.AddSeconds(-12);
         for(int j=0;j<4;j++){
-            int clients=new[]{1,4,8,16}[j],speed=new[]{5240,14800,19200,24160}[j];
-            double delay=new[]{.44,.82,1.36,2.12}[j];
+            int clients=new[]{1,4,8,16}[j],speed=new[]{140,630,2940,4200}[j];
+            double delay=new[]{3.1,3.8,9.6,24.5}[j],target=new[]{10,45,210,300}[j];
             benchSteps.Add(new Row{{"clients",clients},{"span",3},{"actions",speed*3},{"aps",speed},
-                {"qps",speed*1.15},{"mean",clients*1000.0/speed},{"p95",delay},{"peak",delay*5}});
+                {"qps",speed},{"mean",delay*.42},{"p95",delay},{"peak",delay*5},{"target",j==3?0:target},{"factor",target},{"errors",0}});
             for(int i=0;i<30;i++){
                 double t=j*3+i*.1,noise=rng.NextDouble(),aps=speed*(.92+noise*.16);
                 var point=new Row{{"time",t},{"timestamp",benchOrigin.AddSeconds(t)},{"clients",clients},
-                    {"aps",aps},{"qps",aps*1.15},{"latency",delay*(1.18-noise*.36)},
-                    {"cpu",new[]{20,54,71,92}[j]+noise*7},{"cpuWait",noise*2},{"ramPct",39+t*.6},
+                    {"aps",aps},{"qps",aps},{"latency",delay*(1.18-noise*.36)},
+                    {"cpu",new[]{6,19,63,91}[j]+noise*7},{"cpuWait",noise*2},{"ramPct",39+t*.6},
                     {"ioBusy",13+j*6+noise*8},{"rdRate",noise*mb},{"wrRate",mb*(j+noise*4+(i==6?22:0))},
                     {"rxRate",noise*28000},{"txRate",(noise+j)*45000}};
                 loadSamples.Add(point);benchSamples.Add(point);
             }
         }
-        burstResult=new Row{{"actions",1000},{"clients",8},{"span",.08},{"mean",39.1},{"p95",72.5},{"peak",80},{"aps",12500},{"mix",0}};
+        benchPlan=new Row{{"coverage",97.2},{"statements",164},{"days",6.5}};
+        burstResult=new Row{{"actions",1000},{"clients",16},{"span",.24},{"mean",118},{"p95",226},{"peak",240},{"aps",4170},{"errors",0},{"mix",0}};
         burstHistory.Add(burstResult);
     }
     void ExportDemo(){

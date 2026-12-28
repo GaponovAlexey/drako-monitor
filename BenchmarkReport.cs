@@ -67,14 +67,15 @@ partial class MonitorWindow {
         var origin=benchOrigin;
         int size=runSize,seconds=runSeconds;
         var weights=mixWeights[runMix];
+        var plan=benchPlan;
         string state=BenchmarkComplete?"complete":benchState=="cancelled"?"cancelled":"incomplete";
-        double gain=benchSteps.Count==4?BenchGain():double.NaN;
+        double gain=benchSteps.Count==4&&!Realistic(runMix)?BenchGain():double.NaN;
         string findings=BenchmarkComplete?string.Join(" ",BenchmarkAdvice().Select(a=>a.text)):"NA";
         var timeline=currentTimeline=Task.Run(()=>SecondsOfTest(samples));
-        reportSource=new Lazy<Task<string>>(()=>Task.Run(async()=>BuildReport(samples,stages,db,origin,size,seconds,weights,state,gain,findings,await timeline)));
+        reportSource=new Lazy<Task<string>>(()=>Task.Run(async()=>BuildReport(samples,stages,db,origin,size,seconds,weights,plan,state,gain,findings,await timeline)));
     }
 
-    static string BuildReport(Row[] samples,Row[] stages,Row db,DateTime origin,int size,int seconds,int[] weights,string state,double gain,string findings,Row[] timeline){
+    static string BuildReport(Row[] samples,Row[] stages,Row db,DateTime origin,int size,int seconds,int[] weights,Row plan,string state,double gain,string findings,Row[] timeline){
         var output=new StringBuilder();
         void Line(params string[] cells)=>output.AppendLine(string.Join("\t",cells));
         string F(double n)=>double.IsNaN(n)||double.IsInfinity(n)?"NA":n.ToString("0.######",CultureInfo.InvariantCulture);
@@ -85,22 +86,34 @@ partial class MonitorWindow {
         Line("Drako Monitor "+typeof(MonitorWindow).Assembly.GetName().Version+" | PostgreSQL stress test | "+state);
         Line("First sample received UTC",origin==default?"NA":origin.ToString("O",CultureInfo.InvariantCulture));
         Line("Completed stages",stages.Length+" / 5","Sample count",samples.Length.ToString(),"Observed seconds",F(samples.LastOrDefault().N("time")-zero));
+        bool real=weights==null;
+        if(real){
+            Line("Temporary copy of the monitored cluster on the same host, deleted after the test. No application or client network latency.");
+            Line("The most used statements of the application, chosen by total time and by number of calls. Values are taken from the copied rows and matched to the recorded time and row count.");
+            Line("Coverage: database time %",F(plan.N("coverage")),"calls %",F(plan.N("callCoverage")),"statements",F(plan.N("statements")));
+            Line("Average recorded load: calls per second",F(plan.N("today")),"statistics cover days",F(plan.N("days")),"copy_B",F(plan.N("copy")));
+            Line("Load factor 1 = average database work per second since the statistics were reset. Busy hours are above this average.");
+            Line("Planned: three stages with random arrivals (pauses included), then full speed, "+seconds/4+" s each, then "+size+" queued actions (not concurrent users).");
+            Line("16 connections in every stage. The clients column is a stage label: 1, 4, 8 = paced stages, 16 = full speed.");
+            Line("Copied planner and memory settings. Each action is one statement in its own transaction. Foreign and network extensions are removed from the copy.");
+        }else{
         Line("Temporary local PostgreSQL cluster. 100000 synthetic tasks. No application or client network latency.");
         Line("Planned: 1/4/8/16 connections for "+seconds/4+" s each, then "+size+" queued actions (not concurrent users).");
         Line("Mix %: list / search / update+history",string.Join("/",weights));
         Line("List: latest 20 tasks per owner. Search: substring in title. Write: toggle status and insert history in a transaction.");
         Line("pgbench prepared mode. shared_buffers=32MB, work_mem=1MB, max_connections=24, parallel gather workers=0.");
         Line("Throughput change 8 to 16 connections (%)",F(gain));
-        Line("Monitor observations at 16 connections",findings);
+        }
+        Line(real?"Monitor observations":"Monitor observations at 16 connections",findings);
         Line("NA = unavailable. Host metrics include other workloads. Rates are per second. Times below are milliseconds unless noted.");
         Line("\n[Stages] Queue times include waiting from the first start. Query counts exclude transaction boundaries.");
-        Line("phase","clients","elapsed_s","actions","queries","actions_s","queries_s","mean_ms","p95_ms","max_ms","test_cache_hit_pct","test_blocks_hit","test_blocks_read");
-        foreach(var s in stages)Line(Phase(s),Fields(s,"clients","span","actions","queries","aps","qps","mean","p95","peak","benchHitPct","benchHits","benchReads"));
-        Line("\n[Action execution excluding queue wait]");
+        Line("phase","clients","elapsed_s","actions","queries","actions_s","queries_s","mean_ms","p95_ms","max_ms","test_cache_hit_pct","test_blocks_hit","test_blocks_read","times_average_load","planned_times_average","errors");
+        foreach(var s in stages)Line(Phase(s),Fields(s,"clients","span","actions","queries","aps","qps","mean","p95","peak","benchHitPct","benchHits","benchReads","factor","target","errors"));
+        Line(real?"\n[Actions by kind] Paced stages and the queue include waiting for a free connection.":"\n[Action execution excluding queue wait]");
         Line("phase","clients","operation","actions","mean_ms","p95_ms","max_ms");
         foreach(var s in stages)foreach(var a in s.Rows("breakdown")){
             double kind=a.N("kind");
-            Line(Phase(s),F(s.N("clients")),kind==0?"list":kind==1?"search":kind==2?"update_and_history":"unknown",Fields(a,"actions","mean","p95","peak"));
+            Line(Phase(s),F(s.N("clients")),real?kind==0?"read":"change":kind==0?"list":kind==1?"search":kind==2?"update_and_history":"unknown",Fields(a,"actions","mean","p95","peak"));
         }
         Line("\n[Steady stages with completed actions] Sample means, not time weighted. Means require 5 valid samples.");
         Line("clients","samples","cpu_avg_pct","cpu_max_pct","ram_avg_pct","ram_max_pct","disk_busy_avg_pct","disk_busy_max_pct","io_wait_avg_pct","io_wait_max_pct");
@@ -110,7 +123,7 @@ partial class MonitorWindow {
             Line(F(group.Key),rows.Count.ToString(),StatsFor("cpu"),StatsFor("ramPct"),StatsFor("ioBusy"),StatsFor("cpuWait"));
         }
         Line("\n[Observed seconds] Sample means. Delta = change from previous second in percentage points. Jump = largest positive CPU step within 0.5 s. Peak times relative to first sample.");
-        Line("Linux Cached is system memory. Test cache above uses isolated PostgreSQL 15+ stage counters. No production database reads during load.");
+        Line("Linux Cached is system memory. Test cache above uses isolated PostgreSQL 15+ stage counters. No production database reads during load."+(real?" Before the load, statistics and one base backup were read from the monitored server.":"")+"");
         if(timeline.Length>0){
             var columns=timeline[0].Keys.ToArray();
             Line(columns);

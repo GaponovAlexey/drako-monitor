@@ -153,9 +153,10 @@ sealed class Feed {
                 options=profile.CollectorOptions();
                 using var common=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("counters.py"));
                 using var bench=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bench.py"));
+                using var replay=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("replay.py"));
                 using var compat=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("compat.py"));
                 var counters=common.ReadToEnd();
-                var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters);
+                var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters).Replace("# @REPLAY@",replay.ReadToEnd());
                 var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("None  # @COMPAT@",new JavaScriptSerializer().Serialize(compat.ReadToEnd())).Replace("\r","");
                 SendCommand("exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");
             }
@@ -205,10 +206,11 @@ sealed class Feed {
     }
     bool testing;
     public event Action<Row> Benchmark;
+    // No weights: replay the monitored application's own statements on a temporary copy.
     public void RunBenchmark(int count=0,int[] weights=null,int seconds=12){
         if(!Live||Stopping)return;
         if(count>0)testing=true;
-        SendCommand(count==0?"cancel-bench\n":"bench "+count+" "+string.Join(" ",weights)+" "+seconds+"\n");
+        SendCommand(count==0?"cancel-bench\n":weights==null?"bench real "+count+" "+seconds+"\n":"bench "+count+" "+string.Join(" ",weights)+" "+seconds+"\n");
     }
     void Request(){
         if(!Live)return;
@@ -243,7 +245,7 @@ sealed class Feed {
             }
             if(data.TryGetValue("bench",out var result)&&result is Row stage){
                 var state=stage.S("state");
-                bool terminal=state!="sample"&&state!="running"&&state!="stage";
+                bool terminal=!new[]{"sample","running","stage","prepare","plan"}.Contains(state);
                 if(terminal)testing=false;
                 Benchmark?.Invoke(stage);
                 if(terminal&&Live&&!Stopping){timer.Stop();Request();if(Live)timer.Start();}

@@ -15,8 +15,13 @@ partial class MonitorWindow {
     readonly List<Row> benchSteps=new List<Row>();
     readonly Border benchToolbar=new Border{Visibility=Visibility.Collapsed,Margin=new Thickness(15,0,15,0)};
     static readonly int[] burstSizes=MonitorMcp.Sizes;
-    static readonly string[] mixes={"Bench.mixed","Read","Search","Write"};
-    static readonly int[][] mixWeights={new[]{60,25,15},new[]{90,5,5},new[]{15,80,5},new[]{30,10,60}};
+    static readonly string[] mixes={"Bench.real","Bench.mixed","Read","Search","Write"};
+    static readonly int[][] mixWeights={null,new[]{60,25,15},new[]{90,5,5},new[]{15,80,5},new[]{30,10,60}};
+    // The first scenario replays the monitored application's own statements on a temporary copy of its data.
+    static bool Realistic(int mix)=>mix==0;
+    Row benchPlan;
+    string prepStep="",benchReason="";
+    double prepPercent;
     int chosenSeconds=20,runSeconds=20;
     int chosenSize=1000,chosenMix,runSize=1000,runMix;
     static string BenchmarkOptionsPath=>Path.Combine(Profile.Root,"benchmark-options.txt");
@@ -24,9 +29,10 @@ partial class MonitorWindow {
         if(demo||!File.Exists(BenchmarkOptionsPath))return;
         try{
             var fields=File.ReadAllText(BenchmarkOptionsPath).Split(',');
-            if(fields.Length!=3)return;
+            if(fields.Length!=3&&fields.Length!=4)return;
+            // Files with three fields predate the realistic scenario. It becomes the default for them too.
             int mix=Array.IndexOf(MonitorMcp.Profiles,fields[0]);
-            if(mix>=0)chosenMix=mix;
+            if(mix>=0&&fields.Length==4)chosenMix=mix;
             if(int.TryParse(fields[1],out int size)&&burstSizes.Contains(size))chosenSize=size;
             if(int.TryParse(fields[2],out int seconds)&&testDurations.Contains(seconds))chosenSeconds=seconds;
         }catch(IOException){Note(Tr("Bench.optionsError"));}
@@ -38,7 +44,7 @@ partial class MonitorWindow {
         try{
             Directory.CreateDirectory(Profile.Root);
             string path=BenchmarkOptionsPath,temp=path+".new";
-            File.WriteAllText(temp,MonitorMcp.Profiles[chosenMix]+","+chosenSize+","+chosenSeconds);
+            File.WriteAllText(temp,MonitorMcp.Profiles[chosenMix]+","+chosenSize+","+chosenSeconds+",2");
             if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
         }catch(IOException){Note(Tr("Bench.optionsError"));}
          catch(UnauthorizedAccessException){Note(Tr("Bench.optionsError"));}
@@ -46,9 +52,13 @@ partial class MonitorWindow {
     readonly List<Row> burstHistory=new List<Row>();
     static string BurstTitle(int n)=>Tr("Bench.burst")+"  ·  "+Num(n);
     static string MixText(int i){
+        if(Realistic(i))return Tr("Bench.realInfo");
         var w=mixWeights[i];
         return Tr("Bench.list")+" "+w[0]+" %    ·    "+Tr("Search")+" "+w[1]+" %    ·    "+Tr("Bench.edit")+" "+w[2]+" %";
     }
+    static string Times(double n)=>double.IsNaN(n)?"—":"×"+Num(n,"",n<10?"0.#":"N0");
+    // Realistic steps are named by load. Synthetic steps are named by connections.
+    static string StageName(Row stage,int mix)=>!Realistic(mix)?Num(stage.N("clients")):stage.N("clients")==16?Times(stage.N("factor")):Times(stage.N("target"));
     Row burstResult;
     string benchState="";
     readonly List<Row> loadSamples=new List<Row>();
@@ -61,9 +71,11 @@ partial class MonitorWindow {
     DateTime benchOrigin;
     bool benchBurst;
     int benchClients;
+    double benchFactor;
     bool BenchmarkActive=>benchState=="running"||benchState=="stopping";
     void ResetBenchmark(bool newRun=false){
         if(!newRun)burstHistory.Clear();
+        benchPlan=null;prepStep=benchReason="";prepPercent=0;
         reportSource=null;benchOrigin=default;agentRun=false;runId="";
         livePose=pendingPose=Pose.Notes;poseSince=0;
         for(int i=0;i<dialPeaks.Length;i++)dialPeaks[i]=double.NaN;
@@ -72,7 +84,7 @@ partial class MonitorWindow {
     void BenchmarkEvent(Row stage){
         if(!BenchmarkActive)return;
         string state=stage.S("state");
-        if(benchState=="stopping"&&(state=="sample"||state=="running"))return;
+        if(benchState=="stopping"&&new[]{"sample","running","prepare","plan"}.Contains(state))return;
         if(state=="sample"){
             var prev=benchSamples.LastOrDefault();
             Calculate(stage,prev);
@@ -108,12 +120,18 @@ partial class MonitorWindow {
                 burstHistory.Insert(0,stage);
                 if(burstHistory.Count>5)burstHistory.RemoveAt(5);
             }else benchSteps.Add(stage);
+        }else if(state=="prepare"){
+            prepStep=stage.S("step");prepPercent=stage.N("percent");
+        }else if(state=="plan"){
+            benchPlan=stage;
         }else if(state=="running"){
+            prepStep="";benchFactor=stage.N("factor");
             benchClients=(int)stage.N("clients");
             benchBurst=stage.S("burst")=="True";
         }else{
-            benchState=state;
-            if(benchSamples.Count>0||benchSteps.Count>0){CaptureReport();if(!demo&&!Profile.FirstRun&&mcpProfile!=""&&mcpProfile==GrantName()&&runId!="")RememberReport();}
+            benchState=state;benchReason=stage.S("reason");prepStep="";
+            // A refused or cancelled preparation has measured nothing yet.
+            if(benchSteps.Count>0||benchSamples.Count>0&&!Realistic(runMix)){CaptureReport();if(!demo&&!Profile.FirstRun&&mcpProfile!=""&&mcpProfile==GrantName()&&runId!="")RememberReport();}
         }
         if(page==9&&IsVisible)refreshBenchmark?.Invoke();
     }
@@ -126,8 +144,11 @@ partial class MonitorWindow {
         if(d.S("benchReason")=="root")return Tr("Bench.root");
         if(d.S("missingTools")!="")return Tr("Bench.tools")+"  "+d.S("missingTools");
         if(!BenchReady)return Tr("Bench.online");
+        if(benchState=="running"&&prepStep!="")return Tr("Bench.step."+prepStep)+(prepPercent>0?"   "+Percent(prepPercent):"…");
         if(benchState=="running"&&benchClients>0)return Tr("Bench.running")+"   ·   "+
-            (benchBurst?BurstTitle(runSize):Tr("Bench.clients")+"  "+benchClients+"   /   16");
+            (benchBurst?BurstTitle(runSize):Realistic(runMix)?benchFactor>0?string.Format(Tr("Bench.realNow"),Times(benchFactor)):Tr("Bench.realFull"):
+            Tr("Bench.clients")+"  "+benchClients+"   /   16");
+        if(benchState=="failed"&&benchReason!="")return Tr("Bench.why."+benchReason);
         return benchState==""?"":Tr("Bench."+benchState);
     }
     double BenchGain()=>Pct(benchSteps[3].N("aps")-benchSteps[2].N("aps"),benchSteps[2].N("aps"));
@@ -310,9 +331,10 @@ partial class MonitorWindow {
                 Background=Paint(rate==max?Teal:Blue),Opacity=rate==max?1:.65,
                 VerticalAlignment=VerticalAlignment.Bottom,RenderTransformOrigin=new Point(.5,1),RenderTransform=rise};
             var slot=new Grid{Height=34,Children={bar}};
-            var label=T(Num(r.N("clients")),12,Muted);label.TextAlignment=TextAlignment.Center;
-            var cell=Stack(slot,label);cell.Width=25;
-            cell.ToolTip=Tr("Bench.clients")+"  "+Num(r.N("clients"))+"   ·   "+Tr("Bench.aps")+"  "+Num(rate);
+            bool real=Realistic(runMix);
+            var label=T(StageName(r,runMix),12,Muted);label.TextAlignment=TextAlignment.Center;
+            var cell=Stack(slot,label);cell.Width=real?50:25;
+            cell.ToolTip=(real?Tr("Bench.load"):Tr("Bench.clients"))+"  "+StageName(r,runMix)+"   ·   "+Tr("Bench.aps")+"  "+Num(rate);
             bars.Children.Add(cell);
             int delay=i*80;
             BenchMotion(bar,on=>rise.BeginAnimation(ScaleTransform.ScaleYProperty,on?
@@ -325,6 +347,19 @@ partial class MonitorWindow {
         var busy=HighStage();
         double PeakOf(string key)=>busy.Select(x=>x.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max();
         double cpu=StageMean(busy,"cpu"),wait=StageMean(busy,"cpuWait"),ram=PeakOf("ramPct");
+        if(Realistic(runMix)){
+            foreach(var stage in new[]{benchSteps[0],benchSteps[2]}){
+                double id=stage.N("clients");
+                yield return (string.Format(Tr("Bench.realStage"),Times(stage.N("target")),
+                    Percent(StageMean(loadSamples.Where(x=>x.N("clients")==id).ToList(),"cpu")),QueryTime(stage.N("p95"))),null,null);
+            }
+            double errors=benchSteps.Concat(new[]{burstResult}).Sum(s=>s.N("errors"));
+            if(errors>0)yield return (string.Format(Tr("Bench.realErrors"),Num(errors)),null,null);
+            if(wait>=10)yield return (string.Format(Tr("Bench.realIo"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
+            if(ram>=90)yield return (Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
+            yield return (string.Format(Tr("Bench.realScope"),Percent(benchPlan.N("coverage")),Num(benchPlan.N("statements")),Duration(benchPlan.N("days")*86400)),null,null);
+            yield break;
+        }
         if(cpu>=90)yield return (string.Format(Tr("Bench.hot"),Percent(cpu)),null,null);
         if(wait>=10)yield return (string.Format(Tr("Bench.io"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
         if(ram>=90)yield return (Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
@@ -341,7 +376,9 @@ partial class MonitorWindow {
         }
         var progress=Line(steps,T("   "+count+" / 5    "+Percent(count*20),13,complete?Teal:Muted,true));
         progress.VerticalAlignment=VerticalAlignment.Center;
-        var title=complete?string.Format(Tr("Bench.cleared"),Num(runSize),QueryTime(burstResult.N("peak"))):Tr("Bench.summary");
+        bool real=Realistic(runMix);
+        double capacity=benchSteps.FirstOrDefault(s=>s.N("clients")==16).N("factor");
+        var title=complete&&real?string.Format(Tr("Bench.realCleared"),Times(capacity)):complete?string.Format(Tr("Bench.cleared"),Num(runSize),QueryTime(burstResult.N("peak"))):Tr("Bench.summary");
         var heading=Heading(title,"transactions",17);
         heading.Margin=new Thickness(0,0,14,0);
         var panel=Stack(Pair(heading,Line(clock,progress)));
@@ -368,9 +405,9 @@ partial class MonitorWindow {
         var findings=BenchmarkAdvice().ToList();
         foreach(var finding in findings)Note(finding.text,finding.open,finding.label);
         bool pressure=findings.Any(f=>f.open!=null);
-        var resultPose=pressure?Pose.Hot:gain>=10&&!double.IsNaN(StageMean(HighStage(),"cpu"))?Pose.Cheer:Pose.Inspect;
-        var growth=Stack(Heading(Tr("Bench.compare"),"transactions",13),
-            Pair(T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
+        var resultPose=pressure?Pose.Hot:real?capacity>=10?Pose.Cheer:Pose.Inspect:gain>=10&&!double.IsNaN(StageMean(HighStage(),"cpu"))?Pose.Cheer:Pose.Inspect;
+        var growth=Stack(Heading(Tr(real?"Bench.headroom":"Bench.compare"),"transactions",13),
+            Pair(real?T(Times(capacity),20,capacity<3?Amber:Teal,true):T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
         growth.VerticalAlignment=VerticalAlignment.Center;
         var advice=Stack(Heading(Tr("Bench.advice"),"cpu",14),notes);
         var line=new Grid{Margin=new Thickness(0,14,0,0)};
@@ -435,11 +472,12 @@ partial class MonitorWindow {
                 btn.IsEnabled=!BenchmarkActive;
                 System.Windows.Automation.AutomationProperties.SetItemStatus(btn,chosen?"✓":"");
             }
-            mixInfo.Text=MixText(ShownMix());
+            mixInfo.Text=MixText(ShownMix());mixInfo.ToolTip=mixInfo.Text;
             int workers=ShownSize()%8==0?8:4;
-            queueInfo.Text=Tr("Bench.clients")+"  "+workers+"   ×   "+Num(ShownSize()/workers)+"   ·   "+Tr("Bench.queue");
+            bool real=Realistic(ShownMix());
+            queueInfo.Text=real?Tr("Bench.queue"):Tr("Bench.clients")+"  "+workers+"   ×   "+Num(ShownSize()/workers)+"   ·   "+Tr("Bench.queue");
             queueInfo.ToolTip=queueInfo.Text;
-            planInfo.Text=string.Format(Tr("Bench.plan"),Duration((BenchmarkActive?runSeconds:chosenSeconds)/4),Num(ShownSize()));
+            planInfo.Text=string.Format(Tr(real?"Bench.realPlan":"Bench.plan"),Duration((BenchmarkActive?runSeconds:chosenSeconds)/4),Num(ShownSize()));
         }
         UIElement Choices(string heading,string[] names,Action<int> choose,Func<int,bool> picked,TextBlock info){
             var buttons=Columns(names.Length);
@@ -456,7 +494,7 @@ partial class MonitorWindow {
             return section;
         }
         var controls=Columns(2,
-            Choices("Bench.profile",mixes.Select(x=>Tr(x)).ToArray(),i=>chosenMix=i,i=>ShownMix()==i,mixInfo),
+            Choices("Bench.profile",mixes.Select(x=>Tr(x)).ToArray(),i=>{chosenMix=i;Footer();refreshBenchmark?.Invoke();},i=>ShownMix()==i,mixInfo),
             Choices("Bench.burst",burstSizes.Select(n=>Num(n)).ToArray(),i=>chosenSize=burstSizes[i],i=>ShownSize()==burstSizes[i],queueInfo));
         var times=Line(T(Tr("Bench.duration")+"  ",12,Muted,true));
         times.Margin=new Thickness(8,0,10,0);
@@ -518,11 +556,11 @@ partial class MonitorWindow {
             stop.IsEnabled=live&&benchState!="stopping";
             string text=BenchStatus();
             action.ToolTip=live||!BenchReady?text:string.Format(Tr("Bench.durationHelp"),Duration(chosenSeconds/4));
-            status.Text=text==""?Tr("Bench.preview"):text;
+            status.Text=text==""?Tr(Realistic(chosenMix)?"Bench.realPreview":"Bench.preview"):text;
             if(benchState!=""&&!live)status.Text+="   ·   "+Tr(mixes[runMix])+"   ·   "+Duration(runSeconds)+"   ·   "+BurstTitle(runSize);
             bool complete=BenchmarkComplete;
             finalStage=complete?(finalStage??HighStage()):null;
-            gaugeCaption.Text=complete?Tr("Bench.stageLoad"):live?Tr("Bench.live"):Tr("Bench.current");
+            gaugeCaption.Text=complete?Tr(Realistic(runMix)?"Bench.realStageLoad":"Bench.stageLoad"):live?Tr("Bench.live"):Tr("Bench.current");
             int stages=complete?5:Math.Min(4,benchSteps.Count);
             if(agentRun)status.Text="MCP   ·   "+status.Text;
             if(live)status.Text=Percent(stages*20)+"   ·   "+status.Text;
@@ -530,10 +568,10 @@ partial class MonitorWindow {
             var best=benchSteps.OrderByDescending(x=>x.N("aps")).FirstOrDefault();
             speed.Text=Num(live?row.N("aps"):best.N("aps"));
             latency.Text=QueryTime(live?row.N("latency"):best.N("p95"));
-            perf.ToolTip=live?Tr("Bench.running"):Tr("Bench.best")+"   ·   "+Tr("Bench.clients")+"  "+Num(best.N("clients"));
+            perf.ToolTip=live?Tr("Bench.running"):Tr("Bench.best")+"   ·   "+Tr(Realistic(runMix)?"Bench.load":"Bench.clients")+"  "+StageName(best,runMix);
             for(int i=0;i<gauges.Length;i++){
                 string key=dialKeys[i];
-                double n=complete?StageMean(finalStage,key):(live?row:d).N(key);
+                double n=complete?StageMean(finalStage,key):(live?row??benchSamples.LastOrDefault():d).N(key);
                 double highest=complete?finalStage.Select(r=>r.N(key)).Where(x=>x>=0&&x<=100).DefaultIfEmpty(double.NaN).Max():dialPeaks[i];
                 gauges[i].ShowReading(n,highest);
             }
@@ -550,7 +588,7 @@ partial class MonitorWindow {
                     }));
                 }
             }
-            int count=benchSteps.Count+(burstResult==null?0:1)+(benchState==""?chosenSeconds:0);
+            int count=benchSteps.Count+(burstResult==null?0:1)+(benchState==""?chosenSeconds+1000*chosenMix:0);
             if(count!=completed||summaryState!=status.Text){
                 summaryState=status.Text;
                 clock=T("",16,Teal,true);
@@ -568,18 +606,20 @@ partial class MonitorWindow {
         return Stack(gaugeCaption,metrics,plots,Card(summaryRow),tables);
     }
     UIElement BenchTables(){
+        bool real=Realistic(benchState==""?chosenMix:runMix);
         var rows=new[]{1,4,8,16}.Select(c=>{
             var step=benchSteps.FirstOrDefault(x=>x.N("clients")==c);
-            return new[]{Num(c),Num(step.N("actions")),Num(step.N("aps")),Num(step.N("qps")),
+            string name=!real?Num(c):c==16?Tr("Bench.realFull")+(step==null?"":"  "+Times(step.N("factor"))):step==null?"—":Times(step.N("target"));
+            return new[]{name,Num(step.N("actions")),Num(step.N("aps")),Num(step.N(real?"errors":"qps")),
                 QueryTime(step.N("mean")),QueryTime(step.N("p95")),QueryTime(step.N("peak")),
                 Percent(StageMean(loadSamples.Where(x=>x.N("clients")==c).ToList(),"cpu"))};
         });
         var burstRows=burstHistory.Select(r=>new[]{Tr(mixes[(int)r.N("mix")]),Num(r.N("actions")),Num(r.N("clients")),
             Num(r.N("aps")),QueryTime(r.N("mean")),QueryTime(r.N("p95")),QueryTime(r.N("peak"))});
-        var explanation=string.Format(Tr("Bench.durationHelp"),Duration((benchState==""?chosenSeconds:runSeconds)/4))+"  "+Tr("Bench.help");
+        var explanation=string.Format(Tr("Bench.durationHelp"),Duration((benchState==""?chosenSeconds:runSeconds)/4))+"  "+Tr(real?"Bench.realHelp":"Bench.help");
         return Stack(Table(Tr("Bench.results")+(benchState==""?"":"   ·   "+Tr(mixes[runMix])),explanation,
-            new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time","CPU"},
-            new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1,1.0},rows),
+            new[]{real?"Bench.load":"Bench.clients","Bench.actions","Bench.aps",real?"Bench.errors":"Bench.qps","Mean time","P95","Peak time","CPU"},
+            new[]{real?1.7:1.1,1.1,1.2,1.25,1.1,1.1,1.1,1.0},rows),
             Table(Tr("Bench.history"),Tr("Bench.queue"),
                 new[]{"Bench.profile","Bench.actions","Bench.clients","Bench.aps","Mean time","P95","Bench.last"},
                 new[]{1.5,1.0,1.0,1.25,1.2,1.2,1.35},burstRows));

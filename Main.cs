@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.52.0")]
+[assembly:AssemblyFileVersion("1.81.53.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -289,7 +289,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.52";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.53";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -462,7 +462,7 @@ partial class MonitorWindow : Window {
         }
         if(page>=9){
             backDay.Visibility=nextDay.Visibility=now.Visibility=clear.Visibility=cadence.Visibility=Visibility.Collapsed;
-            storeState.Text=demo?Tr("Demo data"):page==9?Tr("Bench.confirm"):Tr("Ops.local");
+            storeState.Text=demo?Tr("Demo data"):page==9?Tr(Realistic(BenchmarkActive?runMix:chosenMix)?"Bench.realConfirm":"Bench.confirm"):Tr("Ops.local");
             return;
         }
         cadence.Visibility=Visibility.Visible;

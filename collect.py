@@ -1221,8 +1221,9 @@ def benchmark(command):
     if bench_proc is not None and bench_proc.poll() is None:
         send_packet({"bench":{"state":"busy"}})
         return
-    match=re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?) (12|20|40|60|120)",command)
-    if not match or sum(map(int,match.groups()[1:4]))!=100:
+    real=re.fullmatch(r"bench real (100|500|1000|2000|3000|5000|10000) (12|20|40|60|120)",command)
+    match=real or re.fullmatch(r"bench (100|500|1000|2000|3000|5000|10000) ([1-9][0-9]?) ([1-9][0-9]?) ([1-9][0-9]?) (12|20|40|60|120)",command)
+    if not match or not real and sum(map(int,match.groups()[1:4]))!=100:
         send_packet({"bench":{"state":"failed"}})
         return
     try:
@@ -1254,7 +1255,12 @@ def benchmark(command):
         except BlockingIOError:
             send_packet({"bench":{"state":"busy"}})
             return
-        bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder,*match.groups()],
+        arguments=[*match.groups()]
+        if real:
+            # The replay reads the workload and takes its copy through the same access as the monitor.
+            at=psql.index("psql")
+            arguments.append(json.dumps(dict(prefix=psql[:at],connection=psql[at+4:],database=database)))
+        bench_proc=subprocess.Popen([sys.executable,"-I","-u","-c",bench_script,folder,*arguments],
             cwd="/tmp",stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             text=True,start_new_session=True,pass_fds=(lease.fileno(),))
         threading.Thread(target=relay_benchmark,args=(bench_proc,),daemon=True).start()

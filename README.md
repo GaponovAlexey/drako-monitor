@@ -51,7 +51,7 @@ Check backup age, certificate expiry, hourly patterns and approximate network lo
 
 ## Stress test
 
-Watch throughput, latency and resource use across four load levels. Export the results to compare runs. The benchmark uses synthetic data in a temporary PostgreSQL instance and shares CPU and disk with your services. Prefer a staging host. Queued actions do not predict concurrent users.
+Watch throughput, latency and resource use across four load levels. Export the results to compare runs. Real workload repeats your application's own most frequent queries on a temporary copy of your database, kept on the same server and deleted afterwards. Other workloads use synthetic data. Every test runs in a temporary PostgreSQL instance and shares CPU and disk with your services. Prefer a staging host. Queued actions do not predict concurrent users.
 
 [![Simulated benchmark and completed report](screenshots/stress-test.png)](screenshots/stress-test.png)
 

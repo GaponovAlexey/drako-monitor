@@ -80,9 +80,10 @@ CREATE INDEX task_owner ON task(owner_id,touched DESC);
 CREATE TABLE activity(task_id int REFERENCES task, created timestamptz DEFAULT now());
 ANALYZE task;
 """
+realistic=len(sys.argv)==5
 burst_size=int(sys.argv[2])
-weights=tuple(map(int,sys.argv[3:6]))
-stage_seconds=int(sys.argv[6])//4
+weights=() if realistic else tuple(map(int,sys.argv[3:6]))
+stage_seconds=0 if realistic else int(sys.argv[6])//4
 scripts = [
     "SELECT id,title,done FROM task WHERE owner_id=:uid ORDER BY touched DESC LIMIT 20;",
     "SELECT id,title FROM task WHERE owner_id=:uid AND title ILIKE '%ab%' LIMIT 10;",
@@ -210,9 +211,18 @@ def main():
                     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,check=True)
             os.chdir("/tmp")
 
+# @REPLAY@
+
 try:
-    main()
+    if realistic:
+        replay()
+    else:
+        main()
     snapshot(clients=0,aps=0,qps=0)
     emit("done")
-except Exception:
-    emit("cancelled" if cancel.is_set() else "failed")
+except Exception as error:
+    if os.environ.get("REPLAY_TRACE"):
+        import traceback
+        traceback.print_exc()
+    reason=str(error) if type(error).__name__=="Refused" else ""
+    emit("cancelled" if cancel.is_set() else "failed",reason=reason)

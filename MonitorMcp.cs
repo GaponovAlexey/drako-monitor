@@ -112,7 +112,7 @@ sealed class MonitorMcp:IDisposable {
         new{name,description,inputSchema=new{type="object",properties,required,additionalProperties=false},
             annotations=new{readOnlyHint=!write,destructiveHint=write,idempotentHint=!write,openWorldHint=false}};
     static readonly string[] versions={"2025-11-25","2025-06-18","2025-03-26","2024-11-05"};
-    public static readonly string[] Profiles={"mixed","read","search","write"};
+    public static readonly string[] Profiles={"real","mixed","read","search","write"};
     public static readonly int[] Sizes={100,500,1000,2000,3000,5000,10000};
     public static readonly int[] Seconds={12,20,40,60,120};
     static readonly object periodArg=new{type="integer",@enum=new[]{5,60,1440},@default=60};
@@ -146,9 +146,9 @@ sealed class MonitorMcp:IDisposable {
         Tool("monitor_status","Current connected server metrics, stress test progress and permissions.",new{},new string[0]),
         Tool("monitor_reports","List saved stress reports newest first, up to 20 per page. Increase offset by 20 for older reports (500 retained).",new{offset=offsetArg},new string[0]),
         Tool("monitor_timeline","Stress report by observed second. CPU and memory peaks, changes in percentage points, Linux cache, I/O and throughput. Offset is a row index.",new{runId=idArg,offset=offsetArg},new[]{"runId"}),
-        Tool("monitor_report","Read a report page. Follow nextOffset until null. Monitored queries are cumulative, separate from synthetic actions.",
+        Tool("monitor_report","Read a report page. Follow nextOffset until null. Monitored queries are cumulative, separate from test actions.",
             new{runId=new{type="string"},offset=new{type="integer",minimum=0}},new[]{"runId"}),
-        Tool("monitor_start","Only with load permission. Starts a real resource-intensive PostgreSQL test on the selected host in a temporary cluster. Queue size is actions, not users.",
+        Tool("monitor_start","Only with load permission. Starts a resource-intensive PostgreSQL test on the selected host in a temporary cluster. Scenario real copies the whole cluster for the length of the test and replays the application's own most used statements with natural pauses: 10x the average load, a middle step, 70% of capacity, full speed. The copy is deleted afterwards. Other scenarios use synthetic data. Queue size is actions, not users.",
             new{scenario=new{type="string",@enum=Profiles},actions=new{type="integer",@enum=Sizes},seconds=new{type="integer",@enum=Seconds}},new[]{"scenario","actions","seconds"},true),
         Tool("monitor_cancel","Stop the specified running MCP test. Cannot stop manual tests.",new{runId=new{type="string"}},new[]{"runId"},true)
     };

@@ -202,6 +202,11 @@ partial class MonitorWindow {
             data[prefix+"SpanSec"]=Finite(stage.N("span"));
             data[prefix+"ActionsSec"]=Finite(stage.N("aps"));
             data[prefix+"P95Ms"]=Finite(stage.N("p95"));
+            if(Realistic(runMix)){
+                data[prefix+"Factor"]=Finite(stage.N("factor"));
+                data[prefix+"Target"]=Finite(stage.N("target"));
+                data[prefix+"Errors"]=Finite(stage.N("errors"));
+            }
         }
         foreach(var s in benchSteps)data["c"+s.S("clients")+"CacheHitPct"]=Finite(s.N("benchHitPct"));
         data["queueSpanSec"]=Finite(burstResult.N("span"));

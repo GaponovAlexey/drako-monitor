@@ -176,7 +176,7 @@ partial class MonitorWindow {
         double zero=benchSamples.FirstOrDefault().N("time");
         var info=new{cpuPeakPct=Finite(peakCpu.N("cpu")),cpuPeakAtSec=Finite(peakCpu.N("time")-zero),
             memoryPeakPct=Finite(peakRam.N("ramPct")),memoryPeakAtSec=Finite(peakRam.N("time")-zero),snapshotUtc=DateTime.UtcNow.ToString("O"),stale=false,runId,startedUtc=benchOrigin.ToString("O"),scenario=MonitorMcp.Profiles[runMix],
-            actions=runSize,seconds=runSeconds,complete=BenchmarkComplete,byAgent=agentRun};
+            actions=runSize,seconds=runSeconds,complete=BenchmarkComplete,byAgent=agentRun,timesAverageLoad=Finite(benchSteps.FirstOrDefault(s=>s.N("clients")==16).N("factor"))};
         // Materialize the text and second buckets once, without holding onto the original samples.
         _=reportSource.Value;
         reports.Insert(0,(runId,info,reportSource));
@@ -219,7 +219,7 @@ partial class MonitorWindow {
                     cpuPct=Metric("cpu"),memoryPct=Metric("ramPct"),diskUsedPct=Metric("diskPct"),diskBusyPct=Metric("ioBusy"),
                     ioWaitPct=Metric("cpuWait"),availableBytes=Metric("avail"),diskFreeBytes=Metric("diskFree"),
                     readBytesSec=Metric("rdRate"),writeBytesSec=Metric("wrRate"),rxBytesSec=Metric("rxRate"),txBytesSec=Metric("txRate"),
-                    testActionsSec=Metric("aps"),testP95ms=Metric("latency"),activeDbSessions=Metric("active"),waitingLocks=Metric("waiting"),
+                    preparing=BenchmarkActive&&prepStep!=""?prepStep:null,failure=benchState=="failed"&&benchReason!=""?benchReason:null,testActionsSec=Metric("aps"),testTimesAverage=Metric("factor"),testP95ms=Metric("latency"),activeDbSessions=Metric("active"),waitingLocks=Metric("waiting"),
                     sessions=SessionCounts(connected?latestRow:null),sessionsUtc=connected?StampUtc(latestRow):null,
                     sessionsStale=!connected||Stale(latestRow),reportArchiveWarning,reportArchiveLoading=!reportReads.IsCompleted,reportSavePending=!reportWrites.IsCompleted||!updateWrites.IsCompleted});
             case "monitor_db_budget" when Only("offset"):
