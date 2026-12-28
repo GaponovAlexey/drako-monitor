@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.51.0")]
+[assembly:AssemblyFileVersion("1.81.52.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -55,7 +55,28 @@ partial class MonitorWindow : Window {
     readonly DockPanel root=new DockPanel();
     readonly Button toggle;
     bool fresh,saveAfterLogin;
+    const string LinkKey=@"Software\Classes\drako-monitor";
+    static string LinkCommand=>"\""+Assembly.GetExecutingAssembly().Location+"\" --link \"%1\"";
+    // drako-monitor://open for the current user; it points at the copy started last.
+    static void RegisterLink(){
+        try{
+            using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(LinkKey)){
+                key.SetValue("","URL:Drako Monitor");key.SetValue("URL Protocol","");
+                using(var command=key.CreateSubKey(@"shell\open\command"))command.SetValue("",LinkCommand);
+            }
+        }catch(UnauthorizedAccessException){}
+         catch(System.Security.SecurityException){}
+         catch(System.IO.IOException){}
+    }
+    static void UnregisterLink(){
+        using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(LinkKey+@"\shell\open\command"))
+            if(!string.Equals(key?.GetValue("") as string,LinkCommand,StringComparison.OrdinalIgnoreCase))return;
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(LinkKey,false);
+    }
     [STAThread] public static void Main(string[] args){
+        // Any web page can open a link: it only shows the window, everything it carries is discarded.
+        if(args.Length>0&&args[0]=="--link")args=new string[0];
+        if(args.Length==1&&args[0]=="--unregister-link"){UnregisterLink();return;}
         if(args.Length==1&&args[0]=="--mcp"){MonitorMcp.Stdio();return;}
         if(args.Length>0&&args[0]=="--vpn-service"){
             Environment.ExitCode=Vpn.Configure(args);return;
@@ -238,6 +259,7 @@ partial class MonitorWindow : Window {
         if(demo){LoadDemo();return;}
         LoadHistory();
         if(!Profile.FirstRun){
+            RegisterLink();
             try{vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}catch{vpnInfo="Check OpenVPN GUI";}
         }
         RefreshLinks();
@@ -267,7 +289,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.51";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.52";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
