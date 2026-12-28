@@ -9,6 +9,7 @@ partial class MonitorWindow {
     void SelectPage(int n){
         if(n==12&&page==12&&logName!=""){LeaveLogViewer();return;}
         if(n!=page){
+            HideMaintenanceOverlay();packageList=false;
             packageChoice="";packagePrompt++;selectedUpdate="";CloseRelease();
             if(logName!="")StopLogs();
             operation=target=opsError="";
@@ -25,6 +26,10 @@ partial class MonitorWindow {
     }
     void ShortcutKey(object sender,KeyEventArgs e){
         if(settingsStage!=null)return;
+        if(maintenanceOverlay!=null){
+            if(e.Key==Key.Escape){e.Handled=true;DismissMaintenance();}
+            return;
+        }
         if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&logField?.IsVisible==true&&IsEnabled){
             logField.Focus();logField.SelectAll();e.Handled=true;return;
         }
@@ -101,7 +106,7 @@ partial class MonitorWindow {
     }
     void Preferences()=>OpenPreferences(false);
     void OpenPreferences(bool openLanguage){
-        if(feed.Stopping||!IsEnabled||settingsStage!=null||blockPicker!=null)return;
+        if(feed.Stopping||!IsEnabled||settingsStage!=null||blockPicker!=null||maintenanceOverlay!=null)return;
         CloseVpnMenu();
         WarmTiles(appearance.Current(DateTime.Now));
         var previous=Keyboard.FocusedElement;

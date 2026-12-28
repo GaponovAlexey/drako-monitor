@@ -110,7 +110,9 @@ for name,version,architecture,vendor,deps,pre in installed:
             new,depends,requires,_=candidate
             row.update(candidate=new,provider="PGDG" if use_pg else "Ubuntu",unresolved=missing(depends,requires),
                        oldUnresolved=missing(deps,pre))
-            row["status"]=("older" if apt_pkg.version_compare(new,version)<0 else
+            comparison=apt_pkg.version_compare(new,version)
+            row["direction"]="older" if comparison<0 else "newer" if comparison>0 else "same"
+            row["status"]=("older" if comparison<0 else
                 "dependency" if row["unresolved"] else "switch" if not use_pg else "available")
         else:row["status"]="missing" if vendor else "unknown"
     items.append(row)

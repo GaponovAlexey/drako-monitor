@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.44.0")]
+[assembly:AssemblyFileVersion("1.81.50.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -228,7 +228,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.44";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.50";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -644,9 +644,25 @@ partial class MonitorWindow : Window {
             }
         }
         double pos=top?0:body.VerticalOffset;
+        bool keepMaintenance=!top&&samePage&&page<=1&&archive==null&&d!=null&&!demo&&
+            maintenancePage!=null&&body.Content==maintenancePage;
+        bool pinned=keepMaintenance&&body.ScrollableHeight>0&&body.ScrollableHeight-pos<1;
         if(shownPage>=0&&shownPage!=page)RevealHeadOnTab();
         shownCache=cache;shownPage=page;shownPeriod=period;
-        body.Content=panel;body.ScrollToVerticalOffset(pos);
+        if(page<=1&&d!=null&&archive==null&&!demo){
+            // Keep the controls mounted when fresh charts replace the metrics above them.
+            if(maintenancePage==null)maintenancePage=Stack(maintenanceMetrics,maintenanceHost);
+            maintenanceMetrics.Child=panel;
+            if(body.Content!=maintenancePage)body.Content=maintenancePage;
+            RenderMaintenance();
+        }else{
+            HideMaintenanceOverlay();
+            maintenanceKey=null;
+            maintenanceHost.Child=null;maintenanceMetrics.Child=null;
+            body.Content=panel;
+        }
+        if(pinned)body.ScrollToBottom();
+        else if(!keepMaintenance)body.ScrollToVerticalOffset(pos);
         if(switching&&SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast)
             panel.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.83,1,TimeSpan.FromMilliseconds(110)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
     }

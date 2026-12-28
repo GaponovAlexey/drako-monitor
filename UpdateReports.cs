@@ -47,6 +47,20 @@ partial class MonitorWindow {
             if(savedUpdates.Count<UpdateLimit&&!savedUpdates.Any(x=>x.S("snapshotId")==r.S("snapshotId")))savedUpdates.Add(r);
         updateWarning|=failed;
         if(failed)Note(Tr("Mcp.archiveError"));
+        if(page<=1&&shownPage==page&&maintenancePage!=null&&body.Content==maintenancePage&&archive==null&&d!=null)
+            RenderMaintenance();
+    }
+    // Saved reports are display-only. Never restore package keys, release tickets or agent snapshots.
+    Row LastCheck(string os,bool release){
+        if(os=="")return null;
+        return savedUpdates.FirstOrDefault(r=>r.S("os")==os&&(release
+            ?(r.S("kind")=="ubuntu"&&r.ContainsKey("target"))||(r.S("kind")=="updates"&&r.ContainsKey("release"))
+            :r.S("kind")=="updates"&&r.ContainsKey("items")));
+    }
+    static string CheckedVersion(Row r)=>r.S(r.S("kind")=="ubuntu"?"target":"release");
+    static string CheckDate(Row r){
+        return DateTimeOffset.TryParse(r.S("snapshotUtc"),out var stamp)
+            ?Tr("Update.last")+"   "+stamp.LocalDateTime.ToString("dd.MM.yyyy  HH:mm"):"";
     }
     Row BeginUpdate(string kind,Row[] items){
         var receipt=new Row{{"snapshotId",Guid.NewGuid().ToString("N")},{"snapshotUtc",DateTime.UtcNow.ToString("O")},
@@ -169,6 +183,7 @@ partial class MonitorWindow {
         Display();return panel;
     }
     void ShowCompatibility(StackPanel box,Row r){
+        if(r.S("target")==""||r.S("target")=="none")return;
         UseReport(r);
         var rows=r.Rows("compat").ToArray();
         if(r.N("third")<0){box.Children.Add(WrapText(Tr("Compat.unknown"),13,Amber));return;}
@@ -181,11 +196,20 @@ partial class MonitorWindow {
             string current=(p.S("source")=="PGDG"?"PGDG  ":"")+p.S("installed");
             string target=p.S("candidate")==""?"—":p.S("provider")+"  "+p.S("candidate");
             string name=p.S("name")+"   ·   "+p.S("arch");
+            string direction=status=="older"?"↓  "+Tr("Release.older"):
+                p.S("candidate")==""?"":p.S("candidate")==p.S("installed")?Tr("Release.same"):
+                p.S("direction")=="newer"?"↑  "+Tr("Release.newer"):p.S("direction")=="same"?Tr("Release.same"):"";
+            if(direction!="")name+="    "+direction;
             return ReportFold("pkg/"+name,name,"box",good?Teal:Amber,
                 good?current+"   →   "+target:Tr("Compat."+status),!good,()=>{
                     var detail=Stack();
                     if(!good)detail.Children.Add(WrapText(current+"   →   "+target,13,Ink,true));
                     else detail.Children.Add(T(Tr("Compat.available"),12,Teal));
+                    if(!good){
+                        string key=status=="switch"?"switch":status=="dependency"?"dependency":status=="older"?"older":"missing";
+                        var help=WrapText(Tr("Compat.help."+key),13,Ink);
+                        help.Margin=new Thickness(0,4,0,4);detail.Children.Add(help);
+                    }
                     if(p.S("unresolved")!="")detail.Children.Add(WrapText(p.S("unresolved"),12,Amber));
                     if(p.S("oldUnresolved")!="")detail.Children.Add(WrapText(Tr("Compat.old")+"   "+p.S("oldUnresolved"),12,Muted));
                     return detail;
@@ -201,7 +225,7 @@ partial class MonitorWindow {
     }
     UIElement SavedUpdatePanel(StackPanel box){
         int i=savedUpdates.FindIndex(x=>x.S("snapshotId")==selectedUpdate);
-        if(i<0){selectedUpdate="";return Card(box);}
+        if(i<0){selectedUpdate="";return box;}
         var r=savedUpdates[i];UseReport(r);
         void Go(int index){selectedUpdate=savedUpdates[index].S("snapshotId");RefreshPackages();}
         var prev=Btn("‹",()=>Go(i+1));prev.IsEnabled=i+1<savedUpdates.Count;
@@ -209,7 +233,7 @@ partial class MonitorWindow {
         System.Windows.Automation.AutomationProperties.SetName(prev,Tr("Update.history")+" ‹");
         System.Windows.Automation.AutomationProperties.SetName(next,Tr("Update.history")+" ›");
         string when=DateTimeOffset.Parse(r.S("snapshotUtc")).LocalDateTime.ToString("dd.MM.yyyy   HH:mm:ss");
-        var close=Btn(Tr("Close"),()=>{selectedUpdate="";ResetReportView();RefreshPackages();});
+        var close=Btn(Tr("Close"),DismissMaintenance);
         var nav=Line(prev,T("  "+(i+1)+" / "+savedUpdates.Count+"  ",12,Muted,true),next,close);
         var title=Heading(Tr("Update.history"),"Server",15);
         var meta=WrapText(Tr("Update.archived")+"   ·   "+when,12,Muted);
@@ -220,7 +244,10 @@ partial class MonitorWindow {
             string target=r.S("target")==""?"—":r.S("target")=="none"?Tr("Pkg.current"):r.S("target");
             bool restart=r.S("reboot")=="True";
             string Count(string key)=>r.N(key)>=0?Num(r.N(key)):"—";
-            var version=WrapText(r.S("os")+"    →    "+target,17,Ink,true);
+            var direction=ReleaseDirection(r.S("os"),r.S("target"));
+            var version=Stack();
+            if(direction.caption!="")version.Children.Add(WrapText(direction.caption+"    "+direction.brief,17,direction.color,true));
+            version.Children.Add(WrapText(r.S("os")+"    →    "+target,12,Muted));
             version.VerticalAlignment=VerticalAlignment.Center;
             var badges=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
             badges.Children.Add(ReportBadge(Tr("System packages")+"   "+Count("pending"),r.N("pending")>0?Amber:Muted));
@@ -244,6 +271,11 @@ partial class MonitorWindow {
                     if(Pass("busy"))facts.Children.Add(WrapText(Tr("Pkg.busy"),12,Amber));
                     return facts;
                 }));
+            if(r.S("target")=="")box.Children.Add(WrapText(Tr("Pkg.unknown")+"  ·  "+Tr("Release.noOffer"),13,Amber));
+            else if(r.S("target")!="none"&&r.Rows("compat").Any(x=>x.S("status")!="available")){
+                var advice=WrapText(ReleaseAdvice(r),13,Ink,true);
+                advice.Margin=new Thickness(3,12,3,2);box.Children.Add(advice);
+            }
             ShowCompatibility(box,r);
         }else{
             var items=r.Rows("items").ToArray();
@@ -260,6 +292,6 @@ partial class MonitorWindow {
                 row.Margin=new Thickness(0,7,0,7);return row;
             })));
         }
-        return Card(box);
+        return box;
     }
 }

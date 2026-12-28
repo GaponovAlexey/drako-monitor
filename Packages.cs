@@ -9,28 +9,73 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 partial class MonitorWindow {
     Row packageOffer,releaseReport;
     bool releaseView,releaseBackup,releaseAccess;
-    int releaseViewId;
+    int releaseViewId,releaseStep=1;
+    string checkingTarget="",terminalNote="";
+    bool terminalOpen;
     void CloseRelease(){
         releaseView=releaseBackup=releaseAccess=false;
-        releaseReport=null;releaseViewId++;ResetReportView();
+        releaseReport=null;releaseStep=1;checkingTarget=terminalNote="";terminalOpen=false;releaseViewId++;ResetReportView();
     }
-    void OpenInstaller(string session){
-        if(!OpsReady||archive!=null||page>1||releaseReport.S("session")!=session)return;
+    // Reconnect only to a verified session. This request cannot create an installer or issue a ticket.
+    async void InspectInstaller(bool attach,int? exitCode=null){
+        if(!releaseView||releaseReport.S("session")==""||terminalOpen)return;
+        terminalNote=exitCode.HasValue&&exitCode!=0?string.Format(Tr("Release.sshError"),exitCode):"";
+        if(!PackageReady||page>1){
+            if(terminalNote=="")terminalNote=Tr("Release.verify");
+            RefreshPackages();return;
+        }
+        int generation=releaseViewId,connection=opsSession;
+        packageBusy=true;
+        var request=OpsRequest("release session");
+        RefreshPackages();
+        var state=await request;
+        if(connection!=opsSession)return;
+        packageBusy=false;
+        if(generation==releaseViewId){
+            if(state==null)terminalNote=opsError!=""?opsError:Tr("Release.verify");
+            else if(state.S("session")==""){
+                releaseReport=null;packageStatus=Tr("Release.closed");terminalNote="";
+            }else{
+                releaseReport=state;
+                if(attach)OpenInstaller(state.S("session"));
+            }
+        }
+        RefreshPackages();
+    }
+    async void OpenInstaller(string session){
+        if(!OpsReady||archive!=null||page>1||releaseReport.S("session")!=session||terminalOpen)return;
         if(session!="tmux"&&session!="screen")return;
+        int generation=releaseViewId;
+        terminalOpen=true;terminalNote="";
         try{
             var terminal=profile.Command(interactive:true);
-            terminal.Arguments+=session=="tmux"?" tmux attach-session -t =drako-ubuntu-release":" screen -r drako-ubuntu-release";
-            System.Diagnostics.Process.Start(terminal);
-        }catch(Exception){Note(Tr("Ops.denied"));}
+            string attach=session=="tmux"?"tmux attach-session -t =drako-ubuntu-release":"screen -r drako-ubuntu-release";
+            // Leave a failed remote attach visible. A successful attach owns the tty until it exits.
+            terminal.Arguments+=" \"case $TERM in ''|dumb) export TERM=xterm-256color;; esac; "+
+                attach+" || { rc=$?; echo 'SSH: press Enter to close'; read -r answer; exit $rc; }\"";
+            using var process=new System.Diagnostics.Process{StartInfo=terminal,EnableRaisingEvents=true};
+            var done=new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            process.Exited+=(sender,e)=>done.TrySetResult(true);
+            if(!process.Start())throw new InvalidOperationException();
+            await done.Task;
+            if(generation!=releaseViewId||quitting)return;
+            terminalOpen=false;
+            InspectInstaller(false,process.ExitCode);
+        }catch(Exception){
+            if(generation!=releaseViewId||quitting)return;
+            terminalOpen=false;terminalNote=Tr("Cannot start SSH. Check your SSH client and settings.");RefreshPackages();
+        }
     }
     async void CheckRelease(bool start=false){
         if(!PackageReady||page>1||latestRow.S("ubuntu")!="True")return;
-        if(start&&(!releaseView||!releaseBackup||!releaseAccess||releaseReport.S("ticket")==""))return;
+        if(start&&(releaseStep!=2||!releaseView||!releaseBackup||!releaseAccess||releaseReport.S("ticket")==""))return;
         string releaseTarget=releaseReport.S("target");
         string arg=start?"start:"+releaseReport.S("ticket"):"check";
-        CloseRelease();releaseView=true;
+        CloseRelease();releaseView=true;packageSection="ubuntu";
+        checkingTarget=releaseTarget==""?CheckedVersion(LastCheck(latestRow.S("osName"),true)):releaseTarget;
+        releaseStep=start?3:1;
         int generation=releaseViewId,session=opsSession;
-        packageBusy=true;packageStatus=Tr("Ubuntu.checking");
+        packageBusy=true;packageStatus=Tr(start?"Release.opening":"Ubuntu.checking");
         if(start){packageOffer=null;packageList=false;}
         var receipt=start?BeginUpdate("upgrade",new[]{new Row{{"name","Ubuntu"},{"current",latestRow.S("osName")},{"candidate",releaseTarget}}}):null;
         var task=OpsRequest("release "+arg);
@@ -41,75 +86,184 @@ partial class MonitorWindow {
         if(start&&result.S("session")!="")FinishUpdate(receipt,"requested");
         if(result!=null&&result.ContainsKey("third"))StoreInventory(result,true);
         if(generation!=releaseViewId){RefreshPackages();return;}
-        if(agentAction=="upgrade"&&agentPhase=="reviewed")scrollToMaintenance=true;
         releaseReport=result;
+        releaseStep=result.S("session")!=""?3:1;
+        if(result.S("error")!=""){
+            packageStatus=Tr(result.S("error")=="expired"?"Ubuntu.expired":result.S("error")=="busy"?"Pkg.busy":"Ops.denied");
+            releaseReport=null;
+        }
         if(result==null)packageStatus=opsError!=""?opsError:Tr("Ops.denied");
         else if(start&&result.S("session")!="")OpenInstaller(result.S("session"));
         RefreshPackages();
     }
-    UIElement ReleasePanel(StackPanel box){
+    // Compare Ubuntu's numeric release components, never localized labels or Debian package strings.
+    static (string caption,string brief,string color) ReleaseDirection(string installed,string proposed){
+        var absent=("", "", Muted);
+        if(proposed==""||proposed=="none")return absent;
+        Version Parse(string value){
+            var match=System.Text.RegularExpressions.Regex.Match(value.Trim(),
+                @"^(?:Ubuntu\s+)?(\d{2}\.\d{2})(?:\.(\d+))?(?:\s+LTS)?$");
+            if(!match.Success)return null;
+            string patch=match.Groups[2].Success?match.Groups[2].Value:"0";
+            return Version.TryParse(match.Groups[1].Value+"."+patch,out var v)?v:null;
+        }
+        var from=Parse(installed);var to=Parse(proposed);
+        if(from==null||to==null)return absent;
+        if(from==to)return (Tr("Release.same"),"",Muted);
+        bool patchOnly=from.Major==to.Major&&from.Minor==to.Minor;
+        string Short(Version v)=>v.Major+"."+v.Minor.ToString("00")+(patchOnly?"."+v.Build:"");
+        string pair=Short(from)+" → "+Short(to);
+        return to>from?("↑  "+Tr("Release.newer"),pair,Teal):("↓  "+Tr("Release.older"),pair,Amber);
+    }
+    static string ReleaseAdvice(Row report){
+        var rows=report.Rows("compat").ToArray();
+        var issues=rows.Where(p=>p.S("status")!="available").ToArray();
+        if(issues.Length>0){
+            string names=string.Join(", ",issues.Take(2).Select(p=>p.S("name")));
+            if(issues.Length>2)names+="  +"+Num(issues.Length-2);
+            return string.Format(Tr(issues.All(p=>p.S("status")=="switch")?"Release.switch":"Release.inspect"),names);
+        }
+        if(!(report.N("third")>=0)||report.N("third")>rows.Length)return Tr("Compat.unknown");
+        return Tr("Release.clear");
+    }
+    UIElement ReleasePanel(){
+        var r=releaseReport;
         int generation=releaseViewId;
         string host=profile.Label==""?profile.Host:profile.Label+"  ·  "+profile.Host;
-        var r=releaseReport;
         string target=r.S("target");
-        string version=target=="none"?Tr("Pkg.current"):target==""?Tr("Pkg.unknown"):"Ubuntu "+target;
-        var caption=WrapText(host+(r!=null&&r.S("session")==""?"   →   "+version:""),14,Ink,true);
-        caption.ToolTip=caption.Text;
-        var cancel=Btn(Tr("Close"),()=>{CloseRelease();packageStatus="";RefreshPackages();});
-        box.Children.Add(Pair(caption,cancel));
+        if(target==""&&(packageBusy||r.S("session")!=""))target=checkingTarget;
+        string version=target=="none"?Tr("Pkg.current"):target==""?"—":"Ubuntu "+target;
+        bool session=r.S("session")!="";
+        int step=session?3:releaseStep;
+        var shell=new DockPanel();
+        void Edge(UIElement element,Dock dock){
+            DockPanel.SetDock(element,dock);shell.Children.Add(element);
+        }
+        var header=Pair(Stack(Heading(Tr("Release.title"),"Server",18),T(host,12,Muted)),Btn(Tr("Close"),DismissMaintenance));
+        Edge(header,Dock.Top);
+        Border Stage(int i,string key){
+            bool active=i==step;
+            var label=T((i<step?"✓":i.ToString())+"    "+Tr(key),13,active?Teal:Muted,true);
+            label.ToolTip=Tr(key);
+            return new Border{Child=label,Padding=new Thickness(10,9,10,9),Margin=new Thickness(0,0,5,0),
+                Background=Paint(active?"#D9F4ED":Bg),CornerRadius=new CornerRadius(8)};
+        }
+        var stages=Columns(3,Stage(1,"Release.review"),Stage(2,"Release.prepare"),Stage(3,"Release.wizard"));
+        stages.Margin=new Thickness(0,17,-5,12);Edge(stages,Dock.Top);
+        UIElement Version(string label,string value,string color){
+            var line=Stack(T(label,12,Muted),WrapText(value,16,color,true));
+            line.Margin=new Thickness(3,2,12,3);return line;
+        }
+        var direction=ReleaseDirection(d.S("osName"),target);
+        var badge=Stack(T(direction.caption,16,direction.color,true),T(direction.brief,13,Muted));
+        badge.HorizontalAlignment=HorizontalAlignment.Center;
+        var versions=Columns(3,Version(Tr("Release.current"),d.S("osName"),Ink),badge,Version(Tr("Release.target"),version,Ink));
+        versions.Margin=new Thickness(0,0,0,12);Edge(versions,Dock.Top);
+        var content=Stack();
+        var view=Scroller(new Thickness(0,0,5,0));view.Content=content;
+        void FooterRow(string note,params UIElement[] controls){
+            var footer=Pair(WrapText(note,12,Muted),Line(controls));
+            footer.Margin=new Thickness(0,13,0,0);Edge(footer,Dock.Bottom);
+        }
+        void Summary(string label,string info,string tone){
+            var sub=WrapText(info,13,Muted);
+            sub.Margin=new Thickness(0,5,0,0);
+            content.Children.Add(new Border{Background=Paint(Bg),CornerRadius=new CornerRadius(10),
+                Padding=new Thickness(15,12,15,12),Margin=new Thickness(0,2,0,7),
+                Child=Stack(WrapText(label,15,tone,true),sub)});
+        }
+        var again=Btn(Tr("Release.check"),()=>CheckRelease());
+        again.IsEnabled=PackageReady;
         if(r==null){
-            box.Children.Add(WrapText(packageStatus,13,packageBusy?Muted:Amber));
-            return Card(box);
+            Summary(packageStatus,Tr(step==3?(packageBusy?"Ubuntu.type":"Release.verify"):"Release.readOnly"),packageBusy?Teal:Amber);
+            if(!packageBusy)FooterRow("",again);
+        }else if(session){
+            Summary(terminalOpen?Tr("Release.terminal"):terminalNote!=""?terminalNote:Tr("Ubuntu.active"),
+                Tr(terminalOpen?"Ubuntu.type":"Release.attachHint"),terminalNote==""?Teal:Amber);
+            var refresh=Btn(Tr("Ops.refresh"),()=>InspectInstaller(false));
+            var resume=Btn(Tr("Ubuntu.resume"),()=>InspectInstaller(true),true);
+            refresh.IsEnabled=resume.IsEnabled=PackageReady&&!terminalOpen;
+            FooterRow("",refresh,resume);
+        }else if(step==2){
+            Summary(Tr("Release.prepare"),Tr("Ubuntu.warning")+" "+Tr("Release.gate"),Ink);
+            var backup=Option(Tr("Ubuntu.backup"),releaseBackup);
+            var access=Option(Tr("Ubuntu.console"),releaseAccess);
+            var begin=Btn(Tr("Release.open"),()=>{
+                if(generation==releaseViewId&&r==releaseReport)CheckRelease(true);
+            },true);
+            void Sync(){
+                if(generation!=releaseViewId)return;
+                releaseBackup=backup.IsChecked==true;releaseAccess=access.IsChecked==true;
+                begin.IsEnabled=PackageReady&&releaseBackup&&releaseAccess;
+            }
+            OnSwitch(backup,(s,e)=>Sync());OnSwitch(access,(s,e)=>Sync());Sync();
+            content.Children.Add(backup);content.Children.Add(access);
+            if(r.Rows("compat").Any(p=>p.S("status")!="available")){
+                var note=WrapText(ReleaseAdvice(r),13,Amber);note.Margin=new Thickness(8,18,8,0);
+                content.Children.Add(note);
+            }
+            FooterRow(Tr("Ubuntu.type"),Btn("←  "+Tr("Release.review"),()=>{
+                releaseBackup=releaseAccess=false;releaseStep=1;RefreshPackages();
+            }),begin);
+        }else{
+            UseReport(r);
+            bool Good(string key)=>r.S(key)=="True";
+            string Count(string key)=>r.N(key)>=0?Num(r.N(key)):"—";
+            bool ready=Good("ready")&&r.S("target")!=""&&r.S("target")!="none";
+            bool hasTicket=ready&&r.S("ticket")!="";
+            int issues=target==""||target=="none"?0:r.Rows("compat").Count(p=>p.S("status")!="available");
+            string finding=ready?Tr("Release.passed"):target=="none"?Tr("Pkg.current"):target==""?Tr("Pkg.unknown"):Tr("Ubuntu.blocked");
+            bool pending=r.N("pending")>0,restart=Good("reboot");
+            string advice=ready?ReleaseAdvice(r):Good("busy")?Tr("Pkg.busy"):pending?Tr("Release.pending"):
+                restart?Tr("Pkg.reboot"):Tr("Release.readOnly");
+            if(target==""){
+                string reason=r.S("offerError");
+                advice=Tr("Release.noOffer");
+                if(reason=="timeout")advice+="  "+Tr("Ops.timeout");
+                else if(reason=="network")advice+="  "+Tr("Release.network");
+                else if(reason=="missing")advice+="  do-release-upgrade  —";
+                else if(reason.StartsWith("exit ",StringComparison.Ordinal))advice+="  do-release-upgrade -c  ·  "+reason;
+            }
+            Summary(finding,advice,ready&&issues==0?Ink:Amber);
+            var checks=new[]{
+                (Good("healthy")&&!Good("busy"),"APT / dpkg",Good("busy")?Tr("Pkg.busy"):Tr("Ubuntu.clean")),
+                (Good("ssh")&&Good("auth"),"SSH","sshd -t   ·   sudo"),
+                (r.N("pending")==0&&r.N("held")==0,Tr("System packages"),Count("pending")+"   ·   "+Tr("Ubuntu.held")+"  "+Count("held")),
+                (r.S("reboot")=="False",Tr("Restart"),Good("reboot")?Tr("Pkg.required"):r.S("reboot")=="False"?Tr("Pkg.notRequired"):"—"),
+                (Good("space"),Tr("Available"),"/  "+Size(r.N("free"))+"     /var  "+Size(r.N("var"))+"     /boot  "+Size(r.N("boot"))),
+                (Good("tools"),Tr("Release.wizard"),"tmux / screen")
+            };
+            int passed=checks.Count(c=>c.Item1);
+            content.Children.Add(ReportFold("releaseChecks",Tr("Update.checks"),"Server",passed==checks.Length?Ink:Amber,
+                passed+" / "+checks.Length,passed<checks.Length,()=>{
+                    var rows=Stack();
+                    foreach(var check in checks){
+                        var text=WrapText(check.Item3,12,Muted);text.TextAlignment=TextAlignment.Right;
+                        var line=Pair(WrapText((check.Item1?"✓   ":"!   ")+check.Item2,13,check.Item1?Ink:Amber,true),text);
+                        line.Margin=new Thickness(3,5,3,5);rows.Children.Add(line);
+                    }
+                    if(!Good("space"))rows.Children.Add(WrapText(Tr("Ubuntu.space")+"   /  5 GiB    /var  3 GiB    /boot  300 MiB",12,Amber));
+                    return rows;
+                }));
+            var packages=Pair(T(Tr("Ubuntu.third")+"   "+Count("third"),14,Ink,true),T("pgBackRest   ·   "+Tr("Last backup")+"   "+ShortDate(r.N("backup")),12,Muted));
+            packages.Margin=new Thickness(3,13,3,3);content.Children.Add(packages);
+            ShowCompatibility(content,r);
+            if(hasTicket){
+                var next=Btn(Tr("Release.next")+"  →",()=>{
+                    if(generation!=releaseViewId||r!=releaseReport||!PackageReady)return;
+                    releaseStep=2;RefreshPackages();
+                },true);
+                next.IsEnabled=PackageReady;
+                FooterRow(issues>0?Tr("Insight.actions")+"   ·   "+issues:Tr("Release.gate"),again,next);
+            }else if(!ready&&!Good("busy")&&(pending||restart)){
+                var review=Btn(Tr(pending?"System packages":"Restart")+"  →",()=>{
+                    packageSection=pending?"all":"restart";scrollToMaintenance=true;DismissMaintenance();
+                },true);
+                FooterRow("",again,review);
+            }else FooterRow(ready?Tr("Release.recheck"):"",again);
         }
-        if(r.S("session")!=""){
-            box.Children.Add(WrapText(Tr("Ubuntu.active"),13,Amber));
-            var connect=Btn(Tr("Ubuntu.resume"),()=>OpenInstaller(r.S("session")),true);
-            box.Children.Add(Line(connect,Btn(Tr("Ops.refresh"),()=>CheckRelease())));
-            return Card(box);
-        }
-        bool Good(string key)=>r.S(key)=="True";
-        string CountOrDash(string key)=>r.N(key)>=0?Num(r.N(key)):"—";
-        TextBlock Item(bool ok,string label){
-            var t=WrapText((ok?"✓  ":"!  ")+label,13,ok?Teal:Amber,true);
-            t.Margin=new Thickness(0,4,8,4);return t;
-        }
-        box.Children.Add(Columns(2,
-            Item(Good("healthy")&&!Good("busy"),"APT / dpkg   ·   "+Tr("Ubuntu.clean")),
-            Item(Good("ssh")&&Good("auth"),"SSH   ·   sshd -t   ·   sudo"),
-            Item(r.N("pending")==0&&r.N("held")==0,Tr("System packages")+"  "+CountOrDash("pending")+"   ·   "+Tr("Ubuntu.held")+"  "+CountOrDash("held")),
-            Item(!Good("reboot"),Good("reboot")?Tr("Pkg.reboot"):Tr("Ubuntu.noRestart")),
-            Item(Good("space"),Tr("Available")+"   /  "+Size(r.N("free"))+"    /var  "+Size(r.N("var"))+"    /boot  "+Size(r.N("boot"))),
-            Item(Good("tools"),"tmux / screen")));
-        if(!Good("space"))box.Children.Add(WrapText(Tr("Ubuntu.space")+"   /  5 GiB    /var  3 GiB    /boot  300 MiB",12,Amber));
-        box.Children.Add(WrapText("pgBackRest   ·   "+Tr("Last backup")+"   "+ShortDate(r.N("backup")),12));
-        box.Children.Add(WrapText(Tr("Ubuntu.third")+"  "+CountOrDash("third")+"   ·   "+Tr("Ubuntu.warning"),13,Amber));
-        ShowCompatibility(box,r);
-        var again=Btn(Tr("Ops.refresh"),()=>CheckRelease());
-        if(Good("ready")&&r.S("ticket")==""){
-            box.Children.Add(Pair(T(Tr("Ubuntu.upgrade"),13,Teal,true),Btn(Tr("Ubuntu.upgrade"),()=>CheckRelease(),true)));
-            return Card(box);
-        }
-        if(!Good("ready")){
-            var issues=Tr("Ubuntu.blocked");
-            if(r.N("pending")>0)issues+="   ·   "+Tr("Pkg.installAll")+"  "+Num(r.N("pending"));
-            if(Good("reboot"))issues+="   ·   "+Tr("Pkg.restart");
-            box.Children.Add(Pair(WrapText(issues,13,Amber,true),again));
-            return Card(box);
-        }
-        var backup=Option(Tr("Ubuntu.backup"),releaseBackup);
-        var access=Option(Tr("Ubuntu.console"),releaseAccess);
-        var begin=Btn(Tr("Ubuntu.launch")+"   "+target,()=>{
-            if(generation==releaseViewId&&r==releaseReport)CheckRelease(true);
-        },true);
-        void Sync(){
-            if(generation!=releaseViewId)return;
-            releaseBackup=backup.IsChecked==true;releaseAccess=access.IsChecked==true;
-            begin.IsEnabled=PackageReady&&releaseBackup&&releaseAccess;
-        }
-        OnSwitch(backup,(s,e)=>Sync());OnSwitch(access,(s,e)=>Sync());Sync();
-        box.Children.Add(backup);box.Children.Add(access);
-        box.Children.Add(Pair(WrapText(Tr("Ubuntu.type"),12),Line(again,begin)));
-        return Card(box);
+        shell.Children.Add(view);
+        return shell;
     }
     bool packageBusy,packageList,packageInstall;
     int packagePrompt;
@@ -124,10 +278,6 @@ partial class MonitorWindow {
     }
     bool MaintenanceReady=>OpsReady&&!opsBusy&&!packageBusy&&!BenchmarkActive&&archive==null&&reportWrites.IsCompleted;
     bool PackageReady=>MaintenanceReady&&latestRow.S("aptAvailable")=="True";
-    void RefreshPackages(){
-        if(page==0||page==1)ShowPage(false);
-        if(page==9)refreshBenchmark?.Invoke();
-    }
     async System.Threading.Tasks.Task RequestPackages(string choice,int prompt=-1){
         bool check=choice=="check",restart=choice=="reboot",install=!check&&!restart&&packageInstall;
         if(!MaintenanceReady||page>1||(!restart&&!PackageReady))return;
@@ -139,8 +289,8 @@ partial class MonitorWindow {
         int session=opsSession;
         string arg=check?"check":restart?"reboot:"+latestRow.S("rebootKey"):
             (install?"install:":"")+packageOffer.S("key")+":"+choice;
-        if(check)ResetPackages();
-        packageChoice="";packageBusy=true;packagePrompt++;
+        if(check){string prior=packageSection;ResetPackages();packageSection=prior;}
+        packageList=false;packageChoice="";packageBusy=true;packagePrompt++;
         packageStatus=Tr(check?"Pkg.checking":restart?"Pkg.restarting":install?"Installing components…":"Pkg.downloading");
         var receipt=check?null:BeginUpdate(restart?"reboot":install?"install":"download",
             packageOffer.Rows("items").Where((x,i)=>choice=="all"||choice=="security"&&x.S("security")=="True"||
@@ -168,7 +318,7 @@ partial class MonitorWindow {
         }else packageStatus=Tr("Pkg.saved")+"  ·  "+answer.S("count");
         RefreshPackages();
     }
-    UIElement PackagePanel(){
+    UIElement PackagePanel(bool detail){
         if(archive!=null||demo)return new Border();
         var items=packageOffer.Rows("items").ToArray();
         int security=items.Count(x=>x.S("security")=="True");
@@ -186,19 +336,20 @@ partial class MonitorWindow {
         string count=packageOffer==null?V("updates"):Num(items.Length);
         string fixes=packageOffer==null?V("securityUpdates"):Num(security);
         var box=Stack();
-        if(releaseView||selectedUpdate==""&&packageChoice!="")box.Children.Add(title);
-        box.Loaded+=OnMaintenanceLoaded;
-        if(releaseView)return ReleasePanel(box);
-        if(selectedUpdate!="")return SavedUpdatePanel(box);
-        if(updateWarning&&packageChoice!="")box.Children.Add(WrapText(Tr("Mcp.archiveError"),12,Amber));
+        if(detail&&releaseView)return ReleasePanel();
+        if(detail&&selectedUpdate!="")return SavedUpdatePanel(box);
         bool canInstall=ready&&d.S("canInstall")=="True";
-        if(packageChoice!=""){
+        if(detail&&packageChoice!=""){
+            box.Children.Add(title);
             string selected=packageChoice;
             int prompt=packagePrompt;
             bool restart=selected=="reboot";
             string serverName=profile.Label==""?profile.Host:profile.Label+"  ·  "+profile.Host;
             string message=Tr(restart?"Pkg.restartAsk":packageInstall?"Pkg.installAsk":"Pkg.only");
-            var warning=WrapText(serverName+"    ·    "+packageLabel+"\n"+message,13,restart?Red:Amber,true);
+            var server=WrapText(serverName,12,Muted);
+            server.Margin=new Thickness(0,0,0,14);box.Children.Add(server);
+            box.Children.Add(WrapText(packageLabel,15,Ink,true));
+            var warning=WrapText(message,13,restart?Red:Muted);
             warning.Margin=new Thickness(0,8,0,6);
             var cancel=ActionButton(Tr("Cancel"),()=>{
                 if(packageLabel.StartsWith("MCP   ·   ",StringComparison.Ordinal)&&agentPhase=="reviewed")agentPhase="declined";
@@ -211,134 +362,142 @@ partial class MonitorWindow {
             var confirmation=Line(cancel,confirm);
             confirmation.HorizontalAlignment=HorizontalAlignment.Right;
             box.Children.Add(confirmation);
-            return Card(box);
+            return box;
         }
         bool apt=d.S("aptAvailable")=="True",ubuntu=d.S("ubuntu")=="True";
-        string release=packageOffer.S("release");
+        string current=packageSection==""||(packageSection=="ubuntu"&&!ubuntu)?"all":packageSection;
+        bool protection=current=="security";
+        int total=protection?security:items.Length;
+        string group=Tr(protection?"Security":"System packages");
+        if(detail&&packageList){
+            box.Children.Add(Pair(Heading(group+"   ·   "+Tr("Pkg.versions"),"box",16),Btn(Tr("Close"),DismissMaintenance)));
+            // Keep original offer indexes when showing only security packages.
+            var ids=Enumerable.Range(0,items.Length).Where(i=>!protection||items[i].S("security")=="True").ToArray();
+            const int size=8;
+            int start=packagePage*size;
+            if(total>size){
+                var pages=Line(ActionButton("‹",()=>{packagePage--;RefreshPackages();},start>0),
+                    T((start+1)+"–"+Math.Min(start+size,total)+" / "+total+"  ",12,Muted),
+                    ActionButton("›",()=>{packagePage++;RefreshPackages();},start+size<total));
+                box.Children.Add(Pair(T(Tr("Period.before")+"  →  "+Tr("Period.after"),12,Muted),pages));
+            }
+            foreach(int index in ids.Skip(start).Take(size)){
+                var r=items[index];string id=index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string versions="↑  "+Tr("Release.newer")+"    "+r.S("current")+"  →  "+r.S("candidate");
+                string name=r.S("name")+"   "+versions;
+                bool secure=r.S("security")=="True";
+                box.Children.Add(ReportFold("offer/"+id,r.S("name"),secure?"Security":"box",secure?Teal:Muted,versions,false,()=>{
+                    var actions=Line(ActionButton(Tr("Pkg.get"),()=>Pick(id,name),ready),
+                        ActionButton(Tr("Pkg.install"),()=>Pick(id,name,true),canInstall,true));
+                    actions.HorizontalAlignment=HorizontalAlignment.Right;
+                    return actions;
+                },true));
+            }
+            return box;
+        }
+        string os=d.S("osName");
+        var versionCheck=LastCheck(os,true);
+        string release=CheckedVersion(versionCheck);
+        var direction=ReleaseDirection(d.S("osName"),release);
         string version=release=="none"?Tr("Pkg.current"):release==""?
-            (packageOffer==null?d.S("osName"):Tr("Pkg.unknown")):"→  "+release;
-        if(version.StartsWith("Ubuntu ",StringComparison.OrdinalIgnoreCase))version=version.Substring(7);
-        bool reboot=N("reboot")==1;
-        string restartState=reboot?Tr("Pkg.required"):N("reboot")==0?Tr("Pkg.notRequired"):"—";
+            (versionCheck==null?Tr("Release.unchecked"):Tr("Pkg.unknown")):Tr("Available")+"  "+release;
+        if(direction.caption!="")version=direction.caption+(direction.brief==""?"":"   "+direction.brief);
+        string restartState=N("reboot")==1?Tr("Pkg.required"):N("reboot")==0?Tr("Pkg.notRequired"):"—";
         bool busy=packageBusy||BenchmarkActive;
         var tools=Line();
-        if(!busy){
-            if(savedUpdates.Count>0){
-                var reports=Btn(Tr("Update.history")+"   "+savedUpdates.Count,()=>{
-                    if(savedUpdates.Count==0||packageBusy)return;
-                    selectedUpdate=savedUpdates[0].S("snapshotId");ResetReportView();ScrollMaintenance();
-                });
-                reports.Background=System.Windows.Media.Brushes.Transparent;
-                tools.Children.Add(reports);
-            }
-            if(apt){
-                var check=Btn(Tr("Pkg.check"),async ()=>await RequestPackages("check"),true);
-                check.IsEnabled=ready;tools.Children.Add(check);
-            }
+        if(savedUpdates.Count>0){
+            var reports=Btn(Tr("Update.history")+"   "+savedUpdates.Count,()=>{
+                if(savedUpdates.Count==0||packageBusy)return;
+                selectedUpdate=savedUpdates[0].S("snapshotId");ResetReportView();RefreshPackages();
+            });
+            reports.Background=System.Windows.Media.Brushes.Transparent;
+            reports.IsEnabled=!busy;tools.Children.Add(reports);
         }
-        title.VerticalAlignment=VerticalAlignment.Center;
+        if(apt){
+            var check=Btn(Tr("Pkg.check"),async ()=>await RequestPackages("check"),true);
+            check.IsEnabled=ready;tools.Children.Add(check);
+        }
+        title.Margin=new Thickness(0);title.VerticalAlignment=VerticalAlignment.Center;
         box.Children.Add(Pair(title,tools));
-        if(updateWarning)box.Children.Add(WrapText(Tr("Mcp.archiveError"),12,Amber));
         var sections=Columns(ubuntu?4:3);
-        sections.Margin=new Thickness(-3,6,-3,-3);
-        sections.SizeChanged+=(sender,e)=>{
-            int columns=ubuntu?(e.NewSize.Width<1120?2:4):3;
-            if(sections.Columns!=columns)sections.Columns=columns;
-        };
+        sections.Margin=new Thickness(-3,9,-3,0);
         void Section(string id,string icon,string label,string value,string tone){
-            bool open=!busy&&packageSection==id;
-            var text=T(label,12,open?Teal:Muted,true);
-            var detail=T(value,14,tone,true);
-            detail.Margin=new Thickness(0,3,0,0);
-            var row=new DockPanel();
-            var glyph=Symbol(icon,19,open?Teal:tone);glyph.Margin=new Thickness(0,0,11,0);
-            row.Children.Add(glyph);
-            if(!busy){
-                var arrow=T(open?"▾":"▸",14,open?Teal:Muted,true);
-                arrow.Margin=new Thickness(7,0,0,0);DockPanel.SetDock(arrow,Dock.Right);
-                row.Children.Add(arrow);
+            bool selected=current==id;
+            var glyph=Symbol(icon,18,selected?Teal:Muted);glyph.Margin=new Thickness(0,0,10,0);
+            var text=T(label,12,selected?Teal:Muted,true);
+            var detailText=T(value,id=="ubuntu"&&direction.caption!=""?13:14,tone,true);detailText.Margin=new Thickness(0,3,0,0);
+            if(id=="ubuntu"&&direction.brief!=""){
+                text.Text="Ubuntu   ·   "+direction.caption;
+                detailText.Text=direction.brief;
             }
-            row.Children.Add(Stack(text,detail));
-            string name=label+"  ·  "+value;
-            if(busy){
-                sections.Children.Add(new Border{Child=row,Padding=new Thickness(13,9,13,9),
-                    Background=Paint(Bg),CornerRadius=new CornerRadius(9),Margin=new Thickness(3),ToolTip=name});
-                return;
-            }
+            var fields=new DockPanel();
+            fields.Children.Add(glyph);fields.Children.Add(Stack(text,detailText));
             var button=Btn("",()=>{
-                packageSection=open?"":id;
-                packageList=false;packagePage=0;
-                if(open)RefreshPackages();else ScrollMaintenance();
-            },open,stretch:true,radius:9);
-            button.Height=60;button.Margin=new Thickness(3);
-            button.Padding=new Thickness(13,0,13,0);button.Content=row;button.ToolTip=name;
-            System.Windows.Automation.AutomationProperties.SetName(button,name);
-            System.Windows.Automation.AutomationProperties.SetItemStatus(button,open?"▾":"▸");
+                if(packageBusy)return;
+                if(packageOffer==null)packageStatus="";
+                if(selected&&packageOffer!=null)return;
+                packageSection=id;packageList=false;packagePage=0;
+                RefreshPackages();
+            },selected,stretch:true,radius:9);
+            button.IsEnabled=!busy;button.Height=62;button.Margin=new Thickness(3,0,3,0);
+            button.Padding=new Thickness(0);
+            fields.Margin=new Thickness(12,0,8,0);
+            button.Content=fields;
+            System.Windows.Automation.AutomationProperties.SetName(button,label+"  ·  "+value);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(button,selected?"✓":"");
             sections.Children.Add(button);
         }
         Section("all","box",Tr("System packages"),count,Ink);
-        Section("security","Security",Tr("Security"),fixes,(packageOffer==null?N("securityUpdates"):security)>0?Amber:Teal);
-        if(ubuntu)Section("ubuntu","Server","Ubuntu",version,release!=""&&release!="none"?Teal:Ink);
-        Section("restart","transactions",Tr("Restart"),restartState,reboot?Amber:Muted);
+        Section("security","Security",Tr("Security"),fixes,(packageOffer==null?N("securityUpdates"):security)>0?Amber:Ink);
+        if(ubuntu)Section("ubuntu","Server",Tr("Release.title"),version,direction.caption==""?Ink:direction.color);
+        Section("restart","transactions",Tr("Restart"),restartState,N("reboot")==1?Amber:Ink);
         box.Children.Add(sections);
+        void Detail(string heading,string caption,params UIElement[] controls){
+            var description=WrapText(caption,12,Muted);
+            description.Margin=new Thickness(0,4,9,0);
+            var row=Pair(Stack(T(heading,13,Ink,true),description),Line(controls));
+            row.VerticalAlignment=VerticalAlignment.Center;
+            box.Children.Add(new Border{Child=row,MinHeight=68,Padding=new Thickness(2,7,0,0)});
+        }
+        Button OpenReport(Row report)=>ActionButton(Tr("Bench.report"),()=>{
+            selectedUpdate=report.S("snapshotId");ResetReportView();RefreshPackages();
+        },true);
         string status=BenchmarkActive?Tr("Bench.running"):packageStatus;
-        if(packageBusy&&status=="")status=Tr("Pkg.checking");
-        if(!apt&&status==""&&!busy&&packageSection=="")status=Tr("Pkg.unavailable");
-        if(status!=""){
-            var info=WrapText(status,13,busy?Teal:Muted,busy);
-            info.Margin=new Thickness(2,10,2,0);box.Children.Add(info);
-        }
-        if(busy||packageSection=="")return Card(box);
-        void Detail(string caption,params UIElement[] controls){
-            var row=Pair(WrapText(caption,13,Muted),Line(controls));
-            row.Margin=new Thickness(2,9,0,0);box.Children.Add(row);
-        }
-        if(packageSection=="restart"){
-            var restart=ActionButton(Tr("Pkg.restart"),()=>Pick("reboot",Tr("Pkg.restart")),
+        if(updateWarning&&!busy)box.Children.Add(WrapText(Tr("Mcp.archiveError"),12,Amber));
+        if(busy)Detail(Tr("System update"),status==""?Tr("Pkg.checking"):status);
+        else if(packageOffer==null&&status!="")Detail(Tr("System update"),status,ActionButton(Tr("Close"),()=>{packageStatus="";RefreshPackages();},true));
+        else if(current=="restart"){
+            var restart=ActionButton(Tr("Pkg.restart")+"…",()=>Pick("reboot",Tr("Pkg.restart")),
                 MaintenanceReady&&d.S("rebootKey")!="");
             restart.Foreground=Paint(Red);
-            Detail(Tr("Pkg.restartAsk"),restart);
-        }else if(!apt){
-            Detail(Tr("Pkg.unavailable"));
-        }else if(packageSection=="ubuntu"&&ubuntu){
-            Detail(Tr("Pkg.preflight"),ActionButton(Tr("Ubuntu.upgrade"),()=>CheckRelease(),ready,true));
-        }else if(packageSection=="all"||packageSection=="security"){
-            bool protection=packageSection=="security";
-            int total=protection?security:items.Length;
-            string group=Tr(protection?"Security":"System packages");
-            if(packageOffer==null)Detail(Tr("Pkg.checkFirst"));
-            else if(total==0)Detail(Tr("Pkg.none"));
+            Detail(N("reboot")==1?Tr("Pkg.reboot"):N("reboot")==0?Tr("Ubuntu.noRestart"):Tr("Restart"),Tr("Pkg.restartHint"),restart);
+        }else if(!apt)Detail(Tr("System update"),Tr("Pkg.unavailable"));
+        else if(current=="ubuntu"){
+            string versions=Tr("Release.current")+"   "+d.S("osName");
+            if(release!=""&&release!="none")versions+="      "+Tr("Available")+"   Ubuntu "+release;
+            var check=ActionButton(Tr("Release.check"),()=>CheckRelease(),ready,true);
+            if(versionCheck==null)Detail(versions,Tr("Pkg.preflight"),check);
             else{
-                string selection=packageSection,description=group+"  × "+total;
-                Detail(description,
-                    ActionButton(Tr("Version")+(packageList?"  ▴":"  ▾"),()=>{packageList=!packageList;if(packageList)ScrollMaintenance();else RefreshPackages();},true,packageList),
-                    ActionButton(Tr("Pkg.get"),()=>Pick(selection,description),ready),
-                    ActionButton(Tr("Pkg.install"),()=>Pick(selection,description,true),canInstall,true));
-                if(packageList){
-                    // Keep original offer indexes when showing only security packages.
-                    var ids=Enumerable.Range(0,items.Length).Where(i=>!protection||items[i].S("security")=="True").ToArray();
-                    const int size=8;
-                    int start=packagePage*size;
-                    if(total>size){
-                        var pages=Line(ActionButton("‹",()=>{packagePage--;RefreshPackages();},start>0),
-                            T((start+1)+"–"+Math.Min(start+size,total)+" / "+total+"  ",12,Muted),
-                            ActionButton("›",()=>{packagePage++;RefreshPackages();},start+size<total));
-                        Detail(Tr("Period.before")+"  →  "+Tr("Period.after"),pages);
-                    }
-                    foreach(int index in ids.Skip(start).Take(size)){
-                        var r=items[index];string id=index.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        string versions=r.S("current")+"  →  "+r.S("candidate");
-                        string name=r.S("name")+"   "+versions;
-                        bool secure=r.S("security")=="True";
-                        box.Children.Add(ReportFold("offer/"+id,r.S("name"),secure?"Security":"box",secure?Teal:Muted,versions,false,()=>{
-                            var actions=Line(ActionButton(Tr("Pkg.get"),()=>Pick(id,name),ready),
-                                ActionButton(Tr("Pkg.install"),()=>Pick(id,name,true),canInstall,true));
-                            actions.HorizontalAlignment=HorizontalAlignment.Right;
-                            return actions;
-                        },true));
-                    }
-                }
+                string note=release=="none"?Tr("Pkg.current"):release==""?Tr("Pkg.unknown"):
+                    versionCheck.S("kind")!="ubuntu"?Tr("Pkg.preflight"):
+                    versionCheck.S("ready")=="True"?ReleaseAdvice(versionCheck):Tr("Release.recheck");
+                Detail(versions+"     ·     "+CheckDate(versionCheck),note,OpenReport(versionCheck),check);
             }
+        }else if(packageOffer==null){
+            var report=LastCheck(os,false);
+            if(report!=null){
+                int n=report.Rows("items").Count(x=>!protection||x.S("security")=="True");
+                Detail(CheckDate(report)+"     ·     "+group+"   "+Num(n),Tr("Update.refresh"),OpenReport(report));
+            }else if(versionCheck!=null)Detail("Ubuntu   ·   "+CheckDate(versionCheck),Tr("Pkg.checkFirst"),OpenReport(versionCheck));
+            else Detail(group,Tr("Pkg.checkFirst"));
+        }
+        else if(total==0)Detail(Tr("Pkg.none"),status);
+        else{
+            string description=group+"  × "+total;
+            Detail(description,status,
+                ActionButton(Tr("Pkg.versions"),()=>{packageList=true;packagePage=0;RefreshPackages();},true),
+                ActionButton(Tr("Pkg.get")+"…",()=>Pick(current,description),ready),
+                ActionButton(Tr("Pkg.install")+"…",()=>Pick(current,description,true),canInstall,true));
         }
         return Card(box);
     }

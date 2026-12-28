@@ -150,7 +150,7 @@ partial class MonitorWindow {
         return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
-            Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))),PackagePanel());
+            Facts(Tr("Web requests"),Tr("Requests"),Rate(N("rps")),Tr("4xx / 5xx errors"),V("bad")+" / "+V("error"),Tr("Collection"),V("took",( " "+Tr("ms"))))));
     }
     UIElement Server()=>Stack(Capacity(),ChartGrid(Cpu(),Memory(),Space(),Network(),Traffic(),
             double.IsNaN(N("dbSize"))?Plot(Tr("Disk operations"),"opsRate",Tr("Total"),Violet,Rate):Growth()),
@@ -164,7 +164,7 @@ partial class MonitorWindow {
         Tr("Received"),B("rx"),Tr("Sent"),B("tx"),Tr("Dropped packets"),V("drops")),
         Facts(Tr("System disk"),Tr("Total"),B("disk"),Tr("System reserve"),Size(Math.Max(0,N("disk")-N("diskUsed")-N("diskFree"))),Tr("Used"),B("diskUsed"),Tr("Available"),B("diskFree"),Tr("Utilization"),Percent(N("ioBusy")),
         Tr("Operations"),Rate(N("opsRate")),Tr("Written"),B("wr"))),
-        ProcessTable(),PackagePanel());
+        ProcessTable());
     int processSort=2,processPage;
     bool processDescending=true;
     UIElement ProcessTable(){

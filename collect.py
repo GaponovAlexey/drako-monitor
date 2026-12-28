@@ -1301,17 +1301,25 @@ def package_locks():
         if len(dev)==3 and (int(dev[0],16),int(dev[1],16),int(dev[2])) in ids:return True
     return False
 
-def release_offer():
-    if not ubuntu or not shutil.which("do-release-upgrade"):return ""
+def release_offer(details=None):
+    def unavailable(reason):
+        if details is not None:details["offerError"]=reason
+        return ""
+    if not ubuntu or not shutil.which("do-release-upgrade"):return unavailable("missing")
     try:
         check=subprocess.run(["do-release-upgrade","-c"],stdin=subprocess.DEVNULL,
             capture_output=True,text=True,errors="replace",env={**os.environ,"LC_ALL":"C"},timeout=30)
-        match=re.search(r"New release '([0-9]+\.[0-9]+(?:\.[0-9]+)?(?: LTS)?)' available",check.stdout)
+        output=check.stdout+"\n"+check.stderr
+        match=re.search(r"New release '([0-9]+\.[0-9]+(?:\.[0-9]+)?(?: LTS)?)' available",output)
         if match:return match[1]
-        if "No new release found" in check.stdout:return "none"
-    except (OSError,subprocess.TimeoutExpired):
-        pass
-    return ""
+        if re.search(r"failed to connect|network is unreachable|temporary failure|timed out|check your internet|connection refused",output,re.I):
+            return unavailable("network")
+        if "No new release found" in output:return "none"
+        return unavailable("exit "+str(check.returncode))
+    except subprocess.TimeoutExpired:
+        return unavailable("timeout")
+    except OSError:
+        return unavailable("missing")
 
 def package_candidates():
     # Only installed package names and versions leave the server. Never return repository URLs.
@@ -1353,7 +1361,8 @@ def release_status():
     free=shutil.disk_usage("/").free
     boot=shutil.disk_usage("/boot").free
     var=shutil.disk_usage("/var").free
-    target=release_offer()
+    offer={}
+    target=release_offer(offer)
     try:
         inventory=json.loads(run("/usr/bin/python3","-I","-c",compat_script,target,limit=35))
     except (OSError,ValueError,subprocess.SubprocessError):
@@ -1375,24 +1384,29 @@ def release_status():
     space=free>=5*1024**3 and var>=3*1024**3 and boot>=300*1024**2
     ready=bool(target not in ("","none") and tools and auth and ssh and not busy and
                healthy and pending==0 and held==0 and not reboot and space)
-    return dict(**inventory,target=target,free=free,boot=boot,var=var,space=space,ssh=ssh,auth=auth,
+    return dict(**inventory,**offer,target=target,free=free,boot=boot,var=var,space=space,ssh=ssh,auth=auth,
                 tools=bool(tools),healthy=healthy,pending=pending,held=held,reboot=reboot,busy=busy,
                 backup=health_data.get("copyAt") if health_data.get("repoStatus")==0 else None,ready=ready)
 
 # Wait for a human at the attached terminal. Never feed answers to Ubuntu's installer.
 release_console=r"""
-import os,sys,time,subprocess,re
+import os,sys,time,subprocess,socket
 target=sys.argv[1]
-start=time.monotonic()
+if not sys.stdin.isatty() or not sys.stdout.isatty():
+    sys.exit(1)
 print("Ubuntu -> "+target+" | SSH and services may stop. Review the installer before proceeding.")
-if input("Type "+target+" to start, or press Enter to cancel: ").strip()!=target:
+print("Type "+target+" to start, or press Enter to cancel: ",end="",flush=True)
+with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as ready:
+    ready.sendto(b"ready",sys.argv[2])
+start=time.monotonic()
+if input().strip()!=target:
     sys.exit(0)
 offer=subprocess.run(["/usr/bin/do-release-upgrade","-c"],capture_output=True,text=True,
                      env={**os.environ,"LC_ALL":"C"},timeout=45)
 if time.monotonic()-start>300 or ("New release '"+target+"' available") not in offer.stdout or os.path.exists("/run/reboot-required"):
     input("Release check expired or changed. Press Enter to close.")
     sys.exit(1)
-code=subprocess.call(sys.argv[2:])
+code=subprocess.call(sys.argv[3:])
 input("Ubuntu installer exit code: "+str(code)+". Press Enter to close.")
 """
 
@@ -1401,6 +1415,7 @@ def release_request(arg):
     if not ubuntu or not apt_available:return dict(error="unavailable")
     if bench_proc is not None and bench_proc.poll() is None:return dict(error="busy")
     active=release_session()
+    if arg=="session":return dict(session=active)
     if active:return dict(session=active)
     if arg=="audit":return release_status()
     ticket=release_ticket
@@ -1420,7 +1435,18 @@ def release_request(arg):
     package_offer=None
     engine="tmux" if shutil.which("tmux") else "screen"
     launcher=["tmux","new-session","-d","-s",release_name] if engine=="tmux" else ["screen","-dmS",release_name]
-    run(*launcher,"/usr/bin/python3","-I","-c",release_console,ticket[2],*sudo,"/usr/bin/do-release-upgrade",limit=10)
+    # A detached launcher can exit successfully even when its child failed to start.
+    # Wait for the terminal prompt itself, once, without touching the installer's stdin.
+    import socket,tempfile
+    try:
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as ready:
+            address=os.path.join(folder,"prompt")
+            ready.bind(address)
+            ready.settimeout(6)
+            run(*launcher,"/usr/bin/python3","-I","-c",release_console,ticket[2],address,*sudo,"/usr/bin/do-release-upgrade",limit=10)
+            if ready.recv(16)!=b"ready" or release_session()!=engine:return dict(error="console")
+    except (OSError,subprocess.SubprocessError):
+        return dict(error="console")
     return dict(session=engine)
 
 def package_request(arg):

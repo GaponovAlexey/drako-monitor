@@ -157,7 +157,8 @@ partial class MonitorWindow {
         if(session!=opsSession)return null;
         opsBusy=false;
         if(result==null||result.S("error")!=""){
-            opsError=Tr(command.StartsWith("release ")&&result.S("error")=="expired"?"Ubuntu.expired":
+            opsError=Tr(command.StartsWith("release ")&&result.S("error")=="console"?"Release.noConsole":
+                command.StartsWith("release ")&&result.S("error")=="expired"?"Ubuntu.expired":
                 (command.StartsWith("packages ")||command.StartsWith("release "))&&result.S("error")=="maintenance"?"Pkg.busy":
                 command.StartsWith("packages ")&&result.S("error")=="verify"?"Pkg.verify":
                 result.S("error")=="timeout"?"Ops.timeout":

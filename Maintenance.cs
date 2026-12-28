@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using static Loc;
 using static Stats;
 using Row=System.Collections.Generic.Dictionary<string,object>;
@@ -58,9 +59,9 @@ partial class MonitorWindow {
             source=ubuntu?ubuntuSnapshot:updateSnapshot;
             if(ubuntu&&agentPhase!="pending"&&agentPhase!="reviewing")
                 AgentBanner("Ubuntu   ·   "+Tr("Ubuntu.third")+"  "+Num(source.N("third")),()=>{
-                    if(!MaintenanceReady||packageChoice!=""||releaseBackup||releaseAccess||ubuntuSnapshot==null){Note(Tr("Pkg.busy"));return;}
+                    if(maintenanceOverlay!=null||!MaintenanceReady||packageChoice!=""||releaseBackup||releaseAccess||ubuntuSnapshot==null){Note(Tr("Pkg.busy"));return;}
                     HideAgentBar();SelectPage(1);selectedUpdate="";CloseRelease();releaseView=true;releaseReport=source;
-                    RefreshPackages();ScrollMaintenance();
+                    ScrollMaintenance();
                 },HideAgentBar);
         }
         return new JavaScriptSerializer().Serialize(InventoryPage(source,ubuntu,offset));
@@ -81,7 +82,7 @@ partial class MonitorWindow {
     }
     string AgentRequest(string action,string selection){
         AgentStatus();
-        if(!MaintenanceReady||Stale(latestRow)||agentPhase=="pending"||agentPhase=="reviewing"||
+        if(maintenanceOverlay!=null||!MaintenanceReady||Stale(latestRow)||agentPhase=="pending"||agentPhase=="reviewing"||
             packageChoice!=""||releaseBackup||releaseAccess)return "Error: Desktop busy, viewing another request or offline.";
         if(!new[]{"refresh","download","install","reboot","upgrade"}.Contains(action))return "Error: Invalid action.";
         bool packages=action=="download"||action=="install";
@@ -99,10 +100,10 @@ partial class MonitorWindow {
             if(DateTime.UtcNow-agentTime>TimeSpan.FromMinutes(5)){agentPhase="expired";Note(Tr("Pkg.expired"));return;}
             agentPhase="reviewing";
             SelectPage(1);selectedUpdate="";CloseRelease();
-            if(action=="upgrade"){agentPhase="reviewed";CheckRelease();ScrollMaintenance();return;}
+            if(action=="upgrade"){agentPhase="reviewed";CheckRelease();return;}
             if(action=="reboot"){
                 packageInstall=false;packageChoice="reboot";packageLabel="MCP   ·   "+Tr("Pkg.restart");
-                packagePrompt++;agentPhase="reviewed";RefreshPackages();ScrollMaintenance();return;
+                packagePrompt++;agentPhase="reviewed";ScrollMaintenance();return;
             }
             await RequestPackages("check");
             if(id!=agentId)return;
@@ -114,19 +115,80 @@ partial class MonitorWindow {
             if(count==0){agentPhase="unavailable";Note(Tr("Pkg.expired"));return;}
             packageChoice=index>=0?index.ToString(System.Globalization.CultureInfo.InvariantCulture):selection;
             packageLabel="MCP   ·   "+caption+"   × "+count+(index>=0?"   →   "+items[index].S("candidate"):"");
-            packageInstall=action=="install";packagePrompt++;RefreshPackages();ScrollMaintenance();
+            packageInstall=action=="install";packagePrompt++;ScrollMaintenance();
         },()=>{if(id==agentId){agentPhase="declined";HideAgentBar();}});
         return AgentStatus();
     }
+    // Explicit navigation from an agent request is the only reason to scroll the page.
     bool scrollToMaintenance;
+    StackPanel maintenancePage;
+    readonly Border maintenanceMetrics=new Border(),maintenanceHost=new Border();
+    object maintenanceKey,dialogKey;
+    Grid maintenanceOverlay;
     void ScrollMaintenance(){
-        scrollToMaintenance=true;RefreshPackages();
+        scrollToMaintenance=true;
+        RefreshPackages();
     }
-    void OnMaintenanceLoaded(object sender,RoutedEventArgs e){
-        if(!scrollToMaintenance||page>1)return;
-        scrollToMaintenance=false;
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
-            if((page==0||page==1)&&body.Content!=null)body.ScrollToEnd();
-        }));
+    void RefreshPackages(){
+        if(page==9){refreshBenchmark?.Invoke();return;}
+        if(page>1)return;
+        if(shownPage==page&&maintenancePage!=null&&body.Content==maintenancePage&&archive==null&&d!=null)
+            RenderMaintenance(true);
+        else ShowPage(false);
+    }
+    void RenderMaintenance(bool force=false){
+        bool detail=releaseView||packageChoice!=""||selectedUpdate!=""||packageList;
+        var key=new{page,opsSession,Loc.Code,MaintenanceReady,PackageReady,packageBusy,BenchmarkActive,
+            os=d.S("osName"),apt=d.S("aptAvailable"),ubuntu=d.S("ubuntu"),canInstall=d.S("canInstall"),
+            restart=d.S("rebootKey")!="",reboot=N("reboot"),packages=N("updates"),security=N("securityUpdates"),
+            savedUpdates.Count,newest=savedUpdates.FirstOrDefault(),updateWarning,packageOffer,packageStatus,packageSection,detail};
+        if(force||!key.Equals(maintenanceKey)||detail!=(maintenanceOverlay!=null)){
+            maintenanceKey=key;
+            maintenanceHost.Child=PackagePanel(false);
+            if(!detail)HideMaintenanceOverlay();
+            else{
+                var next=new{MaintenanceReady,PackageReady,canInstall=d.S("canInstall"),restart=d.S("rebootKey")!=""};
+                if(force||maintenanceOverlay==null||!next.Equals(dialogKey)){
+                    dialogKey=next;ShowMaintenanceOverlay(PackagePanel(true));
+                }
+            }
+        }
+        if(scrollToMaintenance){
+            scrollToMaintenance=false;
+            if(!detail)maintenanceHost.BringIntoView();
+        }
+    }
+    void HideMaintenanceOverlay(){
+        if(maintenanceOverlay==null)return;
+        windowStage.Children.Remove(maintenanceOverlay);
+        maintenanceOverlay=null;
+        if(settingsStage==null&&blockPicker==null)root.IsEnabled=true;
+    }
+    void DismissMaintenance(){
+        if(packageChoice!=""&&packageLabel.StartsWith("MCP   ·   ",StringComparison.Ordinal)&&agentPhase=="reviewed")
+            agentPhase="declined";
+        if(releaseView&&!packageBusy)packageStatus="";
+        packageChoice="";packagePrompt++;selectedUpdate="";packageList=false;
+        CloseRelease();HideMaintenanceOverlay();RefreshPackages();
+    }
+    void ShowMaintenanceOverlay(UIElement content){
+        if(maintenanceOverlay==null){
+            maintenanceOverlay=new Grid{Background=Paint("#99112338"),Focusable=true};
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(maintenanceOverlay,true);
+            KeyboardNavigation.SetTabNavigation(maintenanceOverlay,KeyboardNavigationMode.Cycle);
+            KeyboardNavigation.SetControlTabNavigation(maintenanceOverlay,KeyboardNavigationMode.Cycle);
+            Panel.SetZIndex(maintenanceOverlay,9);
+            windowStage.Children.Add(maintenanceOverlay);root.IsEnabled=false;
+        }
+        var panel=new Border{MaxWidth=990,Margin=new Thickness(24),Padding=new Thickness(24,20,24,20),
+            CornerRadius=new CornerRadius(18),Background=Paint(Surface),MaxHeight=680};
+        if(releaseView)panel.Child=content;
+        else{
+            var view=Scroller();
+            view.Content=content;panel.Child=view;
+            if(packageChoice!=""){panel.VerticalAlignment=VerticalAlignment.Center;panel.MaxWidth=680;}
+        }
+        maintenanceOverlay.Children.Clear();maintenanceOverlay.Children.Add(panel);
+        if(IsActive)maintenanceOverlay.Focus();
     }
 }
