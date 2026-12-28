@@ -154,10 +154,12 @@ sealed class Feed {
                 using var common=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("counters.py"));
                 using var bench=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bench.py"));
                 using var replay=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("replay.py"));
+                using var stale=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("stale.py"));
                 using var compat=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("compat.py"));
                 var counters=common.ReadToEnd();
-                var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters).Replace("# @REPLAY@",replay.ReadToEnd());
-                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("None  # @COMPAT@",new JavaScriptSerializer().Serialize(compat.ReadToEnd())).Replace("\r","");
+                var cleanup=stale.ReadToEnd();
+                var worker=bench.ReadToEnd().Replace("# @HOST_METRICS@",counters).Replace("# @REPLAY@",replay.ReadToEnd()).Replace("# @STALE@",cleanup);
+                var script=reader.ReadToEnd().Replace("None  # @BENCH@",new JavaScriptSerializer().Serialize(worker)).Replace("# @COUNTERS@",counters).Replace("\n# @STALE@","\n"+cleanup).Replace("None  # @COMPAT@",new JavaScriptSerializer().Serialize(compat.ReadToEnd())).Replace("\r","");
                 SendCommand("exec python3 -u - 3<&0 <<'DRAKO_SAMPLE_END'\n"+script+"\nDRAKO_SAMPLE_END\n");
             }
             busy=true; started=DateTime.UtcNow;timer.Start();
@@ -219,7 +221,17 @@ sealed class Feed {
             return;
         }
         if(testing)return;
-        busy=true;started=DateTime.UtcNow;SendCommand("sample\n");
+        busy=true;started=DateTime.UtcNow;
+        Quiet=Hidden?.Invoke()==true;
+        SendCommand(Quiet?"sample quiet\n":"sample\n");
+    }
+    // A hidden window gets the readings that are costly for PostgreSQL less often.
+    public Func<bool> Hidden;
+    public bool Quiet {get;private set;}
+    // The window is back: refresh them without waiting for the next tick.
+    public void Wake(){
+        if(!Quiet||busy||testing||!Live||(DateTime.UtcNow-started).TotalSeconds<2)return;
+        timer.Stop();Request();if(Live)timer.Start();
     }
     void OnLine(string line){
         if(line==null){Stop(Lost);return;}

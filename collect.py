@@ -103,12 +103,14 @@ SELECT json_build_object(
 WHERE d.datname=current_database()
 """
 # Current sessions are live. Size is an expensive directory walk, shared for at most one minute.
+# Nobody looks at the window: the desktop asks for the costly readings less often.
+quiet=False
 size_at=0
 size_bytes=None
 def database_sample():
     global size_at,size_bytes
     stamp=int(time.time())
-    fresh=size_bytes is not None and 0<=stamp-size_at<60
+    fresh=size_bytes is not None and 0<=stamp-size_at<(290 if quiet else 60)
     result=sql(main_sql.replace("SIZE_BYTES",str(size_bytes) if fresh else "NULL"))
     if not fresh:
         size_at,size_bytes=stamp,result.get("dbSize")
@@ -140,11 +142,11 @@ FROM t
 scan_state={}
 scan_reset=None
 sizes={}
-size_refresh=0
+size_refreshed=float("-inf")
 def table_sample():
-    global scan_state,scan_reset,sizes,size_refresh
+    global scan_state,scan_reset,sizes,size_refreshed
     last="extract(epoch from greatest(last_seq_scan,last_idx_scan))" if version>=160000 else "NULL::numeric"
-    refresh=time.monotonic()>=size_refresh
+    refresh=time.monotonic()-size_refreshed>=(1740 if quiet else 600)
     prior={} if refresh else {k:v[0] for k,v in sizes.items()}
     encoded=json.dumps(prior,separators=(",",":"),allow_nan=False)
     if not re.fullmatch(r'[0-9":{},.\[\]nul-]+',encoded):encoded="{}"
@@ -162,7 +164,7 @@ def table_sample():
         if row["bytes"] is not None and result["tracking"]:current[key]=(signature,heap,row["idx"])
     result["tableSizesReused"]=reused
     sizes=current
-    if refresh:size_refresh=time.monotonic()+600
+    if refresh:size_refreshed=time.monotonic()
     observed=int(time.time())
     new={}
     for row in result["tables"] or []:
@@ -305,11 +307,12 @@ def query_sample(shared):
         meta_epoch=snap["epoch"]
         meta_at=float("-inf")
     for k in query_meta.keys()-ids: del query_meta[k]
-    refresh=time.monotonic()-meta_at>=600
+    age=time.monotonic()-meta_at
+    refresh=age>=(890 if quiet else 600)
     missing=ids-query_meta.keys()
     shapes={}
     budget=3500000
-    if (refresh and missing) or any(x[0] in missing for x in items[:200]):
+    if (refresh and missing) or (not quiet or age>=890) and any(x[0] in missing for x in items[:200]):
         try:
             names={tuple(x) for x in sql(catalog_sql)}
             targets=",".join(str(int(k)) for k in missing)
@@ -1212,6 +1215,24 @@ def relay_benchmark(worker):
         worker.wait()
         send_packet({"bench":terminal})
 
+# @STALE@
+
+def clear_stale():
+    """A run removes its own copy. A power loss or sudden reboot leaves it: remove it on the next connection."""
+    leases=[]
+    try:
+        if not any(x.stat().st_uid==os.geteuid() for x in Path("/var/tmp").glob("drako-replay-*")):return
+        import fcntl
+        # PostgreSQL may still be starting after a reboot, so do not ask it for its version.
+        # A running test, also from another desktop, holds the same lock on its pgbench.
+        for path in Path("/usr/lib/postgresql").glob("*/bin/pgbench"):
+            leases.append(open(path,"rb"))
+            fcntl.flock(leases[-1],fcntl.LOCK_EX|fcntl.LOCK_NB)
+        remove_stale()
+    except OSError:pass
+    finally:
+        for lease in leases:lease.close()
+
 def benchmark(command):
     global bench_proc
     if command=="cancel-bench":
@@ -1656,7 +1677,7 @@ def read_commands():
     try:
         for request in control:
             command=request.strip()
-            if command=="sample":
+            if command in ("sample","sample quiet"):
                 samples_requested.put(command)
             elif command.startswith("desktop "):
                 if ops_lock.acquire(False):
@@ -1682,12 +1703,14 @@ def read_commands():
 
 print("READY",flush=True)
 threading.Thread(target=read_commands,daemon=True).start()
+threading.Thread(target=clear_stale,daemon=True).start()
 while True:
     request=samples_requested.get()
     if not request: break
-    if request!="sample":
+    if not request.startswith("sample"):
         benchmark(request)
         continue
+    quiet=request=="sample quiet"
     now=time.monotonic()
     reason,detail=bench_check()
     data={"benchReady":not reason,"benchReason":reason,"missingTools":detail if reason=="tools" else "",
@@ -1695,10 +1718,10 @@ while True:
           "osName":os_name,"aptAvailable":apt_available,"ubuntu":ubuntu,"time":now,"dbState":dbstate or "absent","database":database if dbstate=="ok" else ""}
     errors=[]
     durations={}
-    shared=shared_sample() if dbstate=="ok" and ("queries" not in cache or now-cache["queries"][0]>=60) else None
+    shared=shared_sample() if dbstate=="ok" and ("queries" not in cache or now-cache["queries"][0]>=(300 if quiet else 60)) else None
     for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",database_sample,0),
                        ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_sample,0),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
-                       ("reliability",health,0),("indexes",unused,300),("authCache",session_cache,60),("tables",table_sample,120),("queries",lambda:query_sample(shared),60),("audit",audit_sample,120)]:
+                       ("reliability",health,0),("indexes",unused,1800 if quiet else 300),("authCache",session_cache,60),("tables",table_sample,900 if quiet else 120),("queries",lambda:query_sample(shared),300 if quiet else 60),("audit",audit_sample,600 if quiet else 120)]:
         if key in ("db","queries","tables","indexes","audit") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):

@@ -272,6 +272,11 @@ partial class MonitorWindow : Window {
             if(profile.Host!="")Connect();
         }
     }
+    void WakeFeeds(){
+        if(Unseen)return;
+        feed.Wake();
+        foreach(var side in sides.Values)side.Link.Wake();
+    }
     void HideMonitor(){
         CloseBlockPicker();
         if(quitting)return;
@@ -296,13 +301,14 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.54";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.55";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
         MinWidth=Math.Min(955,Width);MinHeight=Math.Min(545,Height);WindowStartupLocation=screenshots?WindowStartupLocation.Manual:WindowStartupLocation.CenterScreen;
         Typography(this);Background=Paint(Bg);
-        feed=new Feed(Dispatcher,Sample,Report);
+        feed=new Feed(Dispatcher,Sample,Report){Hidden=()=>Unseen};
+        IsVisibleChanged+=(s,e)=>WakeFeeds();
         feed.Benchmark+=BenchmarkEvent;
         retry.Tick+=(s,e)=>TryReconnect();
         var icon=Brand(46);
@@ -350,7 +356,7 @@ partial class MonitorWindow : Window {
         body.SizeChanged+=(s,e)=>RefreshHeadCards();
         windowStage.Children.Add(root);Content=windowStage;
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
-        StateChanged+=(s,e)=>{if(WindowState!=WindowState.Minimized)maximized=WindowState==WindowState.Maximized;};
+        StateChanged+=(s,e)=>{if(WindowState!=WindowState.Minimized)maximized=WindowState==WindowState.Maximized;WakeFeeds();};
         Loaded+=OnOpened;
         if(!demo)SetupTray();
         Closed+=(s,e)=>{plotRead?.Cancel();rangeRead?.Cancel();ResetOperations();mcpHost?.Dispose();vpn?.Dispose();};

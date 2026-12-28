@@ -1060,19 +1060,7 @@ def tidy(value):
     places=1-int(math.floor(math.log10(value)))
     return round(value,max(0,places)) if places>0 else float(round(value,places))
 
-def remove_stale():
-    """A killed run removes its own copy. This covers a sudden restart of the server."""
-    for path in Path("/var/tmp").glob("drako-replay-*"):
-        try:
-            if path.is_symlink() or path.stat().st_uid!=os.geteuid():continue
-            pid=path/"db/postmaster.pid"
-            if pid.exists():
-                number=int(pid.read_text().split()[0])
-                if os.path.samefile("/proc/%d/cwd"%number,path/"db"):
-                    os.kill(number,signal.SIGQUIT)
-                    time.sleep(2)
-        except (OSError,ValueError,IndexError):pass
-        shutil.rmtree(path,ignore_errors=True)
+# @STALE@
 
 def replay():
     options=json.loads(sys.argv[4])

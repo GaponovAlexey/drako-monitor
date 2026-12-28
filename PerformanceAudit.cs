@@ -59,7 +59,7 @@ partial class MonitorWindow {
         }
         if(name=="monitor_db_budget"||name=="monitor_regressions"){
             result["snapshotUtc"]=EventUtc(sample,"auditAt");
-            result["stale"]=Stale(sample)||!(sample.N("auditAt")>=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-150);
+            result["stale"]=Outdated(sample,"auditAt",690);
             result["available"]=sample.ContainsKey("checks");
             if(name=="monitor_db_budget"){
                 var data=sample.Rows("dbSteps").Where(x=>x.N("db")>=0).ToArray();
@@ -103,7 +103,7 @@ partial class MonitorWindow {
             result["source"]=sample.S("cpuSource");
             result["available"]=sample.S("cpuSource")=="pg_stat_kcache";
             result["snapshotUtc"]=EventUtc(sample,"resourceAt");result["fromUtc"]=EventUtc(sample,"resourceFrom");
-            result["stale"]=Stale(sample)||!(sample.N("resourceAt")>=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-150);
+            result["stale"]=Outdated(sample,"resourceAt",390);
             var observations=waitObservations.Where(x=>x.stamp>AtUtc(sample).AddSeconds(-60)).GroupBy(x=>x.id).ToDictionary(g=>g.Key,g=>g.ToArray());
             var cpu=sample.Rows("cpuRows").ToDictionary(x=>x.S("id"));
             result["waitScope"]="Active session observations in the last 60 seconds. Counts are not wait durations.";

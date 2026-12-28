@@ -36,7 +36,7 @@ partial class MonitorWindow {
             r.Remove("minutes");side.Last=r;
             if(IsVisible&&page==0)ShowPage(false);
         },msg=>{side.Message=string.IsNullOrEmpty(msg)?Tr("Offline"):msg;side.Last=null;
-            if(IsVisible&&page==0)ShowPage(false);});
+            if(IsVisible&&page==0)ShowPage(false);}){Hidden=()=>Unseen};
         side.Link.Start(p);
     }
     UIElement Fleet(){

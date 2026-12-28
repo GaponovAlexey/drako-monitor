@@ -12,6 +12,10 @@ partial class MonitorWindow {
     bool Stale(Row r)=>fresh||!feed.Live||feed.Stopping||DateTime.UtcNow-AtUtc(r)>TimeSpan.FromSeconds(25);
     bool SafeLoad=>!Stale(latestRow)&&latestRow.N("cpu")<80&&latestRow.N("ramPct")<90&&
         latestRow.N("ioBusy")<90&&latestRow.N("waiting")==0&&latestRow.N("load1")<latestRow.N("cores");
+    bool Unseen=>!IsVisible||WindowState==System.Windows.WindowState.Minimized;
+    // The archive arrives every minute even when the window is hidden. The other readings then come less often.
+    TimeSpan QueryLimit=>TimeSpan.FromSeconds(feed.Quiet&&serverFrames.Count==0?390:150);
+    bool Outdated(Row r,string key,int quiet)=>Stale(r)||!(r.N(key)>=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-(feed.Quiet?quiet:150));
     static object Finite(double x)=>double.IsNaN(x)||double.IsInfinity(x)?null:(object)Math.Round(x,6);
     sealed class Delta {
         public string id;
@@ -90,7 +94,7 @@ partial class MonitorWindow {
         result["beforeObservedSeconds"]=prior.Sum(f=>(f.to-f.from).TotalSeconds);
         result["afterObservedSeconds"]=current.Sum(f=>(f.to-f.from).TotalSeconds);
         result["querySnapshotUtc"]=Iso(QueryStamp);
-        result["queryStale"]=fresh||!feed.Live||DateTime.UtcNow-QueryStamp>TimeSpan.FromSeconds(150);
+        result["queryStale"]=fresh||!feed.Live||DateTime.UtcNow-QueryStamp>QueryLimit;
         result["querySource"]=serverFrames.Count==0?"session":"server";
         result["queryLoading"]=loadingFrames;
         Dictionary<string,Delta> Totals(Interval[] frames)=>frames.SelectMany(f=>f.values)
@@ -322,7 +326,7 @@ partial class MonitorWindow {
         var end=End("endUtc",stamp==DateTime.MinValue?DateTime.UtcNow:stamp);
         if(end.Year<2000||end>DateTime.UtcNow.AddMinutes(1))return invalid;
         var start=end.AddMinutes(-period);
-        var result=new Row{{"snapshotUtc",Iso(stamp)},{"stale",query?fresh||!feed.Live||DateTime.UtcNow-stamp>TimeSpan.FromSeconds(150):Stale(sample)}};
+        var result=new Row{{"snapshotUtc",Iso(stamp)},{"stale",query?fresh||!feed.Live||DateTime.UtcNow-stamp>QueryLimit:Stale(sample)}};
         void Page(IEnumerable<object> items){
             var a=items.Skip(offset).Take(21).ToArray();
             result["items"]=a.Take(20).ToArray();

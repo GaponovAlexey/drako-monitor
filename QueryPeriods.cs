@@ -86,7 +86,7 @@ partial class MonitorWindow {
             .OrderByDescending(k=>Math.Max(result.stats[0].TryGetValue(k,out var x)?x.N("totalMs"):0,result.stats[1].TryGetValue(k,out var y)?y.N("totalMs"):0))
             .ThenBy(k=>k,StringComparer.Ordinal).Skip(offset).Take(21).ToArray();
         return json.Serialize(new{snapshotUtc=Iso(result.received),stale=Stale(latestRow),querySource="server",querySnapshotUtc=Iso(QueryStamp),
-            queryStale=DateTime.UtcNow-QueryStamp>TimeSpan.FromSeconds(150),queryLoading=false,
+            queryStale=DateTime.UtcNow-QueryStamp>QueryLimit,queryLoading=false,
             beforePartial=result.partial[0],afterPartial=result.partial[1],beforeObservedSeconds=result.minutes[0]*60,afterObservedSeconds=result.minutes[1]*60,
             comparison=CompareValues(result.host[0],result.host[1]),nextOffset=keys.Length>20?(int?)(offset+20):null,
             queries=keys.Take(20).Select(k=>{

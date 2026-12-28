@@ -695,7 +695,7 @@ partial class MonitorWindow {
                         fullHigh=Math.Ceiling(max*1.05/step)*step;
                     }
                     bool result=benchState=="done"&&samples.Count>0;
-                    string prefix=result?Tr("Peak time")+" · ":"";
+                    string prefix=result?Tr("Peak")+" · ":"";
                     ((TextBlock)legend.Children[0]).Text="●  "+prefix+name+"   "+fmt(result?peakA:lastRow.N(a));
                     if(b!=null)((TextBlock)legend.Children[1]).Text="●  "+prefix+name2+"   "+fmt(result?peakB:lastRow.N(b));
                     Redraw();

@@ -213,7 +213,7 @@ partial class MonitorWindow {
                 available.Text=spare+"  "+Percent(100-n);
                 available.ToolTip=available.Text;
             }
-            peak.Text=Tr("Peak time")+"  "+Percent(max);
+            peak.Text=Tr("Peak")+"  "+Percent(max);
             marker.Visibility=max>=0?Visibility.Visible:Visibility.Hidden;
             if(max>=0){
                 var a=At(max,49);var b=At(max,63);
