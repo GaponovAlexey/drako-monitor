@@ -232,7 +232,11 @@ Open **Settings → Language** to switch without ending SSH. The initial languag
 
 ## Drako account
 
-The account is optional. Every feature works without one, and Monitor sends no account request until you sign in. Open **Settings → Drako account → Sign in with your browser**. Your browser opens drako.world, where you sign in and confirm. Monitor listens on 127.0.0.1 only while it waits, for up to five minutes. It never sees your password.
+The account is optional. Every feature works without one, and Monitor sends nothing to the Drako server until you sign in or another Drako app lets Monitor in. Open **Settings → Drako account**. There are three ways to sign in:
+
+- **Email.** Enter your address, select **Send code** and type the code from the letter.
+- **Google.** Your browser opens the Google page. Monitor listens on 127.0.0.1 only while it waits, for up to three minutes. It never sees your Google password.
+- **Another Drako app.** If one is signed in on this PC, its account is offered here. On the first start Monitor enters that account by itself when there is only one. After you sign out or remove an account, it no longer does.
 
 - **Switch** changes the account in Monitor only. **Add account** keeps the ones you have.
 - **Sign out** closes the account in Monitor only. It stays in the list, so you can return with one click. It never signs back in by itself.
@@ -275,7 +279,7 @@ The most recently selected connection is shown on startup. Existing single-serve
 
 ## Build from source
 
-On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./build.ps1` from the source directory. The output is a standalone unsigned Windows executable. No NuGet packages are needed. The build embeds multiple Windows icon sizes from DrakoMonitor.png. The bundled Regular and SemiBold subsets of Inter are derived from Inter by the Inter Project Authors, licensed under SIL OFL 1.1 (Inter-OFL.txt). The Python collector is embedded as a resource, sent to Bash through SSH and run without writing a server-side script. Do not run untrusted executables.
+On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./build.ps1` from the source directory. The output is a standalone unsigned Windows executable. No NuGet packages are needed. Google sign-in needs the environment variables `DRAKO_GOOGLE_CLIENT_ID`, `DRAKO_GOOGLE_CLIENT_SECRET` and `DRAKO_FIREBASE_API_KEY` during the build. Without them the button is off and email sign-in works. Never commit these values. The build embeds multiple Windows icon sizes from DrakoMonitor.png. The bundled Regular and SemiBold subsets of Inter are derived from Inter by the Inter Project Authors, licensed under SIL OFL 1.1 (Inter-OFL.txt). The Python collector is embedded as a resource, sent to Bash through SSH and run without writing a server-side script. Do not run untrusted executables.
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
 

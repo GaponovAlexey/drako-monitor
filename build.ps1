@@ -37,6 +37,7 @@ $lib="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 $refs=@('mscorlib','System','System.Core','System.ServiceProcess','System.Drawing','System.Windows.Forms','System.Xml','System.Security','System.Net.Http','System.Xaml','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework') | ForEach-Object { "/reference:$lib\$_.dll" }
 $csc=(Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 $fonts=Join-Path $PSScriptRoot 'Drako Monitor.g.resources'
+$googleFile=Join-Path $PSScriptRoot 'obj\google.txt'
 $writer=[Resources.ResourceWriter]::new($fonts)
 try{
     $sshIcon=[Drawing.Bitmap]::new((Join-Path $PSScriptRoot 'DrakoSSH.png'))
@@ -51,14 +52,22 @@ try{
 try{
 $helper=Join-Path $PSScriptRoot 'obj\DrakoVpnModes.exe'
 New-Item -ItemType Directory -Path (Split-Path $helper) -Force | Out-Null
-dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico /define:MODE_SERVICE /main:ModeService /resource:vpn-server.sh,vpn-server.sh "/out:$helper" @refs Main.cs Navigation.cs Operations.cs Maintenance.cs UpdateReports.cs Packages.cs TerminalStyle.cs Speed.cs Charts.cs Benchmark.cs BenchmarkReport.cs MonitorMcp.cs Diagnostics.cs PerformanceAudit.cs McpLogs.cs ReportArchive.cs RunHistory.cs QueryPeriods.cs McpSettings.cs Health.cs Insights.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Wizard.cs Security.cs Account.cs Design.cs Language.cs Demo.cs Preferences.cs Appearance.cs Wallpaper.cs Vpn.cs VpnModes.cs VpnBoot.cs VpnSwitch.cs TunnelLock.cs ModeService.cs
+dotnet $csc /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico /define:MODE_SERVICE /main:ModeService /resource:vpn-server.sh,vpn-server.sh "/out:$helper" @refs Main.cs Navigation.cs Operations.cs Maintenance.cs UpdateReports.cs Packages.cs TerminalStyle.cs Speed.cs Charts.cs Benchmark.cs BenchmarkReport.cs MonitorMcp.cs Diagnostics.cs PerformanceAudit.cs McpLogs.cs ReportArchive.cs RunHistory.cs QueryPeriods.cs McpSettings.cs Health.cs Insights.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Wizard.cs Security.cs Account.cs AccountGoogle.cs AccountNeighbours.cs AccountPanel.cs Design.cs Language.cs Demo.cs Preferences.cs Appearance.cs Wallpaper.cs Vpn.cs VpnModes.cs VpnBoot.cs VpnSwitch.cs TunnelLock.cs ModeService.cs
 if($LASTEXITCODE -ne 0){throw 'VPN service build failed'}
 $art=foreach($file in 'cocoa.png','flight.png','nap.png'){
     $path=Join-Path $PSScriptRoot "DragonArt/$file"
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "Missing dragon wallpaper $file"}
     "/resource:$path,dragon-$file"
 }
-dotnet $csc @art /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:ne_110m_admin_0_countries.geojson,world.geojson /resource:biskvit.png,biskvit.png /resource:biskvit-poses.png,biskvit-poses.png /resource:bench.py,bench.py /resource:replay.py,replay.py /resource:stale.py,stale.py /resource:compat.py,compat.py /resource:collect.py,collect.py /resource:counters.py,counters.py /resource:minute.py,minute.py /resource:minute-install.sh,minute-install.sh /resource:nginx-setup.py,nginx-setup.py /resource:setup.sh,setup.sh /resource:vpn-gateway.go,vpn-gateway.go /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' "/resource:$helper,DrakoVpnModes.exe" @refs Main.cs Navigation.cs Operations.cs Maintenance.cs UpdateReports.cs Packages.cs TerminalStyle.cs Speed.cs Charts.cs Benchmark.cs BenchmarkReport.cs MonitorMcp.cs Diagnostics.cs PerformanceAudit.cs McpLogs.cs ReportArchive.cs RunHistory.cs QueryPeriods.cs McpSettings.cs Health.cs Insights.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Wizard.cs Security.cs Account.cs Design.cs Language.cs Demo.cs Preferences.cs Appearance.cs Wallpaper.cs Vpn.cs VpnModes.cs VpnBoot.cs VpnSwitch.cs TunnelLock.cs ModeService.cs
+# Values for Google sign-in come from the environment and never from the repository.
+$google=@(foreach($name in 'DRAKO_GOOGLE_CLIENT_ID','DRAKO_GOOGLE_CLIENT_SECRET','DRAKO_FIREBASE_API_KEY'){"$([Environment]::GetEnvironmentVariable($name))".Trim()})
+$signIn=@()
+if($google -contains ''){Write-Warning 'Google sign-in is off in this build: its environment values are not set'}
+else{[IO.File]::WriteAllLines($googleFile,[string[]]$google);$signIn=@("/resource:$googleFile,google.txt")}
+dotnet $csc @art @signIn /noconfig /nologo /nostdlib /langversion:latest /optimize+ /deterministic /target:winexe /platform:x64 /codepage:65001 /win32manifest:app.manifest /win32icon:monitor.ico '/resource:Drako Monitor.g.resources,Drako Monitor.g.resources' /resource:Inter-OFL.txt,Inter-OFL.txt /resource:vpn-server.sh,vpn-server.sh /resource:ne_110m_admin_0_countries.geojson,world.geojson /resource:biskvit.png,biskvit.png /resource:biskvit-poses.png,biskvit-poses.png /resource:bench.py,bench.py /resource:replay.py,replay.py /resource:stale.py,stale.py /resource:compat.py,compat.py /resource:collect.py,collect.py /resource:counters.py,counters.py /resource:minute.py,minute.py /resource:minute-install.sh,minute-install.sh /resource:nginx-setup.py,nginx-setup.py /resource:setup.sh,setup.sh /resource:vpn-gateway.go,vpn-gateway.go /resource:languages.tsv,languages.tsv /resource:monitor.ico,monitor.ico '/out:Drako Monitor.exe' "/resource:$helper,DrakoVpnModes.exe" @refs Main.cs Navigation.cs Operations.cs Maintenance.cs UpdateReports.cs Packages.cs TerminalStyle.cs Speed.cs Charts.cs Benchmark.cs BenchmarkReport.cs MonitorMcp.cs Diagnostics.cs PerformanceAudit.cs McpLogs.cs ReportArchive.cs RunHistory.cs QueryPeriods.cs McpSettings.cs Health.cs Insights.cs Feed.cs Pages.cs Profile.cs Portable.cs History.cs Setup.cs Wizard.cs Security.cs Account.cs AccountGoogle.cs AccountNeighbours.cs AccountPanel.cs Design.cs Language.cs Demo.cs Preferences.cs Appearance.cs Wallpaper.cs Vpn.cs VpnModes.cs VpnBoot.cs VpnSwitch.cs TunnelLock.cs ModeService.cs
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
-}finally{Remove-Item -LiteralPath $fonts}
+}finally{
+    Remove-Item -LiteralPath $fonts
+    if(Test-Path -LiteralPath $googleFile){Remove-Item -LiteralPath $googleFile}
+}
 Get-Item -LiteralPath 'Drako Monitor.exe' | Select-Object FullName,Length

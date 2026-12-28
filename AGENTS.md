@@ -21,7 +21,7 @@ Drako Monitor is a standalone Windows x64 WPF application. Work in this reposito
 | Agent access | `MonitorMcp.cs`, `McpSettings.cs`, `McpLogs.cs` | Tool schemas, permissions, filtering and freshness |
 | Load tests | `Benchmark.cs`, `bench.py`, `replay.py`, `BenchmarkReport.cs`, `ReportArchive.cs` | Cancellation, live samples, final results and saved reports |
 | Terminal, journal and Docker | `Operations.cs`, `TerminalStyle.cs` | Separate interactive sessions, log filters, pause and return to list |
-| Drako account | `Account.cs` | Optional for every feature, keys only in the DPAPI file, browser approval on loopback |
+| Drako account | `Account.cs`, `AccountGoogle.cs`, `AccountNeighbours.cs`, `AccountPanel.cs` | Optional for every feature, own sign-in window, keys only in the DPAPI file, Google answers on loopback, neighbour apps over a checked pipe |
 | Setup and networking | `Wizard.cs`, `Setup.cs`, `Security.cs`, `Vpn*.cs`, `TunnelLock.cs`, `Speed.cs` | Explicit consent, verified host identity and recovery |
 
 ## Data and server safety
