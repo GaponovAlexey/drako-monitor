@@ -405,7 +405,7 @@ partial class MonitorWindow {
         bool partial=N("limitedCount")==1;
         string prefix=partial?"≥ ":"";
         string scope=partial?Tr("Last 5,000 entries"):Tr("Last 24 hours");
-        var details=Stack(Heading(Tr("DDoS protection  ·  OVHcloud Canada")),
+        var details=Stack(Heading(Tr("DDoS protection  ·  OVHcloud")),
             WrapText(Tr("The provider report counts detected events that started in the last 24 hours."),12,Muted));
         foreach(var s in defense.Details)details.Children.Add(T(s,13));
         return Stack(
