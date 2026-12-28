@@ -325,7 +325,7 @@ partial class MonitorWindow {
         var busy=HighStage();
         double PeakOf(string key)=>busy.Select(x=>x.N(key)).Where(n=>n>=0&&n<=100).DefaultIfEmpty(double.NaN).Max();
         double cpu=StageMean(busy,"cpu"),wait=StageMean(busy,"cpuWait"),ram=PeakOf("ramPct");
-        if(cpu>=90)yield return (string.Format(Tr("Bench.hot"),Percent(cpu)),()=>OpenBenchQueries(false),Tr("Queries by total time"));
+        if(cpu>=90)yield return (string.Format(Tr("Bench.hot"),Percent(cpu)),null,null);
         if(wait>=10)yield return (string.Format(Tr("Bench.io"),Percent(wait)),()=>OpenBenchQueries(true),Tr("Queries")+" · "+Tr("Temporary writes"));
         if(ram>=90)yield return (Tr("Bench.ramHigh"),()=>SelectPage(1),Tr("Server")+" · "+Tr("Memory"));
         if(!(cpu>=90||wait>=10||ram>=90))yield return (Tr(BenchGain()<10?"Bench.flat":"Bench.rising"),null,null);
@@ -422,6 +422,8 @@ partial class MonitorWindow {
         var options=new List<Tuple<Button,Func<bool>>>();
         var mixInfo=T("",12,Muted);
         var queueInfo=T("",12,Muted);
+        var planInfo=WrapText("",12);
+        planInfo.Margin=new Thickness(12,6,12,0);
         int ShownSize()=>BenchmarkActive?runSize:chosenSize;
         int ShownMix()=>BenchmarkActive?runMix:chosenMix;
         void Selected(){
@@ -437,6 +439,7 @@ partial class MonitorWindow {
             int workers=ShownSize()%8==0?8:4;
             queueInfo.Text=Tr("Bench.clients")+"  "+workers+"   ×   "+Num(ShownSize()/workers)+"   ·   "+Tr("Bench.queue");
             queueInfo.ToolTip=queueInfo.Text;
+            planInfo.Text=string.Format(Tr("Bench.plan"),Duration((BenchmarkActive?runSeconds:chosenSeconds)/4),Num(ShownSize()));
         }
         UIElement Choices(string heading,string[] names,Action<int> choose,Func<int,bool> picked,TextBlock info){
             var buttons=Columns(names.Length);
@@ -468,7 +471,7 @@ partial class MonitorWindow {
         var past=Btn(Tr("Runs.history"),()=>{showRunHistory=true;runPicker=0;ShowPage(true);},true);
         var bar=Pair(status,Line(past,times,stop,action));
         bar.Margin=new Thickness(12,7,10,0);
-        var top=Card(Stack(controls,bar));
+        var top=Card(Stack(controls,planInfo,bar));
         top.Padding=new Thickness(6,12,6,9);
         benchToolbar.Child=top;
         Selected();
@@ -568,14 +571,15 @@ partial class MonitorWindow {
         var rows=new[]{1,4,8,16}.Select(c=>{
             var step=benchSteps.FirstOrDefault(x=>x.N("clients")==c);
             return new[]{Num(c),Num(step.N("actions")),Num(step.N("aps")),Num(step.N("qps")),
-                QueryTime(step.N("mean")),QueryTime(step.N("p95")),QueryTime(step.N("peak"))};
+                QueryTime(step.N("mean")),QueryTime(step.N("p95")),QueryTime(step.N("peak")),
+                Percent(StageMean(loadSamples.Where(x=>x.N("clients")==c).ToList(),"cpu"))};
         });
         var burstRows=burstHistory.Select(r=>new[]{Tr(mixes[(int)r.N("mix")]),Num(r.N("actions")),Num(r.N("clients")),
             Num(r.N("aps")),QueryTime(r.N("mean")),QueryTime(r.N("p95")),QueryTime(r.N("peak"))});
         var explanation=string.Format(Tr("Bench.durationHelp"),Duration((benchState==""?chosenSeconds:runSeconds)/4))+"  "+Tr("Bench.help");
         return Stack(Table(Tr("Bench.results")+(benchState==""?"":"   ·   "+Tr(mixes[runMix])),explanation,
-            new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time"},
-            new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1},rows),
+            new[]{"Bench.clients","Bench.actions","Bench.aps","Bench.qps","Mean time","P95","Peak time","CPU"},
+            new[]{1.1,1.1,1.2,1.25,1.1,1.1,1.1,1.0},rows),
             Table(Tr("Bench.history"),Tr("Bench.queue"),
                 new[]{"Bench.profile","Bench.actions","Bench.clients","Bench.aps","Mean time","P95","Bench.last"},
                 new[]{1.5,1.0,1.0,1.25,1.2,1.2,1.35},burstRows));

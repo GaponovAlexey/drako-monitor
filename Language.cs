@@ -73,7 +73,7 @@ partial class MonitorWindow {
         if(!demo)try{Loc.Save();}catch{Note(Loc.Tr("Your language preference could not be saved."));}
     }
     void RefreshLabels(){
-        refreshCaption?.Invoke();RefreshLinks();
+        refreshCaption?.Invoke();RefreshLinks();TrayLabels();
         settings.ToolTip=Loc.Tr("Settings")+"   Ctrl+,";
         System.Windows.Automation.AutomationProperties.SetName(settings,Loc.Tr("Settings"));
         toggle.Content=(feed.Live||retry.IsEnabled)?Loc.Tr("Disconnect SSH"):LoginLabel;

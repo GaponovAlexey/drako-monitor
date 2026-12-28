@@ -1288,9 +1288,20 @@ def maintenance_busy():
     return bool(state.strip())
 
 def package_locks():
-    # Inspect kernel locks, never delete or unlock APT files.
+    return held_locks(("/var/lib/dpkg/lock","/var/lib/dpkg/lock-frontend","/var/cache/apt/archives/lock","/var/lib/apt/lists/lock"))
+
+def release_locks():
+    # Optional list kept by the server owner: one lock file path per line, held while a release runs.
+    try:listing=Path("/etc/drako-monitor/reboot-locks").read_text()
+    except FileNotFoundError:return False
+    except OSError:return True
+    try:return held_locks([x.strip() for x in listing.splitlines() if x.strip().startswith("/")])
+    except OSError:return True
+
+def held_locks(paths):
+    # Inspect kernel locks, never delete or unlock files.
     ids=set()
-    for path in ("/var/lib/dpkg/lock","/var/lib/dpkg/lock-frontend","/var/cache/apt/archives/lock","/var/lib/apt/lists/lock"):
+    for path in paths:
         try:info=os.stat(path)
         except FileNotFoundError:continue
         ids.add((os.major(info.st_dev),os.minor(info.st_dev),info.st_ino))
@@ -1455,6 +1466,7 @@ def package_request(arg):
     if arg.startswith("reboot:"):
         if not can_reboot or arg!="reboot:"+reboot_key:return dict(error="expired")
         if maintenance_busy() or package_locks():return dict(error="maintenance")
+        if release_session() or release_locks():return dict(error="release")
         reboot_key=os.urandom(16).hex()
         run(*sudo,"systemctl","--no-block","reboot",limit=15)
         return dict(ok=True)

@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.50.0")]
+[assembly:AssemblyFileVersion("1.81.51.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -181,6 +181,49 @@ partial class MonitorWindow : Window {
         tray.MouseClick+=(s,e)=>{if(e.Button==Forms.MouseButtons.Left)RestoreMonitor();};
         SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook(Wake);
         Closed+=(s,e)=>{foreach(var key in sides.Keys.ToArray())DropSide(key);tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();};
+        TrayLabels();
+        tray.Visible=true;
+    }
+    void TrayLabels(){
+        if(trayMenu==null)return;
+        trayMenu.MenuItems[0].Text=Tr("Open");
+        trayMenu.MenuItems[2].Text=Tr("Exit");
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string name,string title);
+    // Without a taskbar there is no icon to return from, so the close button must exit.
+    bool TrayAvailable=>tray!=null&&FindWindow("Shell_TrayWnd",null)!=IntPtr.Zero;
+    static string PlacePath=>System.IO.Path.Combine(Profile.Root,"window.txt");
+    void RestorePlace(){
+        if(demo||Profile.FirstRun)return;
+        try{
+            var f=System.IO.File.ReadAllText(PlacePath).Split(',')
+                .Select(x=>double.Parse(x,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            if(f.Length!=5||f.Any(x=>double.IsNaN(x)||double.IsInfinity(x)))return;
+            double width=Math.Max(MinWidth,Math.Min(f[2],SystemParameters.VirtualScreenWidth));
+            double height=Math.Max(MinHeight,Math.Min(f[3],SystemParameters.VirtualScreenHeight));
+            // A monitor may be gone: keep the default unless the title bar is still reachable.
+            var caption=new Rect(f[0],f[1],width,40);
+            caption.Intersect(new Rect(SystemParameters.VirtualScreenLeft,SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,SystemParameters.VirtualScreenHeight));
+            if(caption.IsEmpty||caption.Width<200||caption.Height<20)return;
+            WindowStartupLocation=WindowStartupLocation.Manual;
+            Left=f[0];Top=f[1];Width=width;Height=height;
+            if(f[4]==1&&!startup)WindowState=WindowState.Maximized;
+        }catch(System.IO.IOException){}
+         catch(UnauthorizedAccessException){}
+         catch(FormatException){}
+         catch(OverflowException){}
+    }
+    void SavePlace(){
+        if(demo||Profile.FirstRun)return;
+        var r=RestoreBounds;
+        if(r.IsEmpty)return;
+        try{
+            System.IO.Directory.CreateDirectory(Profile.Root);
+            System.IO.File.WriteAllText(PlacePath,string.Join(",",new[]{r.Left,r.Top,r.Width,r.Height,WindowState==WindowState.Maximized?1.0:0}
+                .Select(x=>x.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        }catch(System.IO.IOException){}
+         catch(UnauthorizedAccessException){}
     }
     IntPtr Wake(IntPtr handle,int message,IntPtr w,IntPtr l,ref bool handled){
         if(message==WakeMessage){
@@ -207,9 +250,6 @@ partial class MonitorWindow : Window {
     void HideMonitor(){
         CloseBlockPicker();
         if(quitting)return;
-        trayMenu.MenuItems[0].Text=Tr("Open");
-        trayMenu.MenuItems[2].Text=Tr("Exit");
-        tray.Visible=true;
         Hide();
     }
     void RestoreMonitor(){
@@ -219,7 +259,6 @@ partial class MonitorWindow : Window {
         var handle=new WindowInteropHelper(this).Handle;
         if(IsIconic(handle))ShowWindowAsync(handle,9);
         Activate();
-        tray.Visible=false;
         ShowPage(false);
     }
     void QuitMonitor(){
@@ -228,7 +267,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.50";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.51";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -286,10 +325,14 @@ partial class MonitorWindow : Window {
         if(!demo)SetupTray();
         Closed+=(s,e)=>{plotRead?.Cancel();rangeRead?.Cancel();ResetOperations();mcpHost?.Dispose();vpn?.Dispose();};
         Closing+=async(s,e)=>{
+            SavePlace();
             if(!demo&&!quitting){
-                e.Cancel=true;
-                _ = Dispatcher.BeginInvoke(new Action(HideMonitor));
-                return;
+                if(TrayAvailable){
+                    e.Cancel=true;
+                    _ = Dispatcher.BeginInvoke(new Action(HideMonitor));
+                    return;
+                }
+                StopRetry();quitting=true;
             }
             if(closeReady||(!feed.Live&&!feed.Stopping&&reportWrites.IsCompleted&&updateWrites.IsCompleted))return;
             e.Cancel=true;IsEnabled=false;
@@ -297,6 +340,7 @@ partial class MonitorWindow : Window {
             await System.Threading.Tasks.Task.WhenAll(reportWrites,updateWrites);
             closeReady=true;_ = Dispatcher.BeginInvoke(new Action(Close));
         };
+        RestorePlace();
     }
     static BitmapFrame BrandFrame(int size){
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("monitor.ico")){
