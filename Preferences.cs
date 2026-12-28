@@ -140,7 +140,7 @@ partial class MonitorWindow {
         System.Windows.Automation.AutomationProperties.SetName(backplate,Tr("Close")+" · "+Tr("Settings"));
         backplate.Click+=(s,e)=>Dismiss();
         shade.Children.Insert(0,backplate);
-        Button theme=null;
+        Button theme=null,person=null;
         string ThemeCaption()=>(appearance.Mode==0?Tr(skins[appearance.Single].Name):Tr(modes[appearance.Mode]))+"   ›";
         Grid layer=null;
         Action closeLayer=null;
@@ -153,11 +153,11 @@ partial class MonitorWindow {
             if(previewing){previewing=false;SyncAppearance();}
             after?.Invoke();
         }
-        void ShowLayer(bool language,bool mcp=false){
+        void ShowLayer(bool language,bool mcp=false,bool drako=false){
             if(layer!=null||closing)return;
             var prior=Keyboard.FocusedElement;
             panel.IsEnabled=false;backplate.IsEnabled=false;
-            bool gallery=!language&&!mcp;
+            bool gallery=!language&&!mcp&&!drako;
             if(gallery){
                 panel.Visibility=Visibility.Hidden;
                 shade.Background=Brushes.Transparent;
@@ -176,10 +176,10 @@ partial class MonitorWindow {
                 MaxWidth=language?484:632,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(20)};
             var inner=new DockPanel();
             var exit=Btn(Tr("Close"),ClosePanel);
-            var title=Pair(Heading(mcp?"MCP":Tr(language?"Language":"Wall.appearance"),mcp?"Queries":language?"language":"theme",18),exit);
+            var title=Pair(Heading(mcp?"MCP":Tr(drako?"Account.title":language?"Language":"Wall.appearance"),mcp?"Queries":drako?"users":language?"language":"theme",18),exit);
             title.Margin=new Thickness(4,0,3,14);DockPanel.SetDock(title,Dock.Top);inner.Children.Add(title);
             var view=Scroller();
-            view.Content=mcp?McpSettings():language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();mainClose.Focus();})):ThemeChooser(()=>theme.Content=ThemeCaption());
+            view.Content=drako?AccountPanel(()=>person.Content=AccountCaption()):mcp?McpSettings():language?Languages(i=>HideLayer(()=>{ChangeLanguage(i);Build();mainClose.Focus();})):ThemeChooser(()=>theme.Content=ThemeCaption());
             inner.Children.Add(view);
             if(gallery){
                 var backdrop=new Border{CornerRadius=box.CornerRadius,Opacity=.24,IsHitTestVisible=false};
@@ -215,6 +215,10 @@ partial class MonitorWindow {
         var appearanceRow=Pair(T(Tr("Theme"),14,Ink,true),theme);
         appearanceRow.Margin=new Thickness(0,8,0,4);
         var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
+        if(account!=null){
+            person=Btn(AccountCaption(),()=>ShowLayer(false,false,true),true);
+            content.Children.Add(Card(Pair(Heading(Tr("Account.title"),"users",16),person)));
+        }
         if(!demo&&!Profile.FirstRun)content.Children.Add(Card(Pair(Heading(Tr("Mcp.agents"),"Queries",16),Btn("MCP   ›",()=>ShowLayer(false,true),true))));
         var protection=Stack(Heading("VPN","VPN",16));
         if(!demo){try{if(vpn==null){vpn=new Vpn(Dispatcher,UpdateVpn);vpn.Inspect();}protection.Children.Add(FilterRow());}catch{protection.Children.Add(WrapText(Tr("Check OpenVPN GUI"),14));}content.Children.Add(Card(protection));}

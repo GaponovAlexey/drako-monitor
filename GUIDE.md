@@ -230,6 +230,17 @@ By default, Monitor follows the Windows app color mode. Open Settings and select
 
 Open **Settings → Language** to switch without ending SSH. The initial language follows Windows, with English as the fallback. Available languages are English, Russian, Ukrainian, Polish, Spanish, German, French, Portuguese, Italian and Simplified Chinese. Some translations are machine-assisted. Corrections are welcome in `languages.tsv`.
 
+## Drako account
+
+The account is optional. Every feature works without one, and Monitor sends no account request until you sign in. Open **Settings → Drako account → Sign in with your browser**. Your browser opens drako.world, where you sign in and confirm. Monitor listens on 127.0.0.1 only while it waits, for up to five minutes. It never sees your password.
+
+- **Switch** changes the account in Monitor only. **Add account** keeps the ones you have.
+- **Sign out** closes the account in Monitor only. It stays in the list, so you can return with one click. It never signs back in by itself.
+- **Remove from this PC** ends the Monitor session of that account and forgets it.
+- **Sign out everywhere** ends every Monitor session on this PC after a confirmation. The list stays. Other Drako apps stay signed in.
+
+Session keys and the account list are stored in `account.dat` in the Monitor data folder, encrypted by Windows for your user. They are not part of a saved profile. If the server cannot be reached, a sign-out still takes effect here. Monitor tells the server later.
+
 ## Move to another PC
 
 Under **Move to another PC**, select **Save profile**. On the new PC, choose **Open profile** and review the host, files and sudo setting. A .drakomonitor file contains plain-text connection metadata. Keep it private. It contains no private key material or history. For a Windows key, provide the key separately next to the profile or choose its local path. For WSL, provision the SSH client and matching files in the Linux user's .ssh directory first. Only load trusted profiles.
