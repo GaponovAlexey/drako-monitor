@@ -1062,10 +1062,48 @@ def tidy(value):
 
 # @STALE@
 
+def clears_copies():
+    """True only when this server is known to empty the copy folder at every start. Any doubt means False."""
+    import fnmatch, shlex
+    def ask(*command):
+        return subprocess.run(command,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=10,check=True).stdout
+    def unit(name,*fields):
+        return dict(x.split("=",1) for x in ask("systemctl","show","-p",",".join(fields),name).splitlines() if "=" in x)
+    try:
+        # The folder must be on a disk: a copy in memory would exhaust the server.
+        mounts={}
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            left,right=line.split(" - ",1)
+            if left.split()[4] in ("/",COPIES):mounts[left.split()[4]]=right.split()[:2]
+        kind,device=mounts.get(COPIES) or mounts["/"]
+        if kind not in ("ext2","ext3","ext4","xfs","btrfs","f2fs","zfs") or device.startswith(("/dev/ram","/dev/zram")):return False
+        # A mount that is configured but not active now would hide the copy after the next start.
+        mount=unit("tmp.mount","LoadState","ActiveState")
+        if mount["LoadState"] not in ("not-found","masked") and (mount["LoadState"]!="loaded" or mount["ActiveState"]!="active"):return False
+        # The cleanup must have run at this start and must not be masked, detached or changed since.
+        service=unit("systemd-tmpfiles-setup.service","LoadState","UnitFileState","ActiveState","Result","NeedDaemonReload","WantedBy","ExecStart")
+        if any(service[k]!=v for k,v in dict(LoadState="loaded",ActiveState="active",Result="success",NeedDaemonReload="no").items()):return False
+        if service["UnitFileState"] not in ("static","enabled") or "sysinit.target" not in service["WantedBy"].split():return False
+        command=service["ExecStart"].split("argv[]=",1)[1].split(" ;",1)[0].split()
+        excluded=[x.split("=",1)[1] for x in command if x.startswith("--exclude-prefix=")]
+        extra=[x for x in command[1:] if x not in ("--create","--remove","--boot") and not x.startswith("--exclude-prefix=")]
+        if "--remove" not in command or "--boot" not in command or extra or any((COPIES+"/").startswith(x.rstrip("/")+"/") for x in excluded):return False
+        # systemd merges /etc, /run and /usr itself and leaves out masked files. The first line for a path wins.
+        rule=None
+        for line in ask("systemd-tmpfiles","--cat-config").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):continue
+            letters,path=shlex.split(line)[:2]
+            path=path.rstrip("/")
+            if letters[0] in "xX" and any(fnmatch.fnmatch(x,path) for x in (COPIES,COPIES+"/"+COPY_PREFIX+"x")):return False
+            if path==COPIES and letters[0] in "dDvqQ" and rule is None:rule=letters[0]
+        return rule=="D"
+    except (OSError,ValueError,LookupError,subprocess.SubprocessError):return False
+
 def replay():
     options=json.loads(sys.argv[4])
     # A database server that is the first process of its container adopts foreign children. Never copy from there.
     if Path("/proc/1/comm").read_text().strip() in ("postgres","postmaster"):raise Refused("copy")
+    if not clears_copies():raise Refused("boot")
     size,seconds=int(sys.argv[2]),int(sys.argv[3])
     os.umask(0o077)
     os.nice(10)
@@ -1084,8 +1122,8 @@ def replay():
     if not facts["allowed"]:raise Refused("access")
     if facts["spaces"]>2:raise Refused("tablespaces")
     cluster=int(facts["size"])
-    if shutil.disk_usage("/var/tmp").free<cluster*1.3+4*1024**3:raise Refused("space")
-    folder=tempfile.mkdtemp(prefix="drako-replay-",dir="/var/tmp")
+    if shutil.disk_usage(COPIES).free<cluster*1.3+4*1024**3:raise Refused("space")
+    folder=tempfile.mkdtemp(prefix=COPY_PREFIX,dir=COPIES)
     # Removes the copy even when this process is killed.
     guard=subprocess.Popen(["sh","-c",'read -r x; sleep 3; rm -rf -- "$1"',"sh",folder],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,cwd="/tmp")
     server=admin=pool=None

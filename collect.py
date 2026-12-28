@@ -1218,10 +1218,10 @@ def relay_benchmark(worker):
 # @STALE@
 
 def clear_stale():
-    """A run removes its own copy. A power loss or sudden reboot leaves it: remove it on the next connection."""
+    """A run removes its own copy. The system clears it at a restart. Remove here what is left."""
     leases=[]
     try:
-        if not any(x.stat().st_uid==os.geteuid() for x in Path("/var/tmp").glob("drako-replay-*")):return
+        if not any(stale_copies()):return
         import fcntl
         # PostgreSQL may still be starting after a reboot, so do not ask it for its version.
         # A running test, also from another desktop, holds the same lock on its pgbench.
