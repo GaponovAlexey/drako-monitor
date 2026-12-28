@@ -22,10 +22,11 @@ sealed partial class DrakoAccount {
     public async Task<SignInAnswer> EnterGoogle(long expected,Action<string> open,CancellationToken stop){
         if(!GoogleReady)return SignInAnswer.Failed;
         if(!Ready())return SignInAnswer.Unsaved;
-        string verifier=Secret();
-        var (answer,returned)=await Approval((back,state)=>services.GooglePage+"?"+Form("client_id",services.GoogleClient,"redirect_uri",back,
-            "response_type","code","scope","openid email profile","code_challenge",Challenge(verifier),"code_challenge_method","S256",
-            "access_type","offline","prompt","select_account","state",state),open,stop).ConfigureAwait(false);
+        // Signing in again is about one account: Google is told which, and another one is refused before the server hears of it.
+        string verifier=Secret(),known=expected>0?(People.FirstOrDefault(p=>p.Id==expected)?.Email??"").Trim():"";
+        var ask=new List<string>{"response_type","code","scope","openid email profile","code_challenge",Challenge(verifier),"code_challenge_method","S256","prompt","select_account"};
+        if(known!="")ask.AddRange(new[]{"login_hint",known});
+        var (answer,returned)=await Approval((back,state)=>services.GooglePage+"?"+Form("client_id",services.GoogleClient,"redirect_uri",back,"state",state)+"&"+Form(ask.ToArray()),open,stop).ConfigureAwait(false);
         if(answer!=SignInAnswer.Done)return answer;
         int split=returned.IndexOf(' ');
         var form=new StringContent(Form("grant_type","authorization_code","code",returned.Substring(split+1),"code_verifier",verifier,
@@ -41,6 +42,7 @@ sealed partial class DrakoAccount {
         if(stop.IsCancellationRequested)return SignInAnswer.Cancelled;
         if(person.Status!=200)return keys.Refused||person.Refused?SignInAnswer.Failed:Silent(person.Status==0?keys:person);
         if(person.Text("localId")==""||!Address(person.Text("email"),out var email))return SignInAnswer.Failed;
+        if(known!=""&&!string.Equals(email,known,StringComparison.OrdinalIgnoreCase))return SignInAnswer.Another;
         // From here the server may open a session, so the request is not cancelled halfway.
         var reply=await Post("/api/oauth",WithDevice(new Row{["email"]=email,["pwd"]=person.Text("localId"),["user_name"]=person.Text("displayName"),
             ["url_photo"]=person.Text("photoUrl").Replace("s96-c","s300-c"),["id_token"]=person.Text("idToken")})).ConfigureAwait(false);

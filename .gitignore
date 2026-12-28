@@ -37,3 +37,4 @@ monitor.times
 *.p12
 *.msi
 *.log
+/release/

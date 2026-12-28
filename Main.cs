@@ -84,6 +84,7 @@ partial class MonitorWindow : Window {
         demo=args.Contains("--demo");
         startup=args.Contains("--startup")&&!demo&&!args.Contains("--first-run");
         if(startup&&!StartupEnabled())return;
+        if(!demo&&!args.Contains("--first-run")&&Place.HandOver(args))return;
         screenshots=demo&&args.Contains("--screenshots");
         Loc.Init(args.FirstOrDefault(a=>a.StartsWith("--lang="))?.Substring(7));
         string id=demo?"DrakoMonitorDemo":"DrakoMonitorPortableV1";
@@ -99,9 +100,10 @@ partial class MonitorWindow : Window {
             Profile.FirstRun=demo||args.Contains("--first-run");
             var app=new Application();
             var window=new MonitorWindow();
-            if(!demo&&!startup&&!Profile.FirstRun&&args.Length==2&&(args[0]=="--resume-monitor"||args[0]=="--resume-tray")&&
+            window.resumeAccount=!demo&&!startup&&!Profile.FirstRun&&args.Contains("--account");
+            if(!demo&&!startup&&!Profile.FirstRun&&args.Length>=2&&(args[0]=="--resume-monitor"||args[0]=="--resume-tray")&&
                int.TryParse(args[1],out var previous)&&previous>=0&&previous<window.tabs.Length){
-                window.ShowActivated=false;
+                window.ShowActivated=window.resumeAccount;
                 window.page=previous;
                 window.resumeConnection=true;
                 window.resumeTray=args[0]=="--resume-tray";
@@ -112,6 +114,8 @@ partial class MonitorWindow : Window {
             if(!demo)app.SessionEnding+=(s,e)=>window.quitting=true;
             app.Run(window);
         }
+        // Only now has this copy let go of the profile.
+        if(moved!=null&&!Place.Start(Place.Home,moved))Place.Start(Place.Exe,moved);
     }
     delegate bool WindowVisitor(IntPtr handle,IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visit,IntPtr state);
@@ -147,19 +151,20 @@ partial class MonitorWindow : Window {
     Forms.NotifyIcon tray;
     Forms.ContextMenu trayMenu;
     System.Drawing.Icon trayIcon;
-    bool quitting,wanted,resumeConnection,resumeTray;
+    bool quitting,wanted,resumeConnection,resumeTray,resumeAccount;
     static bool startup;
     readonly DispatcherTimer retry=new DispatcherTimer();
     int failures;
     const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
-    static string StartupCommand=>"\""+Assembly.GetExecutingAssembly().Location+"\" --startup";
+    static string StartupCommand=>StartupOf(Place.Exe);
+    static string StartupOf(string exe)=>"\""+exe+"\" --startup";
     static bool StartupEnabled(){
         using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunPath))
             return string.Equals(key?.GetValue("DrakoMonitor") as string,StartupCommand,StringComparison.OrdinalIgnoreCase);
     }
-    static void SetStartup(bool enable){
+    static void SetStartup(bool enable,string exe=null){
         using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunPath)){
-            if(enable)key.SetValue("DrakoMonitor",StartupCommand);
+            if(enable)key.SetValue("DrakoMonitor",StartupOf(exe??Place.Exe));
             else if(StartupEnabled())key.DeleteValue("DrakoMonitor",false);
         }
     }
@@ -271,6 +276,7 @@ partial class MonitorWindow : Window {
             else if(resumeTray)Dispatcher.BeginInvoke(new Action(HideMonitor));
             if(profile.Host!="")Connect();
         }
+        if(resumeAccount)Dispatcher.BeginInvoke(new Action(()=>OpenPreferences(false,true)),System.Windows.Threading.DispatcherPriority.Background);
     }
     void WakeFeeds(){
         if(Unseen)return;
@@ -359,7 +365,7 @@ partial class MonitorWindow : Window {
         StateChanged+=(s,e)=>{if(WindowState!=WindowState.Minimized)maximized=WindowState==WindowState.Maximized;WakeFeeds();};
         Loaded+=OnOpened;
         if(!demo)SetupTray();
-        Closed+=(s,e)=>{plotRead?.Cancel();rangeRead?.Cancel();ResetOperations();mcpHost?.Dispose();vpn?.Dispose();};
+        Closed+=(s,e)=>{plotRead?.Cancel();rangeRead?.Cancel();ResetOperations();mcpHost?.Dispose();vpn?.Dispose();accountEnd.Cancel();account?.Dispose();};
         Closing+=async(s,e)=>{
             SavePlace();
             if(!demo&&!quitting){

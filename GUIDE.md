@@ -236,12 +236,24 @@ The account is optional. Every feature works without one, and Monitor sends noth
 
 - **Email.** Enter your address, select **Send code** and type the code from the letter.
 - **Google.** Your browser opens the Google page. Monitor listens on 127.0.0.1 only while it waits, for up to three minutes. It never sees your Google password.
-- **Another Drako app.** If one is signed in on this PC, its account is offered here. On the first start Monitor enters that account by itself when there is only one. After you sign out or remove an account, it no longer does.
+- **Another Drako app.** If one is signed in on this PC, its account is offered here. On the first start Monitor enters that account by itself when there is only one. After you sign out or remove an account, it no longer does. An older app that cannot share its sign-in is named with a request to update it. Email and Google always work.
 
 - **Switch** changes the account in Monitor only. **Add account** keeps the ones you have.
 - **Sign out** closes the account in Monitor only. It stays in the list, so you can return with one click. It never signs back in by itself.
 - **Remove from this PC** ends the Monitor session of that account and forgets it.
 - **Sign out everywhere** ends every Monitor session on this PC after a confirmation. The list stays. Other Drako apps stay signed in.
+
+### Share the sign-in with other Drako apps
+
+Drako apps recognize each other by their place on this PC and by the published files of their version. Monitor runs from any folder, but shares a sign-in only from `%LOCALAPPDATA%\Programs\DrakoMonitor\DrakoMonitor.exe`. When another Drako app is installed, the first **Sign in** copies the running program there and restarts it. If you already have an account, use **Install and restart** in the account window. This keeps your settings and moves the Windows startup entry if it is on. The original file stays where it is. If it is the same version, opening it starts the installed copy.
+
+While installed and open, Monitor also lets the other Drako apps of this Windows user in:
+
+- An app sees the name, email and number of the account and gets its own separate session. Monitor confirms the request on the Drako server. The session key never leaves Monitor.
+- Before that, Monitor compares both programs with the release files on the Drako update storage. Without a network, or for a version that is not published there, Monitor lets nobody in and never signs in by itself. You can still choose to sign in through an app that offers it.
+- The file `%LOCALAPPDATA%\Drako\accounts\monitor` holds the account number, or `left` after a sign-out. It lets the other apps know which account was used last. It contains no key.
+
+Monitor renews its session keys while it is open.
 
 Session keys and the account list are stored in `account.dat` in the Monitor data folder, encrypted by Windows for your user. They are not part of a saved profile. If the server cannot be reached, a sign-out still takes effect here. Monitor tells the server later.
 

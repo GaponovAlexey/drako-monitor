@@ -105,7 +105,7 @@ partial class MonitorWindow {
         return row;
     }
     void Preferences()=>OpenPreferences(false);
-    void OpenPreferences(bool openLanguage){
+    void OpenPreferences(bool openLanguage,bool openAccount=false){
         if(feed.Stopping||!IsEnabled||settingsStage!=null||blockPicker!=null||maintenanceOverlay!=null)return;
         CloseVpnMenu();
         WarmTiles(appearance.Current(DateTime.Now));
@@ -216,7 +216,14 @@ partial class MonitorWindow {
         appearanceRow.Margin=new Thickness(0,8,0,4);
         var general=Stack(choice,appearanceRow,pin);content.Children.Add(Card(general));
         if(account!=null){
-            person=Btn(AccountCaption(),()=>ShowLayer(false,false,true),true);
+            person=Btn(AccountCaption(),async()=>{
+                if(MovesFirst){
+                    dialog.IsEnabled=false;
+                    if(await MoveHome(true))return;
+                    dialog.IsEnabled=moveFailed=true;
+                }
+                ShowLayer(false,false,true);
+            },true);
             content.Children.Add(Card(Pair(Heading(Tr("Account.title"),"users",16),person)));
         }
         if(!demo&&!Profile.FirstRun)content.Children.Add(Card(Pair(Heading(Tr("Mcp.agents"),"Queries",16),Btn("MCP   ›",()=>ShowLayer(false,true),true))));
@@ -294,5 +301,6 @@ partial class MonitorWindow {
         windowStage.Children.Add(dialog);
         mainClose.Focus();
         if(openLanguage)ShowLayer(true);
+        else if(openAccount&&account!=null)ShowLayer(false,false,true);
     }
 }

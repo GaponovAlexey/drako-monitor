@@ -6,23 +6,50 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 partial class MonitorWindow {
     DrakoAccount account;
     DateTime accountChecked;
     // Ends as soon as the person starts to sign in, so two sign-ins never meet.
     readonly CancellationTokenSource accountAlone=new CancellationTokenSource();
+    readonly CancellationTokenSource accountEnd=new CancellationTokenSource();
     Action accountEntered;
+    // How the copy in the permanent place starts after this one has closed.
+    static string moved;
+    bool moveFailed;
     // Finishes sign-outs that the server has not confirmed, and comes in after another Drako program.
     void StartAccount(){
         if(demo||Profile.FirstRun)return;
         account=new DrakoAccount(System.IO.Path.Combine(Profile.Root,"account.dat"));
         Task.Run(async()=>{
-            if(!account.Load())return;
+            // The account file may be busy for a moment.
+            while(!account.Load()){
+                try{await Task.Delay(30000,accountEnd.Token);}catch(OperationCanceledException){return;}
+            }
+            void Tell()=>Dispatcher.BeginInvoke(new Action(()=>accountEntered?.Invoke()));
+            account.OpenDoor();
             _ = account.Finish();
-            if(await account.EnterByItself(accountAlone.Token))_ = Dispatcher.BeginInvoke(new Action(()=>accountEntered?.Invoke()));
+            _ = account.Keep(accountEnd.Token,Tell);
+            if(await account.EnterByItself(accountAlone.Token))Tell();
         });
     }
+    // Other Drako programs recognize Monitor only in its permanent place.
+    static bool Move(){
+        if(!Place.Settle(Place.Exe,Place.Home))return false;
+        try{if(StartupEnabled())SetStartup(true,Place.Home);}
+        catch(Exception ex)when(ex is UnauthorizedAccessException||ex is System.Security.SecurityException||ex is System.IO.IOException){}
+        return true;
+    }
+    // Continues in the permanent place. person opens the account window there.
+    async Task<bool> MoveHome(bool person){
+        if(!await Task.Run(()=>Move()))return false;
+        moved=((wanted?"--resume-monitor "+page:"")+(person?" --account":"")).Trim();
+        QuitMonitor();
+        return true;
+    }
+    // The first sign-in happens where the other Drako programs can recognize Monitor. A running test is not interrupted.
+    bool MovesFirst=>account.Movable&&account.Current==null&&account.People.Length==0&&!BenchmarkActive;
     string AccountCaption(){
         var person=account?.Current;
         return (person==null?Tr("Account.signIn"):person.Name!=""?person.Name:person.Email)+"   ›";
@@ -33,6 +60,7 @@ partial class MonitorWindow {
             case SignInAnswer.Denied:return Tr("Account.denied");
             case SignInAnswer.BadEmail:return Tr("Account.badEmail");
             case SignInAnswer.WrongCode:return Tr("Account.wrongCode");
+            case SignInAnswer.NotYet:return Tr("Account.notYet");
             case SignInAnswer.Refused:return Tr("Account.refused");
             case SignInAnswer.Ended:return Tr("Account.ended");
             case SignInAnswer.Offline:return Tr("Account.offline");
@@ -55,6 +83,17 @@ partial class MonitorWindow {
         Control first=null;
         DrakoNeighbours around=null;
         StackPanel guests=null;
+        // The server sends the next code a minute after the last one.
+        var sent=new System.Diagnostics.Stopwatch();
+        Button again=null;
+        var clock=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
+        void Count(){
+            int left=60-(int)sent.Elapsed.TotalSeconds;
+            again.Content=left>0?string.Format(Tr("Account.resendIn"),left/60+":"+(left%60).ToString("00")):Tr("Account.resend");
+            again.IsEnabled=left<=0&&!busy;
+            if(left<=0)clock.Stop();
+        }
+        clock.Tick+=(s,e)=>Count();
         Button Act(string label,Action action,bool primary=false,bool selected=false){
             var b=Btn(label,action,selected,primary);
             b.IsEnabled=!busy;b.Margin=new Thickness(0,0,8,8);
@@ -86,7 +125,7 @@ partial class MonitorWindow {
             if(!gone){Draw();Look();}
         }
         // Every request to sign in goes through here. A wait that depends on another window can be cancelled.
-        async void Enter(Func<CancellationToken,Task<SignInAnswer>> action,string waitText="",Action done=null){
+        async void Enter(Func<CancellationToken,Task<SignInAnswer>> action,string waitText="",Action done=null,bool guest=false){
             if(busy)return;
             accountAlone.Cancel();
             busy=true;problem="";wait=waitText;
@@ -101,9 +140,11 @@ partial class MonitorWindow {
             }
             _ = Task.Run(()=>account.Finish());
             changed();
-            if(!gone)Draw();
+            // A program that has refused once may have closed the conversation. The next attempt needs a new one.
+            if(guest&&answer!=SignInAnswer.Done){around?.Dispose();around=null;}
+            if(!gone){Draw();if(guest)Look();}
         }
-        void SendCode()=>Enter(stop=>account.SendCode(mail),"",()=>{step="code";code="";});
+        void SendCode()=>Enter(stop=>account.SendCode(mail),"",()=>{step="code";code="";sent.Restart();});
         void EnterCode()=>Enter(stop=>account.EnterCode(expected,mail,code));
         void Leave(){step=mail=code="";expected=0;around?.Dispose();around=null;}
         void Look(){
@@ -121,7 +162,7 @@ partial class MonitorWindow {
             if(here==null)return;
             var own=account.People;
             foreach(var g in here.Guests.Where(g=>expected>0?g.Id==expected:!own.Any(p=>p.Id==g.Id&&p.Token!=""))){
-                var use=Btn(Tr("Account.signIn"),()=>Enter(stop=>account.EnterFrom(here,g.Id,stop),string.Format(Tr("Account.asking"),g.Title)),true);
+                var use=Btn(Tr("Account.signIn"),()=>Enter(stop=>account.EnterFrom(here,g.Id,stop),string.Format(Tr("Account.asking"),g.Title),guest:true),true);
                 use.IsEnabled=!busy;use.Margin=new Thickness(0,0,8,8);
                 AutomationProperties.SetName(use,use.Content+" · "+g.Email+" · "+g.Title);
                 var who=Stack(WrapText(g.Name!=""?g.Name:g.Email,15,Ink,true));
@@ -130,6 +171,17 @@ partial class MonitorWindow {
                 var row=Folding(430,who,use);row.Margin=new Thickness(0,4,0,12);
                 guests.Children.Add(row);
             }
+            foreach(var title in here.Old)guests.Children.Add(Text(string.Format(Tr("Account.update"),title),14,Amber));
+            if(here.Unchecked)guests.Children.Add(Text(Tr("Account.unchecked")));
+        }
+        async void Settle(){
+            if(busy)return;
+            busy=true;problem="";Draw();
+            bool done=await MoveHome(true);
+            busy=false;
+            if(done)return;
+            problem=Tr("Account.moveFailed");
+            if(!gone)Draw();
         }
         void Open(long id,string email){step="mail";expected=id;mail=email;code=problem="";Draw();Look();}
         void Form(bool back){
@@ -148,8 +200,11 @@ partial class MonitorWindow {
                 var label=Tr("Account.code");
                 panel.Children.Add(Text(label,14,Ink));
                 panel.Children.Add(Field(label,code,16,v=>code=v,EnterCode));
-                panel.Children.Add(new WrapPanel{Children={Act(Tr("Account.signIn"),EnterCode,true),Act(Tr("Account.resend"),SendCode),
+                again=Act(Tr("Account.resend"),SendCode);
+                panel.Children.Add(new WrapPanel{Children={Act(Tr("Account.signIn"),EnterCode,true),again,
                     Act(Tr("Account.otherEmail"),()=>{step="mail";problem="";Draw();})}});
+                panel.Children.Add(Text(Tr("Account.noLetter"),13));
+                clock.Start();Count();
             }
         }
         UIElement Card(DrakoAccount.Person p,UIElement right,bool active=false){
@@ -159,7 +214,7 @@ partial class MonitorWindow {
             var row=Folding(430,who,right);row.Margin=new Thickness(0,4,0,12);return row;
         }
         void Draw(){
-            panel.Children.Clear();first=null;guests=null;
+            panel.Children.Clear();clock.Stop();first=null;guests=null;
             var people=account.People;
             var me=account.Current;
             if(wait!=""){
@@ -183,6 +238,11 @@ partial class MonitorWindow {
                 if(me==null&&step!="code")panel.Children.Add(Text(Tr("Account.none"),15,Ink));
                 if(form&&step!="code")panel.Children.Add(Text(Tr("Account.how")));
                 if(step!="code"&&(form||me==null)){panel.Children.Add(guests=new StackPanel());ShowGuests();}
+                if(step!="code"&&account.Movable){
+                    panel.Children.Add(Text(Tr("Account.move")));
+                    var move=Act(Tr("Account.moveButton"),Settle);
+                    move.HorizontalAlignment=HorizontalAlignment.Left;first=null;panel.Children.Add(move);
+                }
                 if(form)Form(people.Length>0);
                 if(others.Length>0)panel.Children.Add(Text(Tr("Account.saved"),14,Ink));
                 foreach(var p in others){
@@ -215,7 +275,7 @@ partial class MonitorWindow {
             busy=true;
             bool read=await Task.Run(()=>account.Load());
             var answer=read?SignInAnswer.Done:SignInAnswer.Unsaved;
-            busy=false;problem=AccountProblem(answer);Draw();changed();
+            busy=false;problem=moveFailed?Tr("Account.moveFailed"):AccountProblem(answer);moveFailed=false;Draw();changed();
             _ = Task.Run(()=>account.Finish());
             if(read)Look();
             if(!read||account.Current==null||DateTime.UtcNow-accountChecked<TimeSpan.FromMinutes(10))return;
@@ -227,7 +287,7 @@ partial class MonitorWindow {
         };
         accountEntered=()=>{changed();if(gone||busy)return;Leave();Draw();};
         // Closing the panel abandons a sign-in that waits for the browser or for another program.
-        panel.Unloaded+=(s,e)=>{gone=true;waiting?.Cancel();around?.Dispose();around=null;};
+        panel.Unloaded+=(s,e)=>{gone=true;clock.Stop();waiting?.Cancel();around?.Dispose();around=null;};
         return panel;
     }
 }

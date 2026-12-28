@@ -21,7 +21,7 @@ Drako Monitor is a standalone Windows x64 WPF application. Work in this reposito
 | Agent access | `MonitorMcp.cs`, `McpSettings.cs`, `McpLogs.cs` | Tool schemas, permissions, filtering and freshness |
 | Load tests | `Benchmark.cs`, `bench.py`, `replay.py`, `BenchmarkReport.cs`, `ReportArchive.cs` | Cancellation, live samples, final results and saved reports |
 | Terminal, journal and Docker | `Operations.cs`, `TerminalStyle.cs` | Separate interactive sessions, log filters, pause and return to list |
-| Drako account | `Account.cs`, `AccountGoogle.cs`, `AccountNeighbours.cs`, `AccountPanel.cs` | Optional for every feature, own sign-in window, keys only in the DPAPI file, Google answers on loopback, neighbour apps over a checked pipe |
+| Drako account | `Account.cs`, `AccountGoogle.cs`, `AccountNeighbours.cs`, `AccountHost.cs`, `AccountReleases.cs`, `Place.cs`, `AccountPanel.cs` | Optional for every feature, own sign-in window, keys only in the DPAPI file, Google answers on loopback. Neighbour apps in both directions over a pipe that is checked by path, user, process and published release files, only from the permanent place |
 | Setup and networking | `Wizard.cs`, `Setup.cs`, `Security.cs`, `Vpn*.cs`, `TunnelLock.cs`, `Speed.cs` | Explicit consent, verified host identity and recovery |
 
 ## Data and server safety
@@ -45,7 +45,7 @@ Drako Monitor is a standalone Windows x64 WPF application. Work in this reposito
 - Preserve icons, keyboard navigation, contrast and compact layouts. Use in-window overlays with immediate feedback and automatic saving. Keep expensive I/O, image decoding and connection checks off the input path. Discard outdated asynchronous results.
 - Preserve Windows automatic mode, manual palettes and schedules. Store dragon visibility and card transparency independently per palette. Change the image and card background brushes separately. Keep text and charts opaque and respect high contrast. Preserve older settings formats.
 - Update `languages.tsv` through the conventions in `Language.cs`. Keep all ten language columns in header order. Check long labels and narrow layouts. Keep synthetic data in `Demo.cs` aligned with UI changes.
-- For an authorized build use `.\build.ps1` from the project root. It explicitly lists sources and embedded resources, including scripts and the VPN helper. Add new inputs there and check they are tracked before release. The output is `Drako Monitor.exe` in this folder. Verify the actual installed path separately.
+- For an authorized build use `.\build.ps1` from the project root. It explicitly lists sources and embedded resources, including scripts and the VPN helper. Add new inputs there and check they are tracked before release. The output is `Drako Monitor.exe` in this folder. The values for Google sign-in come from the environment or from the Drako sources in `DRAKO_ROOT` and are never printed. `-Release <new folder>` also writes the four files of a release, see `CONTRIBUTING.md`. Verify the actual installed path separately.
 
 ## Releases
 
@@ -57,5 +57,6 @@ After every local Monitor update, always replace the installed app and restart i
 
 1. Apply this procedure when replacing the installed executable. Documentation edits alone require no restart. Identify the GUI by executable path and arguments, including a hidden tray instance. Leave separate `--mcp` clients, VPN services and unrelated processes running.
 2. Record the active page ID, window or tray state and connection intent. Check for unsaved work and active terminal operations. Where MCP is available verify `state=idle` and `reportSavePending=false`. Keep the previous executable available for rollback. Close the GUI gracefully. Preserve the profile and archive under `%LOCALAPPDATA%\DrakoMonitor`.
-3. For a previously connected session use `--resume-monitor <pageId>` or `--resume-tray <pageId>` as appropriate. Both request reconnection. Respect a deliberately disconnected session. Reserve `--startup` for login startup.
-4. Verify the running path, process and file version. For a connected server confirm a fresh `sampleUtc`, `connected=true` and `stale=false`. Check the changed behavior and any affected MCP reads. Distinguish source review, build, local installation, runtime verification and public release in the handoff.
+3. For a previously connected session use `--resume-monitor <pageId>` or `--resume-tray <pageId>` as appropriate. Both request reconnection. `--account` opens the account window. Respect a deliberately disconnected session. Reserve `--startup` for login startup.
+4. If the program runs from its permanent place (`Place.Home`), replace that file. A build whose release files are not published yet opens no door there and makes neighbour apps ask before they sign in, so publish the files first.
+5. Verify the running path, process and file version. For a connected server confirm a fresh `sampleUtc`, `connected=true` and `stale=false`. Check the changed behavior and any affected MCP reads. Distinguish source review, build, local installation, runtime verification and public release in the handoff.

@@ -86,7 +86,9 @@ sealed class MonitorMcp:IDisposable {
         try{
             if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint pid))return false;
             using var app=System.Diagnostics.Process.GetProcessById((int)pid);
-            return string.Equals(app.MainModule.FileName,typeof(MonitorMcp).Assembly.Location,StringComparison.OrdinalIgnoreCase);
+            // A client paired before Monitor moved to its permanent place still starts the first file.
+            var running=app.MainModule.FileName;
+            return Place.Is(running)||string.Equals(running,Place.Home,StringComparison.OrdinalIgnoreCase);
         }catch{return false;}
     }
     static async Task<string> Call(string key,Row request){
