@@ -84,7 +84,9 @@ partial class MonitorWindow {
         string level=args.ContainsKey("level")?args.S("level"):"all",container=args.S("container");
         if(!new[]{1,24,168}.Contains(hours)||!new[]{"all","warning","error"}.Contains(level)||
             docker&&!Regex.IsMatch(container,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}\z"))return invalid;
-        string filter=name+"/"+hours+"/"+level+"/"+container+window,scope=mcpProfile;
+        if(args.ContainsKey("firewall")&&!(args["firewall"] is bool))return invalid;
+        bool firewall=args.ContainsKey("firewall")&&(bool)args["firewall"];
+        string filter=name+"/"+hours+"/"+level+"/"+firewall+"/"+container+window,scope=mcpProfile;
         logSnapshots.RemoveAll(x=>x.Stamp<DateTime.UtcNow.AddMinutes(-3));
         LogSnapshot page;
         if(args.ContainsKey("snapshotId")){
@@ -93,7 +95,7 @@ partial class MonitorWindow {
         }else{
             if(offset!=0)return "Error: Pass snapshotId for additional pages.";
             if(opsBusy||BenchmarkActive)return "Error: Monitor busy. Try after the current operation.";
-            string command=(level=="error"?"journal-errors":level=="warning"?"journal-warnings":"journal")+" "+hours;
+            string command=(level=="error"?"journal-errors":level=="warning"?"journal-warnings":"journal")+(firewall||level=="error"?"":"-services")+" "+hours;
             if(docker){
                 var ids=sample.Rows("containers").Where(r=>r.S("name")==container||r.S("log_id").StartsWith(container,StringComparison.Ordinal)&&container.Length==12)
                     .Select(r=>r.S("log_id")).Where(id=>Regex.IsMatch(id,@"\A[a-f0-9]{64}\z")).ToArray();
@@ -110,7 +112,7 @@ partial class MonitorWindow {
             if(logSnapshots.Count>6)logSnapshots.RemoveAt(6);
         }
         return json.Serialize(new{snapshotUtc=Iso(page.Stamp),stale=DateTime.UtcNow-page.Stamp>TimeSpan.FromSeconds(30),
-            snapshotId=page.Id,redacted=true,read=page.Read,limit=docker?(window==""?100:1000):200,possiblyTruncated=page.Limited,matched=page.Items.Length,
+            snapshotId=page.Id,redacted=true,firewallHidden=docker?(bool?)null:!firewall,read=page.Read,limit=docker?(window==""?100:1000):200,possiblyTruncated=page.Limited,matched=page.Items.Length,
             items=page.Items.Skip(offset).Take(20).ToArray(),nextOffset=Next(page.Items.Length)});
     }
 }

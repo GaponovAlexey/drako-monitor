@@ -318,7 +318,8 @@ partial class MonitorWindow {
         field.TextChanged+=(s,e)=>changed(field.Text);
         return field;
     }
-    bool hideFirewall;
+    // Blocked packets fill all 200 rows within minutes and hide real errors.
+    bool hideFirewall=true;
     static readonly Regex packetFields=new Regex(@"\b(SRC|DST|PROTO|DPT|SPT)=([^\s]+)",RegexOptions.CultureInvariant);
     sealed class JournalItem {
         public string Title,Context,Raw,Source,Time,Details;

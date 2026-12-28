@@ -407,7 +407,7 @@ partial class MonitorWindow {
         bool pressure=findings.Any(f=>f.open!=null);
         var resultPose=pressure?Pose.Hot:real?capacity>=10?Pose.Cheer:Pose.Inspect:gain>=10&&!double.IsNaN(StageMean(HighStage(),"cpu"))?Pose.Cheer:Pose.Inspect;
         var growth=Stack(Heading(Tr(real?"Bench.headroom":"Bench.compare"),"transactions",13),
-            Pair(real?T(Times(capacity),20,capacity<3?Amber:Teal,true):T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
+            Folding(290,real?T(Times(capacity),20,capacity<3?Amber:Teal,true):T((gain>0?"+":"")+Percent(gain),20,gain<0?Amber:Teal,true),StageBars()));
         growth.VerticalAlignment=VerticalAlignment.Center;
         var advice=Stack(Heading(Tr("Bench.advice"),"cpu",14),notes);
         var line=new Grid{Margin=new Thickness(0,14,0,0)};
@@ -416,6 +416,7 @@ partial class MonitorWindow {
         layout.SizeChanged+=(s,e)=>{
             bool compact=e.NewSize.Width<1100;
             art.Width=compact?115:154;art.Height=compact?100:132;
+            line.ColumnDefinitions[1].Width=new GridLength(compact?1.35:2,GridUnitType.Star);
         };
         line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         line.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
@@ -488,6 +489,7 @@ partial class MonitorWindow {
                 btn.ToolTip=names[i];buttons.Children.Add(btn);
                 options.Add(Tuple.Create(btn,(Func<bool>)(()=>picked(idx))));
             }
+            buttons.SizeChanged+=(s,e)=>{foreach(Button b in buttons.Children)b.FontSize=e.NewSize.Width/names.Length<95?12.5:14;};
             buttons.Margin=new Thickness(-2,6,-2,6);
             var section=Stack(T(Tr(heading),13,Ink,true),buttons,info);
             section.Margin=new Thickness(12,0,12,0);
@@ -507,7 +509,8 @@ partial class MonitorWindow {
             options.Add(Tuple.Create(choice,(Func<bool>)(()=>(BenchmarkActive?runSeconds:chosenSeconds)==seconds)));
         }
         var past=Btn(Tr("Runs.history"),()=>{showRunHistory=true;runPicker=0;ShowPage(true);},true);
-        var bar=Pair(status,Line(past,times,stop,action));
+        status.TextWrapping=TextWrapping.Wrap;
+        var bar=Folding(1100,status,Line(past,times,stop,action));
         bar.Margin=new Thickness(12,7,10,0);
         var top=Card(Stack(controls,planInfo,bar));
         top.Padding=new Thickness(6,12,6,9);
@@ -619,7 +622,7 @@ partial class MonitorWindow {
         var explanation=string.Format(Tr("Bench.durationHelp"),Duration((benchState==""?chosenSeconds:runSeconds)/4))+"  "+Tr(real?"Bench.realHelp":"Bench.help");
         return Stack(Table(Tr("Bench.results")+(benchState==""?"":"   ·   "+Tr(mixes[runMix])),explanation,
             new[]{real?"Bench.load":"Bench.clients","Bench.actions","Bench.aps",real?"Bench.errors":"Bench.qps","Mean time","P95","Peak time","CPU"},
-            new[]{real?1.7:1.1,1.1,1.2,1.25,1.1,1.1,1.1,1.0},rows),
+            new[]{real?2.15:1.1,1.05,1.15,1.1,1.05,1.05,1.05,1.1},rows),
             Table(Tr("Bench.history"),Tr("Bench.queue"),
                 new[]{"Bench.profile","Bench.actions","Bench.clients","Bench.aps","Mean time","P95","Bench.last"},
                 new[]{1.5,1.0,1.0,1.25,1.2,1.2,1.35},burstRows));

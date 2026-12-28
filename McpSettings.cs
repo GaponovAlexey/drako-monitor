@@ -227,7 +227,7 @@ partial class MonitorWindow {
             case "monitor_regressions" when Only("releaseIndex","offset"):
             case "monitor_overhead" when Only("periodMinutes","offset"):
                 return AuditCall(call.S("name"),args,json);
-            case "monitor_errors" when Only("hours","level","offset","snapshotId"):
+            case "monitor_errors" when Only("hours","level","firewall","offset","snapshotId"):
             case "monitor_ssh_logins" when Only("offset"):
             case "monitor_docker_logs" when Only("container","level","offset","snapshotId","sinceUtc","untilUtc"):
                 var session=opsSession;

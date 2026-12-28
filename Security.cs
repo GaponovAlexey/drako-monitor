@@ -419,6 +419,6 @@ partial class MonitorWindow {
                 WrapText(Tr("At least 100 requests per second in Nginx samples. A spike alone does not prove an attack."),13,Muted))),
             Table(Tr("Recent SSH logins"),double.IsNaN(N("accepted"))?Tr("No records available. Check system journal permissions."):archive!=null||!d.ContainsKey("time")?Tr("Names and addresses are never cached."):Tr("GroupHint")+"   ·   "+Tr("Local time · Updated every 30 s. The region is the network exit. A dash means unknown.")+(d.Rows("logins").Any(r=>r.N("dbip")==1)?"  ·  IP Geolocation by DB-IP (db-ip.com)":""),
             new[]{"Time","User","Device","Address and network","Exit region","Method"},
-            new double[]{2.8,1.0,1.85,2.05,2.25,1.08},LoginRows(),actions:loginActions));
+            new double[]{2.45,1.35,1.85,2.05,2.25,1.08},LoginRows(),actions:loginActions));
     }
 }

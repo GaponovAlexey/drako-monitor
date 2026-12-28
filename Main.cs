@@ -214,6 +214,8 @@ partial class MonitorWindow : Window {
     // Without a taskbar there is no icon to return from, so the close button must exit.
     bool TrayAvailable=>tray!=null&&FindWindow("Shell_TrayWnd",null)!=IntPtr.Zero;
     static string PlacePath=>System.IO.Path.Combine(Profile.Root,"window.txt");
+    // The last visible state. A start in the tray or a minimized window must not forget it.
+    bool maximized;
     void RestorePlace(){
         if(demo||Profile.FirstRun)return;
         try{
@@ -229,7 +231,8 @@ partial class MonitorWindow : Window {
             if(caption.IsEmpty||caption.Width<200||caption.Height<20)return;
             WindowStartupLocation=WindowStartupLocation.Manual;
             Left=f[0];Top=f[1];Width=width;Height=height;
-            if(f[4]==1&&!startup)WindowState=WindowState.Maximized;
+            maximized=f[4]==1;
+            if(maximized&&!startup)WindowState=WindowState.Maximized;
         }catch(System.IO.IOException){}
          catch(UnauthorizedAccessException){}
          catch(FormatException){}
@@ -241,7 +244,7 @@ partial class MonitorWindow : Window {
         if(r.IsEmpty)return;
         try{
             System.IO.Directory.CreateDirectory(Profile.Root);
-            System.IO.File.WriteAllText(PlacePath,string.Join(",",new[]{r.Left,r.Top,r.Width,r.Height,WindowState==WindowState.Maximized?1.0:0}
+            System.IO.File.WriteAllText(PlacePath,string.Join(",",new[]{r.Left,r.Top,r.Width,r.Height,maximized?1.0:0}
                 .Select(x=>x.ToString(System.Globalization.CultureInfo.InvariantCulture))));
         }catch(System.IO.IOException){}
          catch(UnauthorizedAccessException){}
@@ -279,9 +282,13 @@ partial class MonitorWindow : Window {
         ShowActivated=true;
         Show();
         var handle=new WindowInteropHelper(this).Handle;
-        if(IsIconic(handle))ShowWindowAsync(handle,9);
+        if(IsIconic(handle)){
+            if(maximized)WindowState=WindowState.Maximized;else ShowWindowAsync(handle,9);
+        }
         Activate();
         ShowPage(false);
+        // Someone is looking: do not wait out a retry pause of up to five minutes.
+        TryReconnect();
     }
     void QuitMonitor(){
         if(quitting)return;
@@ -289,7 +296,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.53";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.54";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);
@@ -343,6 +350,7 @@ partial class MonitorWindow : Window {
         body.SizeChanged+=(s,e)=>RefreshHeadCards();
         windowStage.Children.Add(root);Content=windowStage;
         if(startup){WindowState=WindowState.Minimized;ShowActivated=false;}
+        StateChanged+=(s,e)=>{if(WindowState!=WindowState.Minimized)maximized=WindowState==WindowState.Maximized;};
         Loaded+=OnOpened;
         if(!demo)SetupTray();
         Closed+=(s,e)=>{plotRead?.Cancel();rangeRead?.Cancel();ResetOperations();mcpHost?.Dispose();vpn?.Dispose();};

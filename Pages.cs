@@ -121,7 +121,8 @@ partial class MonitorWindow {
         if(end>i&&Math.Abs(total)>=1048576){
             double later=rows[end].N("diskUsed")-next.N("diskUsed");
             var span=Duration(((DateTime)rows[end]["timestamp"]-(DateTime)next["timestamp"]).TotalSeconds);
-            summary+=" "+string.Format(Tr("Next {0} — {1}."),span,SignedSize(later));
+            summary=summary.TrimEnd();
+            summary+=(summary.EndsWith(".")?" ":". ")+string.Format(Tr("Next {0} — {1}."),span,SignedSize(later));
         }
         var note=WrapText(summary,13,Ink,true);
         note.Margin=new Thickness(0,0,0,5);panel.Children.Add(note);
@@ -199,7 +200,7 @@ partial class MonitorWindow {
         Render();return host;
     }
     UIElement Database()=>Stack(Columns(4,
-        Metric(Tr("Database size"),B("dbSize"),V("tablesN")+( " "+Tr("tables")),Blue),
+        Metric(Tr("Database size"),B("dbSize"),Tr("Tables")+"  "+V("tablesN"),Blue),
         Metric(Tr("PostgreSQL cache"),Percent(N("cache")),Tr("Since statistics reset"),Teal),
         Metric(Tr("Cluster sessions"),V("clusterClients")+" / "+V("limit"),Tr("Excluding this monitor"),Violet),
         Metric(Tr("Transactions"),Rate(N("tps")),Tr("Including this monitor"),Blue)),
@@ -673,7 +674,7 @@ partial class MonitorWindow {
                 tools.Children.Insert(0,top);
             }
             results.Children.Add(Table(Tr("Queries"),help,labels,
-                new[]{3.65,1.05,1.26,1.22,1.52,1.16,1.04,1.08},values,tools:tools,
+                new[]{3.55,1.2,1.4,1.22,1.42,1.08,1.04,1.1},values,tools:tools,
                 customHeading:comparison.AttachHeader(),filters:comparison.AttachDetails(),
                 sort:i=>{openTopQuery=false;queryDescending=i==querySort?!queryDescending:i!=0;querySort=i;queryPage=0;selectedQuery="";Render();},
                 sorted:querySort,descending:queryDescending,actions:actions,actionHint:"Query hint",styleRow:StyleRow,detail:Detail));

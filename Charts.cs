@@ -36,6 +36,37 @@ partial class MonitorWindow {
         p.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         Grid.SetColumn(right,1);p.Children.Add(left);p.Children.Add(right);return p;
     }
+    // A heading breaks between words, never inside one. The unused sort arrow gives way first, then the type shrinks.
+    static void FitHeading(Grid grid,int column,TextBlock text,double taken,FrameworkElement spare=null){
+        var probe=new TextBlock{FontFamily=text.FontFamily,FontWeight=FontWeights.SemiBold};
+        double full=text.FontSize;
+        grid.SizeChanged+=(s,e)=>{
+            double room=grid.ColumnDefinitions[column].ActualWidth-taken,need=0;
+            probe.FontSize=full;
+            foreach(var word in text.Text.Split(' ')){
+                probe.Text=word;probe.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                need=Math.Max(need,probe.DesiredSize.Width+1);
+            }
+            if(spare!=null){
+                bool tight=room>0&&need>room;
+                spare.Visibility=tight?Visibility.Collapsed:Visibility.Visible;
+                if(tight)room+=spare.Width;
+            }
+            text.FontSize=need<=room||room<=0?full:Math.Max(10.5,full*room/need);
+        };
+    }
+    // Below the given width the right part moves under the left one.
+    static Grid Folding(double width,UIElement left,UIElement right){
+        var p=Pair(left,right);
+        foreach(var height in new[]{GridLength.Auto,new GridLength(0),GridLength.Auto})p.RowDefinitions.Add(new RowDefinition{Height=height});
+        p.SizeChanged+=(s,e)=>{
+            bool fold=e.NewSize.Width<width;
+            p.RowDefinitions[1].Height=new GridLength(fold?6:0);
+            Grid.SetRow(right,fold?2:0);Grid.SetColumn(right,fold?0:1);
+            Grid.SetColumnSpan(left,fold?2:1);Grid.SetColumnSpan(right,fold?2:1);
+        };
+        return p;
+    }
     static UniformGrid Columns(int n,params UIElement[] cells){
         var g=new UniformGrid{Columns=n}; foreach(var c in cells)g.Children.Add(c);return g;
     }
@@ -70,9 +101,18 @@ partial class MonitorWindow {
         var p=Stack(Heading(title,null,13),v,WrapText(sub,12));
         return Card(p);
     }
+    // On a narrow card the value stays whole and the badge gives way.
+    static Grid Fitting(TextBlock value,UIElement badge){
+        var free=new Size(double.PositiveInfinity,double.PositiveInfinity);
+        var line=Pair(value,badge);
+        value.Measure(free);badge.Measure(free);
+        double need=value.DesiredSize.Width+badge.DesiredSize.Width;
+        line.SizeChanged+=(s,e)=>badge.Visibility=e.NewSize.Width<need?Visibility.Collapsed:Visibility.Visible;
+        return line;
+    }
     static Border Gauge(string title,string headline,string color,double pct,int railAfter,UIElement badge,params string[] pairs){
         var valueText=T(headline,24,color,true);
-        var p=Stack(Heading(title,null,13),badge==null?(UIElement)valueText:Pair(valueText,badge));
+        var p=Stack(Heading(title,null,13),badge==null?(UIElement)valueText:Fitting(valueText,badge));
         var rail=new Grid{Height=5,Margin=new Thickness(0,7,0,4)};
         double value=double.IsNaN(pct)?0:Math.Max(0,Math.Min(100,pct));
         rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(value,GridUnitType.Star)});
@@ -165,9 +205,11 @@ partial class MonitorWindow {
                         }
                         System.Windows.Automation.AutomationProperties.SetName(change,item.Text+(picked?(descending?"  ↓":"  ↑"):"  ↕"));
                         ExplainColumn(change,values[i],title,inlineHelp);
+                        FitHeading(grid,i,item,inlineHelp==null?32:30,picked?null:arrow);
                         Grid.SetColumn(change,i);grid.Children.Add(change);
                     }else{
                         ExplainColumn(item,values[i],title);
+                        FitHeading(grid,i,item,6);
                         Grid.SetColumn(item,i);grid.Children.Add(item);
                     }
                 }else{
