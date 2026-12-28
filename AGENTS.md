@@ -52,7 +52,7 @@ For every release, including previews, follow the [release checklist](CONTRIBUTI
 
 ## Local updates
 
-After every local Monitor update, restart the desktop app yourself once active tests and report saves have finished. Preserve user input, SSH settings, keys and permissions. Restore the connection and previous tab. Verify the new process and check the changed feature against live data before reporting success. Avoid taking input focus or driving other applications.
+After every local Monitor update, always replace the installed app and restart it yourself without asking, once active tests and report saves have finished. Start it outside the agent application's process tree so that it outlives the agent. Preserve user input, SSH settings, keys and permissions. Restore the connection and previous tab. Verify the new process and check the changed feature against live data before reporting success. Avoid taking input focus or driving other applications.
 
 1. Apply this procedure when replacing the installed executable. Documentation edits alone require no restart. Identify the GUI by executable path and arguments, including a hidden tray instance. Leave separate `--mcp` clients, VPN services and unrelated processes running.
 2. Record the active page ID, window or tray state and connection intent. Check for unsaved work and active terminal operations. Where MCP is available verify `state=idle` and `reportSavePending=false`. Keep the previous executable available for rollback. Close the GUI gracefully. Preserve the profile and archive under `%LOCALAPPDATA%\DrakoMonitor`.
