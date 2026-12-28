@@ -16,8 +16,6 @@ Check server health, investigate changes in disk space and review recent SSH log
 2. Open **Settings → Add connection** and enter your Linux host, username and SSH key. Verify the host fingerprint before accepting it.
 3. Choose **Connect via SSH**. Add PostgreSQL details for database metrics. Review the [optional setup steps](GUIDE.md#automatic-setup) before enabling server changes.
 
-[Explore the terminal, error log and Docker controls in the 1.81 source preview](GUIDE.md#server-tools-181-preview).
-
 **Try it offline** with `./Drako-Monitor.exe --demo --lang=en` in PowerShell. All previews use synthetic data. Select a screenshot to open it at full size.
 
 ## Find the source of a slowdown
@@ -36,6 +34,17 @@ Check server health, investigate changes in disk space and review recent SSH log
 | --- | --- |
 | Inspect services, backups and Docker containers. | Review SSH logins, firewall blocks and listening ports. |
 | [![Services](screenshots/services.png)](screenshots/services.png) | [![SSH and firewall events](screenshots/security.png)](screenshots/security.png) |
+
+### Terminal, error log and Docker
+
+Run commands in a separate SSH session, search recent system errors and follow container logs. Commands and container actions can change the server. [Read how each tool works](GUIDE.md#server-tools).
+
+| Terminal | Docker |
+| --- | --- |
+| Type a command or select a shortcut to edit it first. | Restart and stop ask for confirmation. |
+| [![SSH terminal](screenshots/terminal.png)](screenshots/terminal.png) | [![Docker containers](screenshots/docker.png)](screenshots/docker.png) |
+
+[![Error log](screenshots/error-log.png)](screenshots/error-log.png)
 
 ### VPN
 

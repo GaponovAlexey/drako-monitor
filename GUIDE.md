@@ -268,9 +268,9 @@ On Windows x64 with the .NET 8 SDK, .NET Framework 4.8 and PowerShell 7, run `./
 
 See [Contributing](CONTRIBUTING.md) for typography and translation guidelines.
 
-## Server tools (1.81 preview)
+## Server tools
 
-By default, three tabs follow Stress test in the development build. Drag tabs across rows to reorder them. Right-click a tab to pin it at the front, unpin it or reset the layout. Pinned and unpinned tabs move within their own groups. Tab order is saved locally. The stable 1.74 download does not include them.
+By default, Terminal, Error log and Docker follow Stress test. Drag tabs across rows to reorder them. Right-click a tab to pin it at the front, unpin it or reset the layout. Pinned and unpinned tabs move within their own groups. Tab order is saved locally.
 
 - **Terminal** — Choose the container logs button and select a running container. The viewer loads its last 100 lines and follows new output. Stop viewing or switch tabs to end the stream. The container keeps running. For commands, type a line and press Enter. The first command opens a separate SSH shell that keeps the working directory between commands. End the session to close it. Use interactive SSH for prompts and full-screen programs. That console opens separately.
   Press Ctrl+F to search visible log history by substring. Escape clears the search field. Choose All, Errors or Warnings to filter by message level. The filter uses text markers, so unlabelled lines may be omitted. Pause freezes the display while incoming lines accumulate in a bounded buffer. Resume jumps to the newest matching lines. If the buffer rolls over, a notice indicates that older lines were dropped.
@@ -280,7 +280,7 @@ By default, three tabs follow Stress test in the development build. Drag tabs ac
 
 The journal and Docker use the existing monitoring connection and profile permissions. No Docker permissions are granted automatically. Commands can change the server. Review log output for sensitive information before sharing it. Monitor MCP only reads filtered diagnostic summaries. The shell, raw logs and container controls remain local.
 
-## Query periods and compact reports (1.77 preview)
+## Query periods and compact reports
 
 Use the range selector above Queries to update the four summary cards and the sortable list together. All uses cumulative PostgreSQL counters since reset. Shorter ranges use available changes, grouped by query ID across roles. A star indicates incomplete coverage. The optional collector provides up to 30 days. The table never substitutes lifetime totals for a missing range.
 

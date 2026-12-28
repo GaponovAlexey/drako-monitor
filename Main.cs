@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.53.0")]
+[assembly:AssemblyFileVersion("1.81.55.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
