@@ -24,7 +24,7 @@ using static Stats;
 [assembly:AssemblyCompany("Drako")]
 [assembly:AssemblyDescription("VPS and PostgreSQL monitoring")]
 [assembly:AssemblyVersion("1.81.0.0")]
-[assembly:AssemblyFileVersion("1.81.56.0")]
+[assembly:AssemblyFileVersion("1.81.57.0")]
 
 partial class MonitorWindow : Window {
     readonly Feed feed;
@@ -301,7 +301,7 @@ partial class MonitorWindow : Window {
         Close();
     }
     public MonitorWindow(){
-        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.56";
+        InitTabs();LoadConsole();LoadBenchmarkOptions();StartAppearance();if(screenshots){ApplySkin(4);ShowActivated=false;ShowInTaskbar=false;Left=-20000;}Title="Drako Monitor   ·   1.81.57";
         PreviewKeyDown+=ShortcutKey;
         Icon=BrandFrame(32);
         Width=Math.Min(SystemParameters.WorkArea.Width>=1390?1480:1130,SystemParameters.WorkArea.Width);Height=Math.Min(960,SystemParameters.WorkArea.Height);

@@ -291,7 +291,7 @@ partial class MonitorWindow {
             (install?"install:":"")+packageOffer.S("key")+":"+choice;
         if(check){string prior=packageSection;ResetPackages();packageSection=prior;}
         packageList=false;packageChoice="";packageBusy=true;packagePrompt++;
-        packageStatus=Tr(check?"Pkg.checking":restart?"Pkg.restarting":install?"Installing components…":"Pkg.downloading");
+        packageStatus=Tr(check?"Pkg.checking":restart?"Pkg.restartCheck":install?"Installing components…":"Pkg.downloading");
         var receipt=check?null:BeginUpdate(restart?"reboot":install?"install":"download",
             packageOffer.Rows("items").Where((x,i)=>choice=="all"||choice=="security"&&x.S("security")=="True"||
                 choice==i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray());

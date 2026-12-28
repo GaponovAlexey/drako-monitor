@@ -1320,10 +1320,33 @@ def package_locks():
 def release_locks():
     # Optional list kept by the server owner: one lock file path per line, held while a release runs.
     try:listing=Path("/etc/drako-monitor/reboot-locks").read_text()
-    except FileNotFoundError:return False
-    except OSError:return True
-    try:return held_locks([x.strip() for x in listing.splitlines() if x.strip().startswith("/")])
+    except FileNotFoundError:return None
+    return [x.strip() for x in listing.splitlines() if x.strip().startswith("/")]
+
+def release_locked():
+    try:return held_locks(release_locks() or ())
     except (OSError,ValueError,subprocess.SubprocessError):return True
+
+def release_quiet(seconds=60):
+    # A release may let go of its lock between steps, so one free reading is not enough.
+    try:
+        now=time.monotonic()
+        end,renew=now+seconds,now
+        while now<end:
+            if now>=renew:
+                paths=release_locks()
+                if paths is None:return True
+                ids,renew=lock_ids(paths),now+5
+            if ids_held(ids):return False
+            time.sleep(.2)
+            now=time.monotonic()
+        return True
+    except (OSError,ValueError,subprocess.SubprocessError):return False
+
+def reboot_blocked():
+    if bench_proc is not None and bench_proc.poll() is None:return "busy"
+    if maintenance_busy() or package_locks():return "maintenance"
+    return "release" if release_session() or release_locked() else ""
 
 def lock_id(path):
     try:
@@ -1339,12 +1362,18 @@ def lock_id(path):
         return int(device),int(inode)
 
 def held_locks(paths):
-    # Inspect kernel locks, never delete or unlock files.
+    return ids_held(lock_ids(paths))
+
+def lock_ids(paths):
     ids=set()
     for path in paths:
         try:device,inode=lock_id(path)
         except FileNotFoundError:continue
         ids.add((os.major(device),os.minor(device),inode))
+    return ids
+
+def ids_held(ids):
+    # Inspect kernel locks, never delete or unlock files.
     for line in read("/proc/locks").splitlines():
         parts=line.split()
         if len(parts)<6 or parts[1]=="->":continue
@@ -1505,8 +1534,11 @@ def package_request(arg):
     if bench_proc is not None and bench_proc.poll() is None:return dict(error="busy")
     if arg.startswith("reboot:"):
         if not can_reboot or arg!="reboot:"+reboot_key:return dict(error="expired")
-        if maintenance_busy() or package_locks():return dict(error="maintenance")
-        if release_session() or release_locks():return dict(error="release")
+        error=reboot_blocked()
+        if not error and not release_quiet():error="release"
+        # Anything could have started during the wait: repeat every check right before the restart.
+        error=error or reboot_blocked()
+        if error:return dict(error=error)
         reboot_key=os.urandom(16).hex()
         run(*sudo,"systemctl","--no-block","reboot",limit=15)
         return dict(ok=True)
