@@ -1296,15 +1296,28 @@ def release_locks():
     except FileNotFoundError:return False
     except OSError:return True
     try:return held_locks([x.strip() for x in listing.splitlines() if x.strip().startswith("/")])
-    except OSError:return True
+    except (OSError,ValueError,subprocess.SubprocessError):return True
+
+def lock_id(path):
+    try:
+        info=os.stat(path)
+        return info.st_dev,info.st_ino
+    except PermissionError:
+        # A release lock may sit in a root-only folder: read its two numbers through sudo.
+        if not sudo:raise
+        try:device,inode=run(*sudo,"stat","-L","-c","%d %i","--",path).split()
+        except subprocess.CalledProcessError as error:
+            if "No such file or directory" in (error.stderr or ""):raise FileNotFoundError(path)
+            raise
+        return int(device),int(inode)
 
 def held_locks(paths):
     # Inspect kernel locks, never delete or unlock files.
     ids=set()
     for path in paths:
-        try:info=os.stat(path)
+        try:device,inode=lock_id(path)
         except FileNotFoundError:continue
-        ids.add((os.major(info.st_dev),os.minor(info.st_dev),info.st_ino))
+        ids.add((os.major(device),os.minor(device),inode))
     for line in read("/proc/locks").splitlines():
         parts=line.split()
         if len(parts)<6 or parts[1]=="->":continue
