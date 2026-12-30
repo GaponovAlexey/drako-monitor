@@ -452,25 +452,49 @@ def docker_storage():
     except (OSError,ValueError,subprocess.SubprocessError):
         return {}
 
+# Reuse the journal readers below. Both can report the same operation,
+# and their initial backfill must not invalidate a fresh measurement.
+storage_since = int(time.time())
+storage_event = 0
+def storage_sample(data):
+    global storage_since, storage_event
+    for key in ("diskEvents", "imageEvents"):
+        for event in data.get(key, ()):
+            if key == "imageEvents" or event["kind"] in (4, 5, 9):
+                storage_event = max(storage_event, event["utc"])
+    now = time.monotonic()
+    wall = int(time.time())
+    previous = cache.get("storage")
+    if previous:
+        started, result = previous
+        age = now - started
+        # A command is logged at start. Allow it to finish and coalesce bursts.
+        changed = storage_event >= storage_since and wall - storage_event >= 60
+        if age < (3600 if result else 300) and not (changed and age >= 60):
+            return result
+    storage_since = wall
+    result = docker_storage()
+    cache["storage"] = (now, result)
+    return result
+
 # Only numeric event kinds leave the host. sudo logs record intent, not exit status.
 operation_since=0
-def disk_operations():
-    global operation_since
-    if not shutil.which("journalctl"):
-        return {}
-    now=int(time.time())
-    start=max(now-86400,operation_since-60)
+operation_before=0
+operation_remaining=250
+def operation_window(start,end,cap):
+    # Seek forward in a bounded interval. A reverse grep for the last N
+    # matches can scan the entire journal even on an almost idle server.
     pattern=r'COMMAND=/(usr/)?bin/(rm [^\n]{0,500}precheck-|(ba)?sh [^\n]{0,1500}precheck-|pgbackrest |docker ((system|builder|image|volume|container|buildx) prune|rmi |build |pull )|apt(-get)? |journalctl --vacuum)|msg="image created"|^Started drako-noble-upgrade-|^(Starting|Started) (logrotate|systemd-tmpfiles-clean)\.service\b'
     try:
         lines=run(*sudo,"journalctl","--no-pager","--quiet","--since=@"+str(start),
-                  "-n","250","--grep="+pattern,"--output-fields=MESSAGE,_COMM","-o","json",
+                  "--until=@"+str(end),"--grep="+pattern,"--output-fields=MESSAGE,_COMM","-o","json",
                   "SYSLOG_IDENTIFIER=sudo","SYSLOG_IDENTIFIER=dockerd","SYSLOG_IDENTIFIER=systemd",limit=45)
     except subprocess.CalledProcessError as err:
         if err.returncode!=1 or err.stderr.strip():
-            return {}
+            raise
         lines=""
     events=set()
-    for line in lines.splitlines():
+    for line in lines.splitlines()[-cap:]:
         record=json.loads(line)
         msg=record.get("MESSAGE")
         if not isinstance(msg,str):
@@ -504,7 +528,31 @@ def disk_operations():
                 kind=10
         if kind:
             events.add((int(record["__REALTIME_TIMESTAMP"])//1000000,kind))
+    return events
+
+def disk_operations():
+    global operation_since,operation_before,operation_remaining
+    if not shutil.which("journalctl"):
+        return {}
+    now=int(time.time())
+    cutoff=now-86400
+    if not operation_since or now<operation_since:
+        operation_since=operation_before=now
+        operation_remaining=250
+    events=operation_window(max(cutoff,operation_since-60),now,250)
     operation_since=now
+    # Keep live events current while filling older history newest first.
+    # One small slice per existing collector pass, never a catch-up loop.
+    if operation_remaining and operation_before>cutoff:
+        start=max(cutoff,operation_before-900)
+        try:
+            older=operation_window(start,operation_before,operation_remaining)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+            pass  # Keep the boundary for the next pass and deliver the live events.
+        else:
+            operation_remaining-=len(older)
+            operation_before=start
+            events.update(older)
     return {"diskEvents":[{"utc":t,"kind":k} for t,k in sorted(events)]}
 
 
@@ -532,7 +580,7 @@ def operation_sample():
         operation_thread.start()
     return result
 
-# A month of Docker logs takes several seconds of CPU to search, longer than a sample may wait.
+# Filter on the daemon at the journal index, excluding container stdout.
 # Search it once per connection, at low priority and outside the sample path, then only what is new.
 image_since=0
 image_found=set()
@@ -545,7 +593,8 @@ def image_events():
     now=int(time.time())
     try:
         lines=run(*sudo,*(["nice","-n","19"] if shutil.which("nice") else []),
-                  "journalctl","-u","docker.service","--since=@"+str(max(now-30*86400,image_since-60)),"-n","80",
+                  "journalctl","SYSLOG_IDENTIFIER=dockerd","--since=@"+str(max(now-30*86400,image_since-60)),
+                  *(["-n","80"] if now-image_since>300 else []),
                   "--grep=image created","-o","json","--output-fields=MESSAGE","--no-pager",limit=60)
     except subprocess.CalledProcessError as err:
         if err.returncode!=1 or err.stderr.strip():
@@ -1758,12 +1807,15 @@ def read_commands():
 print("READY",flush=True)
 threading.Thread(target=read_commands,daemon=True).start()
 threading.Thread(target=clear_stale,daemon=True).start()
+first_sample=True
 while True:
     request=samples_requested.get()
     if not request: break
     if not request.startswith("sample"):
         benchmark(request)
         continue
+    # Do not stack both 24-hour journal scans, initial SQL metadata and
+    # Docker accounting in the same CPU interval. SSH is available first.
     quiet=request=="sample quiet"
     now=time.monotonic()
     reason,detail=bench_check()
@@ -1774,8 +1826,11 @@ while True:
     durations={}
     shared=shared_sample() if dbstate=="ok" and ("queries" not in cache or now-cache["queries"][0]>=(300 if quiet else 60)) else None
     for key,fn,ttl in [("host",host,0),("minutes",minutes,0),("diskParts",disk_totals,0),("io",io,0),("network",network,0),("web",web,0),("db",database_sample,0),
-                       ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_sample,0),("storage",docker_storage,120),("system",system,30),("logins",logins,30),("firewall",firewall,30),
+                       ("processes",processes,0),("services",services,0),("diskEvents",operation_sample,0),("images",image_sample,0),("system",system,30),("logins",logins,30),("firewall",firewall,30),
                        ("reliability",health,0),("indexes",unused,1800 if quiet else 300),("authCache",session_cache,60),("tables",table_sample,900 if quiet else 120),("queries",lambda:query_sample(shared),300 if quiet else 60),("audit",audit_sample,600 if quiet else 120)]:
+        if first_sample and key=="firewall":
+            data["fwPending"]=True
+            continue
         if key in ("db","queries","tables","indexes","audit") and dbstate!="ok":
             continue
         if key=="services" and not shutil.which("docker"):
@@ -1796,6 +1851,13 @@ while True:
             data.update(cache[key][1])
         except Exception as e:
             errors.append(key)
+    if not first_sample:
+        try:
+            data.update(storage_sample(data))
+            if cache["storage"][0] >= now:
+                durations["storage"]=round(1000*(time.monotonic()-cache["storage"][0]),2)
+        except Exception:
+            errors.append("storage")
     if dbstate=="ok":
         try:data.update(archived_queries())
         except Exception:pass # older installations only have host history
@@ -1803,3 +1865,4 @@ while True:
     data["errors"]=errors
     data["took"]=round((time.monotonic()-now)*1000)
     send_packet(data)
+    first_sample=False

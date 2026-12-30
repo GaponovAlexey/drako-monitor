@@ -339,7 +339,7 @@ partial class MonitorWindow {
         var status=T(state=="on"?Tr("Running"):state=="off"?Tr("Stopped"):Tr("No sample"),14,color,true);
         var current=Stack(Pair(Heading(Tr("UFW firewall"),"Security"),status));
         if(!d.ContainsKey("fwAt")){
-            current.Children.Add(WrapText(Tr("Connect to see details. Only numeric metrics are saved locally."),13));
+            current.Children.Add(WrapText(Tr(d.ContainsKey("fwPending")?"Collecting server metrics":"Connect to see details. Only numeric metrics are saved locally."),13));
             return Card(current);
         }
         void Ports(string title,string key){

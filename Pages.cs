@@ -146,8 +146,8 @@ partial class MonitorWindow {
         var disk=Plot(Tr("Disk space"),"diskUsed",Tr("Used"),Teal,SpaceValue,breakdown:changes);
         var usage=Columns(3,
             Metric(Tr("System cache"),Size(d.N("cacheBytes")),"/var/cache"),
-            Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · 2 min")),
-            Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · 2 min")));
+            Metric(Tr("Docker build cache"),Size(d.N("buildBytes")),Tr("Docker · on change or hourly")),
+            Metric(Tr("Docker images"),Size(d.N("imageBytes")),Tr("Docker · on change or hourly")));
         return Stack(Fleet(),SummaryLine(),Capacity(),Columns(2,disk,Card(changes)),usage,Timeline(),
             Columns(3,Facts(Tr("Server"),Tr("Uptime"),Duration(N("up")),Tr("Disk operations"),Rate(N("opsRate")),Tr("Web server"),State(d.S("nginx"))),
             Facts("PostgreSQL",Tr("Cache hits"),Percent(N("cache")),Tr("Lock waits"),V("waiting"),Tr("Rollbacks"),Rate(N("rollsRate"))),
