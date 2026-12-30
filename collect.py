@@ -765,6 +765,37 @@ def require_journal():
         if not names.intersection({"systemd-journal","adm","wheel"}):
             raise PermissionError()
 
+journal_windows={}
+def journal_window(name,*filters):
+    require_journal()
+    now=time.time_ns()//1000
+    cutoff=now-86400*1000000
+    previous,rows=journal_windows.get(name,(cutoff,[]))
+    if now<previous:
+        previous,rows=cutoff,[]
+    # Start at the previous read's start, including its boundary second.
+    # A cursor identifies an event even when timestamps and messages coincide.
+    start=max(cutoff,previous)//1000000
+    # Asking for the last N matches can scan backwards past --since.
+    # Seek forward on live reads. Bound the initial or catch-up export.
+    tail=["-n","5001"] if now-previous>120*1000000 else []
+    try:
+        raw=run(*sudo,"journalctl","--quiet","--no-pager","--since=@"+str(start),
+                *tail,"-o","json","--output-fields=MESSAGE",*filters,limit=3)
+    except subprocess.CalledProcessError as err:
+        # journalctl --grep returns 1 when the interval has no matches.
+        if err.returncode!=1 or err.stderr.strip() or err.stdout.strip() or not any(f.startswith("--grep=") for f in filters):
+            raise
+        raw=""
+    events={r["__CURSOR"]:r for r in rows if int(r["__REALTIME_TIMESTAMP"])>=cutoff}
+    for line in raw.splitlines()[-5001:]:
+        row=json.loads(line)
+        if int(row["__REALTIME_TIMESTAMP"])>=cutoff:
+            events[row["__CURSOR"]]=row
+    rows=sorted(events.values(),key=lambda r:int(r["__REALTIME_TIMESTAMP"]))[-5001:]
+    journal_windows[name]=(now,rows)
+    return rows
+
 def firewall():
     result={"fwAt":int(time.time())}
     try:
@@ -809,16 +840,12 @@ def firewall():
     except (OSError,subprocess.SubprocessError,ValueError):
         pass
     try:
-        require_journal()
-        logs=run(*sudo,"journalctl","--quiet","--no-pager","--since","24 hours ago",
-                 "_TRANSPORT=kernel",r"--grep=^\[UFW BLOCK\] IN=\S+ OUT= ",
-                 "-n","5001","-o","json","--output-fields=MESSAGE",limit=3).splitlines()
+        logs=journal_window("firewall","_TRANSPORT=kernel",r"--grep=^\[UFW BLOCK\] IN=\S+ OUT= ")
         if not logs and result.get("fwLogging")!=1:
             return result
         seen={}
         groups={}
-        events=sorted(map(json.loads,logs),key=lambda r:int(r["__REALTIME_TIMESTAMP"]))
-        for row in events[-5000:]:
+        for row in logs[-5000:]:
             words=row["MESSAGE"].split()
             fields={}
             for word in words:
@@ -856,11 +883,7 @@ def firewall():
 
 login_salt=os.urandom(32)
 def logins():
-    require_journal()
-    raw=run(*sudo,"journalctl","--no-pager","--quiet","--since","24 hours ago",
-        "--output=json","--output-fields=MESSAGE","--lines=5001",
-        "_COMM=sshd","_COMM=sshd-session","_COMM=sshd-auth",limit=3)
-    lines=raw.splitlines()
+    lines=journal_window("logins","_COMM=sshd","_COMM=sshd-session","_COMM=sshd-auth")
     if not lines:
         return {}
     accepted=[]
@@ -869,8 +892,7 @@ def logins():
     warp=warp_entries("warp.tsv")
     roaming=warp_entries("warp-roaming.tsv")
     failed=0
-    for line in lines[-5000:]:
-        entry=json.loads(line)
+    for entry in lines[-5000:]:
         text=entry.get("MESSAGE","")
         if not isinstance(text,str):
             continue
